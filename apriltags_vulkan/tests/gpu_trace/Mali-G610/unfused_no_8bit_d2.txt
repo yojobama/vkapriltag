@@ -47,12 +47,12 @@ copy bytes=4 src_offset=8188 dst_offset=12
 copy bytes=4 src_offset=0 dst_offset=8
 barrier host_read
 submit
-dispatch sort_points_local grid=8,1,1 push=20:09b524e3f19bd348
+dispatch sort_points_local grid=7,1,1 push=20:5835db5cf68a2ed7
 barrier compute
 barrier indirect
-dispatch_indirect sort_points_large offset=0 push=20:09b524e3f19bd348
+dispatch_indirect sort_points_large offset=0 push=20:5835db5cf68a2ed7
 barrier compute
-dispatch_indirect sort_points_large offset=12 push=20:09b524e3f19bd348
+dispatch_indirect sort_points_large offset=12 push=20:5835db5cf68a2ed7
 barrier compute+transfer
 copy bytes=4 src_offset=0 dst_offset=24
 barrier host_read

@@ -38,6 +38,9 @@ changes (sections such as 8ac or 8bb cited below) are in
 - **New labelling on integrated GPUs**: connected components are found on runs held as bit masks, 16 pixels at a time, and so are the boundary
   points. Orange Pi 5 Plus, total per frame: 1 to 7% less at decimation 2 and 10 to 15% less at decimation 1. The detections are the same.
   `APRILTAG_VK_BIT_RUNS=0` restores the per-pixel labelling.
+- **Fewer candidate blobs reach the sort and the quad fit**: blobs whose gradients or point count do not fit a closed outline are rejected on the
+  GPU. Orange Pi 5 Plus, total per frame: 1 to 3% less. The detections are the same on the test corpus. Not applied with `hull_quad` or
+  `small_tag_rescue`.
 
 ### Added
 

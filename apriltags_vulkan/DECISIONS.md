@@ -69,6 +69,8 @@ release notes, documentation and published results only.
 | `dp_peaks_check` | removed (before 2026-11) | fall back to peaks if DP is poor | (header of P §8z says removed, body says opt-in) | P §8z | none |
 | Skip points of clusters that selection rejects | bounded | needs a counting pass | 71% of 166,000 points could go; at most about 0.44 ms | P §8r, O 27 | none |
 | GPU pre-filter of certain rejects | bounded | | saves 40-110 us of `quad_decode`; "worth little" | P §8y, O 31 | none |
+| Outline test in `select_blobs` | default (2026-12) | rejects blobs with a fill below 0.6, a net gradient above 0.7 per point or a mean outward distance above 1.2 of a whole outline's; uses the sums already there; off with `hull_quad` and `small_tag_rescue` | Pi total -0.8 to -3.4% (VGA, 720p, mixed, ICRA 2020; decimation 1 and 2); same tags | `research/PROGRESS-blob-filter.md` | none |
+| Second moments per blob for selection | dropped | three more 64-bit atomics per group of points | cuts 23-27% of the ICRA points, but the extents pass takes 1.31->1.82 ms, so the GPU time is no better than with the free sums | `research/PROGRESS-blob-filter.md` | outline test |
 | Persistent tail (grid barriers) | dropped (branch `perf/pf-m3-persistent-tail`) | whole tail in one dispatch | about 40 us on small frames against an 80 us gate; slower than the lean tail on every set | P §8aw, §8ay | lean tail |
 | Lean tail | default on integrated | bit 1: fixed-grid kernels, no argument kernels; bit 2: `select_blobs` writes offsets | Pi small frames 0.595->0.549-0.553 ms (-45 us, 7.7%); bit 4 (omit the large sorts speculatively) reverted: 8 us against a 15 us gate | P §8ax | none |
 

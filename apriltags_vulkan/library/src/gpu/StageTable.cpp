@@ -132,7 +132,8 @@ const std::array<StageDesc, kNumStages> &Table() {
        [](const Ctx &c) {
          return std::vector<uint32_t>{(c.plan.lean_tail & 2u) != 0 ? 1u : 0u, c.plan.local_sort_split, c.plan.sort_short_run,
                                       c.plan.sort_short_run_cap, kLargeSortCap, c.plan.local_sort_cap,
-                                      c.plan.sort_short_run_blobs};
+                                      c.plan.sort_short_run_blobs,
+                                      c.config.hull_quad || c.config.small_tag_rescue ? 0u : 1u};
        }},
       {Stage::kScanBlobCounts, "scan_blob_counts", Always, [](const Ctx &) -> std::string { return "scan_blob_counts"; },
        {Buf::kSelectedExtents, Buf::kSelectedCounter, Buf::kBlobPointOffsets, Buf::kBlobArgs}, 8,

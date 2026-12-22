@@ -145,6 +145,7 @@ GpuDetector::GpuDetector(vk::Context &ctx, vk::Lane &lane, vk::Lane *transfer_la
     config_.min_tag_pixels = static_cast<uint32_t>(*parsed);
   }
   config_.small_tag_rescue = ResolveSmallTagRescue(env_, config_.small_tag_rescue);
+  config_.hull_quad = env_.Bool("APRILTAG_VK_HULL_QUAD", config_.hull_quad);
   if (config_.small_tag_rescue && config_.decimation > 1) {
     config_.min_cluster_pixels = std::min<uint32_t>(config_.min_cluster_pixels, 8u);
     // Raises the contrast floor so noise specks of 8 to 24 pixels are not labelled.
