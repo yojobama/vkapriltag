@@ -260,7 +260,7 @@ class GpuDetector {
   vk::Buffer oversized_sort_counter_buf_;
   // Blobs of more than local_sort_split_ points and their indirect dispatch args (see
   // sort_points_local_body.glsl), and their sorted runs.
-  vk::Buffer large_sort_buf_, sort_scratch_buf_;
+  vk::Buffer large_sort_buf_, sort_scratch_buf_, sort_bins_buf_;
   uint32_t hash_table_size_ = 0;
 
   // Indirect dispatch args built on the device: the boundary-point count's (slot 1) here, the raw and

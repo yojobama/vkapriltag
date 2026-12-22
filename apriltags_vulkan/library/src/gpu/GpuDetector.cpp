@@ -214,7 +214,7 @@ GpuDetector::GpuDetector(vk::Context &ctx, vk::Lane &lane, vk::Lane *transfer_la
   // The large-blob sort launches up to one workgroup per run or per workgroup of points, plus one
   // per listed blob for the remainders; half the limit each.
   const uint64_t sort_points_per_group =
-      std::min({plan_.local_sort_split, plan_.sort_short_run, plan_.local_sort_cap});
+      std::min(plan_.local_sort_split, plan_.local_sort_cap);
   qbp_capacity_ = static_cast<uint32_t>(
       std::min<uint64_t>(qbp_capacity_, (max_groups / 2) * sort_points_per_group));
   ipoint_capacity_ = qbp_capacity_;
@@ -382,6 +382,7 @@ void GpuDetector::CreateBuffers() {
     large_sort_buf_ = std::move(b);
   }
   sort_scratch_buf_ = ssbo(VkDeviceSize(ipoint_capacity_) * 4);
+  if (plan_.sort_counting) sort_bins_buf_ = ssbo(VkDeviceSize(ipoint_capacity_) * 4);
 
   // VkDispatchIndirectCommands built on the device by Pl(Stage::kBuildBlobArgs).
   {
@@ -455,6 +456,8 @@ VkBuffer GpuDetector::Handle(Buf role) const {
     case Buf::kOversizedSortCounter: return oversized_sort_counter_buf_.get();
     case Buf::kLargeSort: return large_sort_buf_.get();
     case Buf::kSortScratch: return sort_scratch_buf_.get();
+    // Bound but not used without the counting sort.
+    case Buf::kSortBins: return plan_.sort_counting ? sort_bins_buf_.get() : sort_scratch_buf_.get();
     case Buf::kIndirectArgs: return indirect_args_buf_.get();
     case Buf::kBlobArgs: return blob_args_buf_.get();
     case Buf::kCount: break;
@@ -931,7 +934,7 @@ struct SortPc {
 
 }  // namespace
 
-// Sorts each blob's points by angle (sort_points_local_body.glsl); large blobs
+// Sorts each blob's points by angle (sort_points_local_body.glsl). Without the counting sort, large blobs
 // (sort_runs.glsl) are sorted in runs by several workgroups, then each point is placed by one thread.
 void GpuDetector::RecordSort(VkCommandBuffer cmd, uint32_t num_selected_blobs,
                              bool count_from_buffer) {
@@ -941,12 +944,15 @@ void GpuDetector::RecordSort(VkCommandBuffer cmd, uint32_t num_selected_blobs,
   // With the lean offsets select_blobs has listed the blobs of more than one run, so their runs sort
   // alongside the other blobs; otherwise the first pass lists them.
   const bool listed = (plan_.lean_tail & 2u) != 0;
-  const BarrierKind local_barrier = listed ? BarrierKind::None : BarrierKind::Compute;
+  const BarrierKind local_barrier = plan_.sort_counting ? BarrierKind::ComputeAndTransfer
+                                    : listed            ? BarrierKind::None
+                                                        : BarrierKind::Compute;
   if (count_from_buffer) {
     Pl(Stage::kSortLocal).DispatchIndirect(cmd, blob_args_buf_.get(), 12, &pc, local_barrier);
   } else {
     Pl(Stage::kSortLocal).DispatchRaw(cmd, num_selected_blobs, 1, 1, &pc, local_barrier);
   }
+  if (plan_.sort_counting) return;
   if (!listed) vk::ComputePipeline::IndirectDispatchBarrier(cmd);
   // Blobs of more than one run: their runs, then one pass placing every point.
   Pl(Stage::kSortLargeRuns).DispatchIndirect(cmd, large_sort_buf_.get(), 0, &pc, BarrierKind::Compute);

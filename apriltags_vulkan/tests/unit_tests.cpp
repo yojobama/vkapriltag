@@ -1642,6 +1642,8 @@ void TestPlan(const char *golden_dir) {
       {"fuse_submits_off", 2, nullptr, {{"APRILTAG_VK_FUSE_SUBMITS", "0"}}},
       {"no_host_cached_readback", 2, nullptr, {}, false},
       {"prerecord_off", 2, nullptr, {{"APRILTAG_VK_PRERECORD", "0"}}},
+      {"sort_counting_off", 2, nullptr, {{"APRILTAG_VK_SORT_COUNTING", "0"}}},
+      {"sort_counting_on", 2, nullptr, {{"APRILTAG_VK_SORT_COUNTING", "1"}}},
       {"sort_wg_128", 2, nullptr, {{"APRILTAG_VK_SORT_WG", "128"}, {"APRILTAG_VK_SORT_SPLIT", "512"}}},
       {"small_shared_memory", 2, [](av::vk::DeviceCaps &c) { c.max_shared_memory_bytes = 16384; }, {}},
   };

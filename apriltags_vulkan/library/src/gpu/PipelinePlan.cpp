@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <sstream>
 
+#include "vkapriltag/gpu/StageTable.h"
+
 namespace apriltag_vulkan {
 
 uint32_t NextPow2(uint32_t v) {
@@ -59,14 +61,11 @@ PipelinePlan ResolvePlan(const vk::DeviceCaps &caps, const DetectorConfig &confi
     p.sort_rank_all = std::min(p.sort_rank_all, p.local_sort_split) & ~3u;
   }
 
-  // Short runs spread a large blob's sort over more workgroups. Not for very large blobs, whose merge visits
-  // every run, nor past the first blobs of a crowded frame, which fills the device anyway.
-  p.sort_short_run = p.local_sort_split;
-  if (integrated && !env.Has("APRILTAG_VK_SORT_SPLIT") && p.local_sort_split > 256u) {
-    p.sort_short_run = 256u;
-    p.sort_short_run_cap = 4096u;
-    p.sort_short_run_blobs = 64u;
-  }
+  // The counting sort's sums (1,024 + 64 words, for at most 1,024 threads) must also fit; the smaller blobs
+  // must sort whole.
+  p.sort_counting = env.Bool("APRILTAG_VK_SORT_COUNTING", integrated && !env.Has("APRILTAG_VK_SORT_SPLIT")) &&
+                    p.local_sort_split >= kSortCountMin && p.local_sort_cap <= 1024u &&
+                    p.local_sort_split * 2u + p.sort_rank_all + 1088u <= shared_words;
 
   p.uf_verify = env.Bool("APRILTAG_VK_UF_VERIFY", false);
   p.predicated_compress = caps.has_conditional_rendering;
@@ -182,9 +181,7 @@ std::string PipelinePlan::Describe() const {
   line("local_sort_cap", local_sort_cap);
   line("local_sort_split", local_sort_split);
   line("sort_rank_all", sort_rank_all);
-  line("sort_short_run", sort_short_run);
-  line("sort_short_run_cap", sort_short_run_cap);
-  line("sort_short_run_blobs", sort_short_run_blobs);
+  line("sort_counting", sort_counting);
   line("u8", u8);
   line("alias_decimated", alias_decimated);
   line("box_decimate", box_decimate);

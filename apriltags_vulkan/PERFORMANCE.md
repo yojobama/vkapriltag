@@ -119,7 +119,8 @@ variables with no configuration field are environment only. For the reasoning be
 | `APRILTAG_VK_MAX_POINTS` | int | 0 (dense worst case) | `DetectorConfig::max_boundary_points` | environment wins | Cap on boundary points per frame; must be positive. |
 | `APRILTAG_VK_UF_CHUNK` | int | 2 | `DetectorConfig::uf_iterations_per_chunk` | environment wins | Labelling iterations issued per convergence check; must be positive. |
 | `APRILTAG_VK_SORT_WG` | int | device maximum (256 integrated, 1024 other) |  | environment only | Workgroup size of the point sort. |
-| `APRILTAG_VK_SORT_SPLIT` | int | 1024 (bounded by shared memory); integrated also 256 for the first 64 blobs of up to 4096 points |  | environment only | Blobs above this many points are sorted in runs of this length (power of two). |
+| `APRILTAG_VK_SORT_SPLIT` | int | 1024 (bounded by shared memory) |  | environment only | Blobs above this many points are sorted in runs of this length (power of two). |
+| `APRILTAG_VK_SORT_COUNTING` | bool | on for integrated GPUs, off with APRILTAG_VK_SORT_SPLIT |  | environment only | Sort blobs of more than 256 points by counting points per angle bin, in place of runs and merges. |
 | `APRILTAG_VK_SORT_RANK_ALL` | int | 256 |  | environment only | Blobs of at most this many points are sorted by ranking every key; 0 disables. |
 | `APRILTAG_VK_FLAG_POLL` | bool | on with device-coherent host memory or an Arm GPU |  | environment only | Detect completion by polling a flag or an event instead of waiting on a fence. |
 | `APRILTAG_VK_KEEPALIVE_MS` | int | -1 (6 integrated, 0 other) | `DetectorConfig::keepalive_ms` | environment wins | Milliseconds between keep-alive dispatches; 0 disables. |
