@@ -1587,6 +1587,16 @@ void TestPool() {
   CHECK(threw);
   pool.ParallelFor(8, [&](size_t, unsigned) {});
 
+  // Batches smaller than the pool: every item runs once, whichever workers wake.
+  bool complete = true;
+  for (size_t r = 0; r < 20000; ++r) {
+    const size_t items = 2 + r % 3;
+    std::atomic<size_t> seen{0};
+    pool.ParallelFor(items, [&](size_t i, unsigned) { seen += i + 1; });
+    complete = complete && seen == items * (items + 1) / 2;
+  }
+  CHECK(complete);
+
   // Two threads on one pool take turns and both finish.
   std::atomic<int> total{0};
   const auto work = [&] {

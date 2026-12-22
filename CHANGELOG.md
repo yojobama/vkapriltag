@@ -29,6 +29,8 @@ changes (sections such as 8ac or 8bb cited below) are in
   worst-corner error falls from 0.31 to 0.02 px (random) and from 0.26 to 0.02 px (rotation).
 - **Crash on Arm when a candidate quad lay far outside the image**: the bounds check of the corner refinement overflowed.
 - The barrier before the host reads the results also covers shader writes.
+- **A detector could hang for ever in its CPU part.** With a batch smaller than the worker pool, the caller waited for a helper thread whose
+  wake-up had been lost. It now withdraws the places that no helper has taken once all items are handed out. Present since 2.0.0-pre1.
 
 ### Changed
 
