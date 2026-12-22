@@ -1,5 +1,6 @@
 #include "vkapriltag/vk/Buffer.h"
 #include "vkapriltag/vk/ComputePipeline.h"
+#include "vkapriltag/common/Errors.h"
 
 #include <algorithm>
 #include <cstring>
@@ -87,7 +88,7 @@ Buffer::Buffer(const Context &ctx, VkDeviceSize size, VkBufferUsageFlags usage, 
     type_index = ctx.FindMemoryType(mem_reqs.memoryTypeBits, request.required, request.preferred);
   }
   if (type_index == UINT32_MAX) {
-    throw std::runtime_error("No Vulkan memory type satisfies this buffer's requirements");
+    throw DeviceError("No Vulkan memory type satisfies this buffer's requirements");
   }
 
   VkMemoryAllocateInfo alloc_info{};
@@ -146,7 +147,7 @@ Buffer Buffer::ImportHostPointer(const Context &ctx, void *ptr, VkDeviceSize siz
   VkMemoryRequirements reqs{};
   vkGetBufferMemoryRequirements(b.device_, b.buffer_, &reqs);
   const uint32_t type = LowestSetBit(reqs.memoryTypeBits & ctx.HostPointerMemoryTypeBits(ptr));
-  if (type == UINT32_MAX) throw std::runtime_error("No memory type can import this host pointer");
+  if (type == UINT32_MAX) throw UnsupportedError("No memory type can import this host pointer");
 
   VkImportMemoryHostPointerInfoEXT import_info{};
   import_info.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT;
@@ -166,7 +167,7 @@ Buffer Buffer::ImportDmaBuf(const Context &ctx, int fd, VkDeviceSize size,
                             VkBufferUsageFlags usage) {
 #ifdef _WIN32
   (void)ctx; (void)fd; (void)size; (void)usage;
-  throw std::runtime_error("dma-buf import is not available on Windows");
+  throw UnsupportedError("dma-buf import is not available on Windows");
 #else
   Buffer b;
   b.device_ = ctx.device();
@@ -176,10 +177,10 @@ Buffer Buffer::ImportDmaBuf(const Context &ctx, int fd, VkDeviceSize size,
   VkMemoryRequirements reqs{};
   vkGetBufferMemoryRequirements(b.device_, b.buffer_, &reqs);
   const uint32_t type = LowestSetBit(reqs.memoryTypeBits & ctx.DmaBufMemoryTypeBits(fd));
-  if (type == UINT32_MAX) throw std::runtime_error("No memory type can import this dma-buf");
+  if (type == UINT32_MAX) throw UnsupportedError("No memory type can import this dma-buf");
 
   const int owned_fd = dup(fd);  // Vulkan takes ownership of the descriptor on success
-  if (owned_fd < 0) throw std::runtime_error("dup() of the dma-buf descriptor failed");
+  if (owned_fd < 0) throw std::invalid_argument("dup() of the dma-buf descriptor failed");
   VkImportMemoryFdInfoKHR import_info{};
   import_info.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR;
   import_info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;

@@ -3,6 +3,7 @@
 
 #include "vkapriltag/vk/CompletionFlag.h"
 #include "vkapriltag/vk/EmbeddedShaders.h"
+#include "vkapriltag/common/Errors.h"
 #include "vkapriltag/common/Options.h"
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 #include <vector>
 
 #ifndef SHADER_DIR
@@ -147,7 +149,7 @@ bool HasComputeQueue(VkPhysicalDevice dev) {
 
 void CheckVk(VkResult result, const char *what) {
   if (result != VK_SUCCESS) {
-    throw std::runtime_error(std::string(what) + " failed: " + VkResultName(result) + " (" +
+    throw DeviceError(std::string(what) + " failed: " + VkResultName(result) + " (" +
                              std::to_string(static_cast<int>(result)) + ")");
   }
 }
@@ -275,7 +277,7 @@ void Context::SelectPhysicalDevice(const ContextOptions &options, const std::str
   uint32_t count = 0;
   vkEnumeratePhysicalDevices(instance_, &count, nullptr);
   if (count == 0) {
-    throw std::runtime_error(
+    throw DeviceError(
         "No Vulkan physical devices found. No usable Vulkan driver (ICD) is installed - "
         "check that a *_icd.json for your GPU exists under /usr/share/vulkan/icd.d and that "
         "vulkaninfo --summary lists your device.");
@@ -313,7 +315,7 @@ void Context::SelectPhysicalDevice(const ContextOptions &options, const std::str
   };
   auto use_requested = [&](uint32_t i) {
     if (const char *why = unusable(i)) {
-      throw std::runtime_error(std::string("Requested device '") + props[i].deviceName + "' " +
+      throw DeviceError(std::string("Requested device '") + props[i].deviceName + "' " +
                                why + "; devices are:" + describe_all());
     }
     physical_device_ = devices[i];
@@ -322,7 +324,7 @@ void Context::SelectPhysicalDevice(const ContextOptions &options, const std::str
   // An explicit index wins, then a name; either still has to be usable.
   if (options.device_index >= 0) {
     if (static_cast<uint32_t>(options.device_index) >= count) {
-      throw std::runtime_error("APRILTAG_VK_DEVICE=" + std::to_string(options.device_index) +
+      throw std::invalid_argument("device index " + std::to_string(options.device_index) +
                                " is out of range; devices are:" + describe_all());
     }
     use_requested(static_cast<uint32_t>(options.device_index));
@@ -335,7 +337,7 @@ void Context::SelectPhysicalDevice(const ContextOptions &options, const std::str
         return;
       }
     }
-    throw std::runtime_error("No Vulkan device named '" + *device_name + "'; devices are:" +
+    throw DeviceError("No Vulkan device named '" + *device_name + "'; devices are:" +
                              describe_all());
   }
 
@@ -357,7 +359,7 @@ void Context::SelectPhysicalDevice(const ContextOptions &options, const std::str
   if (physical_device_ == VK_NULL_HANDLE) {
     if (saw_cpu_only_candidate) {
       // Say exactly what happened and how to proceed.
-      throw std::runtime_error(
+      throw DeviceError(
           "The only Vulkan device available is a CPU/software implementation (e.g. Mesa "
           "lavapipe/llvmpipe). Running this detector there is typically 50-500x slower than "
           "real hardware, so it is refused by default.\n"
@@ -369,7 +371,7 @@ void Context::SelectPhysicalDevice(const ContextOptions &options, const std::str
           "Devices seen:" +
           describe_all());
     }
-    throw std::runtime_error("No Vulkan 1.1+ device with a compute queue found. Devices seen:" +
+    throw DeviceError("No Vulkan 1.1+ device with a compute queue found. Devices seen:" +
                              describe_all());
   }
 }
@@ -385,7 +387,7 @@ void Context::CreateLogicalDevice(const ContextOptions &options) {
   if (options.queue_family >= 0) {
     const uint32_t requested = static_cast<uint32_t>(options.queue_family);
     if (requested >= qf_count || !(qfs[requested].queueFlags & VK_QUEUE_COMPUTE_BIT)) {
-      throw std::runtime_error("Requested queue family " + std::to_string(requested) +
+      throw DeviceError("Requested queue family " + std::to_string(requested) +
                                " does not support compute");
     }
     queue_family_ = requested;
@@ -394,7 +396,7 @@ void Context::CreateLogicalDevice(const ContextOptions &options) {
     if (qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) queue_family_ = i;
   }
   if (queue_family_ == UINT32_MAX) {
-    throw std::runtime_error("No compute queue family found");
+    throw DeviceError("No compute queue family found");
   }
 
   std::vector<uint32_t> families{queue_family_};
@@ -789,7 +791,7 @@ std::vector<DeviceCaps> Context::EnumerateDevices() {
     uint32_t count = 0;
     vkEnumeratePhysicalDevices(instance, &count, nullptr);
     if (count == 0) {
-        throw std::runtime_error(
+        throw DeviceError(
             "No Vulkan physical devices found. No usable Vulkan driver (ICD) is installed - "
             "check that a *_icd.json for your GPU exists under /usr/share/vulkan/icd.d and that "
             "vulkaninfo --summary lists your device.");
@@ -919,7 +921,7 @@ void Context::CreateCommandResources() {
 }
 
 uint32_t Context::HostPointerMemoryTypeBits(const void *ptr) const {
-  if (!supports_external_memory_host_) throw std::runtime_error("External host memory unsupported");
+  if (!supports_external_memory_host_) throw UnsupportedError("External host memory unsupported");
   VkMemoryHostPointerPropertiesEXT props{};
   props.sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT;
   CheckVk(get_host_pointer_properties_(device_, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
@@ -929,7 +931,7 @@ uint32_t Context::HostPointerMemoryTypeBits(const void *ptr) const {
 }
 
 uint32_t Context::DmaBufMemoryTypeBits(int fd) const {
-  if (!supports_dma_buf_) throw std::runtime_error("dma-buf import unsupported");
+  if (!supports_dma_buf_) throw UnsupportedError("dma-buf import unsupported");
   VkMemoryFdPropertiesKHR props{};
   props.sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR;
   CheckVk(get_fd_properties_(device_, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd, &props),

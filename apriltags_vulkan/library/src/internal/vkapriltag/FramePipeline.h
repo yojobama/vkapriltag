@@ -39,7 +39,12 @@ class FramePipeline {
   // owned by the TagDecoder and valid until the next Push()/Flush(). `gray_frame` must stay valid
   // until depth() further Push()/Flush() calls have returned. Rethrows any exception from the GPU
   // pass; throws std::invalid_argument if width or height differ from the detector's config.
-  const DetectionList *Push(const uint8_t *gray_frame, uint32_t width, uint32_t height, bool reversed_border);
+  // `decode_frame`, when set, is the greyscale image the CPU tail reads instead of `gray_frame`.
+  const DetectionList *Push(const uint8_t *gray_frame, uint32_t width, uint32_t height, bool reversed_border,
+                            const uint8_t *decode_frame = nullptr);
+
+  // Whether a frame in flight still reads this buffer.
+  bool InUse(const uint8_t *frame) const;
 
   // Finishes the oldest frame in flight and returns its detections; nullptr when none is left.
   // Call it until it returns nullptr to drain every frame.
@@ -65,7 +70,8 @@ class FramePipeline {
     std::exception_ptr error;
 
     bool in_flight = false;
-    const uint8_t *frame = nullptr;
+    const uint8_t *frame = nullptr;         // read by the GPU pass
+    const uint8_t *decode_frame = nullptr;  // read by the CPU tail
     uint32_t width = 0, height = 0;
     bool reversed_border = false;
   };

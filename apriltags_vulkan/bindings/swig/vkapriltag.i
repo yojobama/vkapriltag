@@ -42,6 +42,7 @@
 %ignore apriltag_vulkan::Device::Impl;
 %ignore apriltag_vulkan::Detector::Impl;
 %ignore apriltag_vulkan::Detector::Detect;
+%ignore apriltag_vulkan::Detector::DetectCopy;
 %ignore apriltag_vulkan::Detector::ImportHostFrame;
 %ignore apriltag_vulkan::Detector::ImportDmaBufFrame;
 
@@ -83,16 +84,17 @@
     if (frame.size() < (static_cast<size_t>($self->height()) - 1) * row + $self->width()) {
       throw apriltag_vulkan::Error(apriltag_vulkan::ErrorCode::kInvalidArgument, "the frame is smaller than width * height");
     }
-    return $self->Detect(frame.data(), stride);
+    return $self->DetectCopy(frame.data(), stride);
   }
 #ifdef SWIGPYTHON
-  // Detects the tags of any contiguous buffer (bytes, bytearray, memoryview, a numpy array) without copying it.
+  // Detects the tags of any contiguous buffer (bytes, bytearray, memoryview, a numpy array). Only pipelined
+  // mode copies the frame, so the buffer may be reused at once.
   apriltag_vulkan::Result DetectBuffer(const uint8_t *data, size_t length, size_t stride = 0) {
     const size_t row = stride != 0 ? stride : $self->width();
     if (length < (static_cast<size_t>($self->height()) - 1) * row + $self->width()) {
       throw apriltag_vulkan::Error(apriltag_vulkan::ErrorCode::kInvalidArgument, "the frame is smaller than width * height");
     }
-    return $self->Detect(data, stride);
+    return $self->DetectCopy(data, stride);
   }
 #endif
 }

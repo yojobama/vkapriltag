@@ -340,7 +340,7 @@ class Lane {
   size_t ring_active_ = 0;
 };
 
-// Throws std::runtime_error if `result` is not VK_SUCCESS.
+// Throws DeviceError if `result` is not VK_SUCCESS.
 void CheckVk(VkResult result, const char *what);
 
 }  // namespace apriltag_vulkan::vk

@@ -109,7 +109,7 @@ void FramePipeline::HarvestInFlight(Slot &slot) {
   done_points_.assign(detector.last_line_fit_points.begin(),
                       detector.last_line_fit_points.end());
   done_profile_ = detector.last_profile();
-  done_frame_ = slot.frame;
+  done_frame_ = slot.decode_frame;
   done_width_ = slot.width;
   done_height_ = slot.height;
   done_reversed_border_ = slot.reversed_border;
@@ -124,7 +124,7 @@ const DetectionList *FramePipeline::DecodeHarvested() {
 }
 
 const DetectionList *FramePipeline::Push(const uint8_t *gray_frame, uint32_t width, uint32_t height,
-                                         bool reversed_border) {
+                                         bool reversed_border, const uint8_t *decode_frame) {
   const DetectorConfig &config = slots_[next_]->detector->config();
   if (width != config.width || height != config.height) {
     throw std::invalid_argument("FramePipeline::Push: frame size differs from the detector's");
@@ -134,6 +134,7 @@ const DetectionList *FramePipeline::Push(const uint8_t *gray_frame, uint32_t wid
   if (harvested) HarvestInFlight(slot);
 
   slot.frame = gray_frame;
+  slot.decode_frame = decode_frame != nullptr ? decode_frame : gray_frame;
   slot.width = width;
   slot.height = height;
   slot.reversed_border = reversed_border;
@@ -147,6 +148,13 @@ const DetectionList *FramePipeline::Push(const uint8_t *gray_frame, uint32_t wid
 
   // Runs on the caller's thread while the workers drive the GPU passes in flight.
   return harvested ? DecodeHarvested() : nullptr;
+}
+
+bool FramePipeline::InUse(const uint8_t *frame) const {
+  for (const auto &slot : slots_) {
+    if (slot->in_flight && (slot->frame == frame || slot->decode_frame == frame)) return true;
+  }
+  return false;
 }
 
 const DetectionList *FramePipeline::Flush() {

@@ -35,7 +35,7 @@ class Error : public std::runtime_error {
 // How frames are processed.
 enum class Mode {
   kSync,       // Detect() returns the detections of the frame it was given
-  kPipelined,  // Detect() returns the previous frame's detections while the GPU works on this one (Flush() drains)
+  kPipelined,  // Detect() returns the frame given `pipeline_depth` calls earlier while the GPU works on this one
   kTracking,   // slow scenes skip the GPU: tags found on keyframes are followed on the frames between
 };
 
@@ -117,7 +117,7 @@ struct Timing {
 };
 
 struct Result {
-  bool ready = false;                // false for the first call in kPipelined mode
+  bool ready = false;                // false for the first `pipeline_depth` calls in kPipelined mode
   std::vector<Detection> detections;
   std::vector<TagPose> poses;        // one per detection when pose is on
   Timing timing;
@@ -136,17 +136,24 @@ class Detector {
   Detector &operator=(const Detector &) = delete;
 
   // Detects the tags of one frame of tightly packed 8-bit greyscale (width * height bytes), or of rows `stride`
-  // bytes apart when `stride` is not 0 (they are copied). The result stays valid until the next call.
+  // bytes apart when `stride` is not 0 (at least `width`; they are copied). The result stays valid until the next call.
+  // kPipelined reads a tightly packed frame in place: keep it unchanged until `pipeline_depth` further calls of
+  // Detect() or Flush() have returned, or the detector is destroyed. The other modes are done with it on return.
   const Result &Detect(const uint8_t *grey, size_t stride = 0);
+  // The same, but the frame may be changed or freed as soon as the call returns, in every mode.
+  const Result &DetectCopy(const uint8_t *grey, size_t stride = 0);
 
-  // kPipelined: the last frame's detections once the GPU has finished it; other modes: the last result.
+  // kPipelined: finishes the oldest frame in flight and returns its detections; with none left the result is empty and
+  // not `ready`, so call it until then to drain every frame. Other modes: the last result.
   const Result &Flush();
 
   // Reads this frame buffer in place instead of copying it: `bytes` at least width * height, and `ptr` and `bytes`
-  // aligned as the device requires. Later calls to Detect() with the same pointer use the import.
+  // aligned as the device requires. Later calls to Detect() with the same pointer use the import. The buffer must
+  // outlive the detector.
   void ImportHostFrame(const uint8_t *ptr, size_t bytes);
-  // The same for a dma-buf file descriptor; `key` is the pointer later passed to Detect(). `yuyv` marks packed YUYV
-  // frames, of which only the luma is read.
+  // The same for a dma-buf file descriptor; `key` is the buffer's mapping, readable by the CPU, later passed to Detect().
+  // `yuyv` marks packed YUYV frames without row padding (`bytes` at least 2 * width * height), of which only the luma is
+  // read; kTracking does not take them.
   void ImportDmaBufFrame(const uint8_t *key, int dmabuf_fd, size_t bytes, bool yuyv = false);
 
   // Forgets the tracks of kTracking mode (for example after a scene cut).

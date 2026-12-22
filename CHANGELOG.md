@@ -7,6 +7,28 @@ changes (sections such as 8ac or 8bb cited below) are in
 [apriltags_vulkan/archive/PERFORMANCE-history.md](apriltags_vulkan/archive/PERFORMANCE-history.md). The decision log is
 [apriltags_vulkan/DECISIONS.md](apriltags_vulkan/DECISIONS.md).
 
+## Unreleased
+
+### Fixed
+
+- **Pipelined mode with a stride decoded frames on the wrong pixels.** Every strided frame was packed into one buffer, which the next call
+  overwrote while the frame was still in flight; the buffer was also freed before the pipeline when the detector was destroyed. Each frame in
+  flight now has its own buffer.
+- **Pipelined mode from Python and the other bindings could read a freed frame.** The bindings now use the new `Detector::DetectCopy`, which copies
+  the frame in the modes that keep reading it. `Detector.h` states how long `Detect` needs the frame.
+- **Imported YUYV frames** (`ImportDmaBufFrame` with `yuyv`) were decoded as if they were greyscale. The CPU stages now read their luma. Mode
+  `kTracking` rejects them with `kUnsupported`.
+- **Error codes match their documentation.** Vulkan and driver failures are `kDevice` (they were `kRuntime`); a frame size that does not suit the
+  decimation and a device index out of range are `kInvalidArgument`; an import the device cannot do is `kUnsupported`.
+- **`polish` works in mode `kTracking`**, where it was ignored.
+- **`Flush()`** returns an empty result, not the previous detections, when no frame is in flight. It returns the oldest frame in flight, so
+  `pipeline_depth` 2 needs two calls to drain; `Detector.h` now says so.
+- A stride below the width, and an imported buffer smaller than the frame, are rejected with `kInvalidArgument`.
+
+### Added
+
+- `Detector::DetectCopy`: `Detect` for a buffer that changes or is freed as soon as the call returns.
+
 ## 2.0.0-pre2 (2026-11-19)
 
 ### Added

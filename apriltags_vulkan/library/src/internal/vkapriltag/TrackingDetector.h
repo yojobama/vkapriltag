@@ -84,6 +84,8 @@ class TrackingDetector {
 
   // Forgets every track, so the next frame runs the full detector.
   void Reset();
+  // Polishes the corners of every reported tag (see TagDecoder::SetPolish).
+  void SetPolish(bool on) { full_decoder_->SetPolish(on); }
   void SetEnabled(bool enabled);
   bool enabled() const { return tracking_.enabled; }
   // Switches the asynchronous mode; forgets every track.

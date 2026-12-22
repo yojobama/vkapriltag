@@ -1,6 +1,7 @@
 // The public Detector: every mode, pose, strided input, a shared device and the errors.
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -11,6 +12,15 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#ifdef __linux__
+#include <fcntl.h>
+#include <linux/dma-buf.h>
+#include <linux/dma-heap.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "eval_common.h"
@@ -83,9 +93,15 @@ void TestPipelined(uint32_t depth) {
     const av::Result &r = detector.Detect(f.grey.data());
     if (r.ready) got.push_back(Ids(r));
   }
-  const av::Result &last = detector.Flush();
-  if (last.ready) got.push_back(Ids(last));
-  CHECK(got.size() >= frames.size() - depth);
+  CHECK(got.size() == frames.size() - depth);
+  for (uint32_t i = 0; i < depth; ++i) {
+    const av::Result &r = detector.Flush();
+    CHECK(r.ready);
+    got.push_back(Ids(r));
+  }
+  const av::Result &drained = detector.Flush();
+  CHECK(!drained.ready && drained.detections.empty());
+  CHECK(got.size() == frames.size());
   for (size_t i = 0; i < got.size() && i < expected.size(); ++i) {
     if (got[i] != expected[i]) {
       std::printf("pipelined depth %u result %zu: ", depth, i);
@@ -96,6 +112,157 @@ void TestPipelined(uint32_t depth) {
     }
     CHECK(got[i] == expected[i]);
   }
+}
+
+// Pipelined results for frames whose buffer changes between the calls: with a stride, or through DetectCopy().
+void TestPipelinedLifetime(uint32_t depth, bool strided) {
+  const auto frames = Frames("many-tags");
+  const size_t width = static_cast<size_t>(frames[0].width), height = static_cast<size_t>(frames[0].height);
+  const size_t stride = strided ? width + 32 : width;
+  av::Detector sync(Options(frames[0]));
+  std::vector<std::multiset<int>> expected;
+  for (const auto &f : frames) expected.push_back(Ids(sync.Detect(f.grey.data())));
+
+  av::DetectorOptions o = Options(frames[0]);
+  o.mode = av::Mode::kPipelined;
+  o.pipeline_depth = depth;
+  av::Detector detector(o);
+  std::vector<uint8_t> buffer(stride * height);
+  std::vector<std::multiset<int>> got;
+  const size_t calls = 4 * frames.size();
+  for (size_t i = 0; i < calls; ++i) {
+    for (size_t y = 0; y < height; ++y) {
+      std::memcpy(buffer.data() + y * stride, frames[i % frames.size()].grey.data() + y * width, width);
+    }
+    const av::Result &r = strided ? detector.Detect(buffer.data(), stride) : detector.DetectCopy(buffer.data());
+    if (r.ready) got.push_back(Ids(r));
+    std::fill(buffer.begin(), buffer.end(), uint8_t{0});
+  }
+  for (;;) {
+    const av::Result &r = detector.Flush();
+    if (!r.ready) break;
+    got.push_back(Ids(r));
+  }
+  CHECK(got.size() == calls);
+  int wrong = 0;
+  for (size_t i = 0; i < got.size(); ++i) wrong += got[i] != expected[i % frames.size()] ? 1 : 0;
+  if (wrong != 0) std::printf("depth %u strided %d: %d of %zu frames wrong\n", depth, strided ? 1 : 0, wrong, got.size());
+  CHECK(wrong == 0);
+
+  // A detector destroyed with strided frames in flight still owns the memory they are read from.
+  for (int i = 0; i < 5; ++i) {
+    av::Detector dropped(o);
+    dropped.Detect(buffer.data(), stride);
+    dropped.Detect(buffer.data(), stride);
+  }
+}
+
+double LargestCornerGap(const av::Detection &a, const av::Detection &b) {
+  double gap = 0.0;
+  for (int k = 0; k < 4; ++k) gap = std::max(gap, std::hypot(a.p[k][0] - b.p[k][0], a.p[k][1] - b.p[k][1]));
+  return gap;
+}
+
+// Tracking reports the same polished corners as a synchronous detector, on keyframes and tracked frames.
+void TestTrackingPolish() {
+  const auto frames = Frames("blur");
+  double effect = 0.0, error = 0.0;
+  for (const auto &f : frames) {
+    av::DetectorOptions o = Options(f);
+    const std::vector<av::Detection> plain = av::Detector(o).Detect(f.grey.data()).detections;
+    o.polish = true;
+    const std::vector<av::Detection> polished = av::Detector(o).Detect(f.grey.data()).detections;
+    o.mode = av::Mode::kTracking;
+    av::Detector tracker(o);
+    for (int round = 0; round < 3; ++round) {
+      for (const av::Detection &d : tracker.Detect(f.grey.data()).detections) {
+        for (const av::Detection &p : polished) {
+          if (p.id == d.id) error = std::max(error, LargestCornerGap(p, d));
+        }
+      }
+    }
+    for (const av::Detection &d : plain) {
+      for (const av::Detection &p : polished) {
+        if (p.id == d.id) effect = std::max(effect, LargestCornerGap(p, d));
+      }
+    }
+  }
+  std::printf("polish moves corners by up to %.4f px; tracking differs from sync by up to %.4f px\n", effect, error);
+  CHECK(effect > 0.02);
+  CHECK(error < 0.5 * effect);
+}
+
+constexpr int kSkipped = 77;
+
+// An imported YUYV frame gives the tag of the greyscale frame. Returns kSkipped without a usable dma-heap.
+int TestYuyvImport() {
+#ifdef __linux__
+  const auto frames = Frames("one-tag");
+  const eval::Image &im = frames[0];
+  const size_t pixels = im.grey.size();
+  const size_t bytes = (2 * pixels + 4095) / 4096 * 4096;
+  const int heap = open("/dev/dma_heap/system", O_RDWR | O_CLOEXEC);
+  dma_heap_allocation_data alloc{};
+  alloc.len = bytes;
+  alloc.fd_flags = O_RDWR | O_CLOEXEC;
+  const bool allocated = heap >= 0 && ioctl(heap, DMA_HEAP_IOCTL_ALLOC, &alloc) >= 0;
+  if (heap >= 0) close(heap);
+  if (!allocated) {
+    std::printf("skipped: no usable /dev/dma_heap/system\n");
+    return kSkipped;
+  }
+  const int fd = static_cast<int>(alloc.fd);
+  void *map = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  CHECK(map != MAP_FAILED);
+  if (map == MAP_FAILED) return 0;
+  uint8_t *yuyv = static_cast<uint8_t *>(map);
+  dma_buf_sync sync{};
+  sync.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE;
+  ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
+  for (size_t i = 0; i < pixels; ++i) {
+    yuyv[2 * i] = im.grey[i];
+    yuyv[2 * i + 1] = static_cast<uint8_t>(i * 37);
+  }
+  sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
+  ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
+
+  const av::Detection expected = av::Detector(Options(im)).Detect(im.grey.data()).detections.at(0);
+  for (uint32_t depth : {0u, 1u, 2u}) {
+    av::DetectorOptions o = Options(im);
+    if (depth > 0) {
+      o.mode = av::Mode::kPipelined;
+      o.pipeline_depth = depth;
+    }
+    av::Detector detector(o);
+    CHECK(Throws(av::ErrorCode::kInvalidArgument, [&] { detector.ImportDmaBufFrame(yuyv, fd, pixels, true); }));
+    detector.ImportDmaBufFrame(yuyv, fd, bytes, true);
+    for (int round = 0; round < 6; ++round) {
+      const av::Result &r = round % 2 == 0 ? detector.Detect(yuyv) : detector.DetectCopy(yuyv);
+      if (!r.ready) continue;
+      CHECK(r.detections.size() == 1);
+      if (r.detections.size() == 1) {
+        CHECK(r.detections[0].id == expected.id);
+        CHECK(LargestCornerGap(r.detections[0], expected) < 0.2);
+      }
+    }
+    CHECK(Throws(av::ErrorCode::kInvalidArgument, [&] { detector.Detect(yuyv, 2 * static_cast<size_t>(im.width)); }));
+  }
+  av::DetectorOptions tracking = Options(im);
+  tracking.mode = av::Mode::kTracking;
+  av::Detector tracker(tracking);
+  CHECK(Throws(av::ErrorCode::kUnsupported, [&] { tracker.ImportDmaBufFrame(yuyv, fd, bytes, true); }));
+  munmap(map, bytes);
+  close(fd);
+  return 0;
+#else
+  std::printf("skipped: dma-buf import needs Linux\n");
+  return kSkipped;
+#endif
+}
+
+// Run without a Vulkan driver: opening a device is a device error.
+void TestNoDevice() {
+  CHECK(Throws(av::ErrorCode::kDevice, [] { av::Device::Create(); }));
 }
 
 void TestTracking(bool async) {
@@ -311,7 +478,20 @@ void TestErrors() {
   // A cluster minimum below 2 is raised, not rejected.
   CHECK(!Throws(av::ErrorCode::kInvalidArgument, [&] { av::DetectorOptions o = base; o.min_cluster_pixels = 0; av::Detector d(o); }));
   // The frame size must divide by the decimation.
-  CHECK(Throws(av::ErrorCode::kRuntime, [&] { av::DetectorOptions o = base; o.width = 642; o.decimation = 4; av::Detector d(o); }));
+  CHECK(Throws(av::ErrorCode::kInvalidArgument, [&] {
+    av::Detector d(base);
+    d.Detect(frames[0].grey.data(), base.width - 1);
+  }));
+  CHECK(Throws(av::ErrorCode::kInvalidArgument, [&] {
+    av::Detector d(base);
+    d.ImportHostFrame(frames[0].grey.data(), 16);
+  }));
+  CHECK(Throws(av::ErrorCode::kInvalidArgument, [&] {
+    av::DeviceOptions o;
+    o.device_index = 1000;
+    av::Device::Create(o);
+  }));
+  CHECK(Throws(av::ErrorCode::kInvalidArgument, [&] { av::DetectorOptions o = base; o.width = 642; o.decimation = 4; av::Detector d(o); }));
 }
 
 // The candidate filters, on grey-margin frame 0: ids 551 (largest tag), 134 and 340 (smallest).
@@ -366,7 +546,8 @@ void TestFilters() {
     av::Detector detector(o);
     detector.Detect(im.grey.data());
     detector.Detect(im.grey.data());
-    CHECK(detector.Flush().detections.empty());
+    const av::Result &r = detector.Flush();
+    CHECK(r.ready && r.detections.empty());
   }
   for (bool async : {false, true}) {
     av::DetectorOptions o = Options(im);
@@ -413,9 +594,17 @@ int main(int argc, char **argv) {
   const std::string which = argc > 2 ? argv[2] : "all";
   const bool all = which == "all";
   try {
+    if (which == "yuyv") {
+      const int code = TestYuyvImport();
+      if (code != 0) return code;
+    }
+    if (which == "nodevice") TestNoDevice();
     if (all || which == "sync") TestSync();
     if (all || which == "pipelined") TestPipelined(1), TestPipelined(2);
-    if (all || which == "tracking") TestTracking(false), TestTracking(true);
+    if (all || which == "tracking") TestTracking(false), TestTracking(true), TestTrackingPolish();
+    if (all || which == "lifetime") {
+      for (uint32_t depth : {1u, 2u}) TestPipelinedLifetime(depth, true), TestPipelinedLifetime(depth, false);
+    }
     if (all || which == "levels") TestLevels();
     if (all || which == "pose") TestPose();
     if (all || which == "stride") TestStride();

@@ -5,12 +5,14 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <iterator>
 #include <utility>
 
 #include "vkapriltag/FramePipeline.h"
 #include "vkapriltag/PoseEstimator.h"
 #include "vkapriltag/TagDecoder.h"
 #include "vkapriltag/TrackingDetector.h"
+#include "vkapriltag/common/Errors.h"
 #include "vkapriltag/gpu/GpuDetector.h"
 #include "vkapriltag/gpu/MultiLevelDetector.h"
 #include "vkapriltag/gpu/QuadDecode.h"
@@ -33,6 +35,10 @@ auto Guard(F &&f) -> decltype(f()) {
     throw;
   } catch (const std::invalid_argument &e) {
     throw Error(ErrorCode::kInvalidArgument, e.what());
+  } catch (const DeviceError &e) {
+    throw Error(ErrorCode::kDevice, e.what());
+  } catch (const UnsupportedError &e) {
+    throw Error(ErrorCode::kUnsupported, e.what());
   } catch (const std::exception &e) {
     throw Error(ErrorCode::kRuntime, e.what());
   }
@@ -70,6 +76,10 @@ struct Detector::Impl {
   std::vector<const Family *> families;
   DetectorConfig config;
   std::shared_ptr<WorkerPool> pool;
+  // Greyscale copies of frames; declared before the stages, whose destructors may still read them.
+  std::vector<std::vector<uint8_t>> copies;
+  const uint8_t *last_copy = nullptr;
+  std::vector<const uint8_t *> yuyv_frames;  // keys of the imported YUYV frames
   std::unique_ptr<vk::Lane> lane, lane_second;
   std::unique_ptr<GpuDetector> gpu, gpu_second;
   std::unique_ptr<QuadDecode> quad;
@@ -78,7 +88,6 @@ struct Detector::Impl {
   std::unique_ptr<TrackingDetector> tracker;
   std::unique_ptr<MultiLevelDetector> multi;
   std::unique_ptr<PoseEstimator> pose;
-  std::vector<uint8_t> packed;
   Result result;
 
   explicit Impl(const DetectorOptions &o, std::shared_ptr<Device> d) : options(o), device(std::move(d)) {
@@ -158,6 +167,7 @@ struct Detector::Impl {
       tracking.enabled = true;
       tracking.async = options.tracking_async;
       tracker = std::make_unique<TrackingDetector>(ctx, decoder_config, config, tracking, lane_ptr);
+      if (options.polish) tracker->SetPolish(true);
     } else {
       decoder = std::make_unique<TagDecoder>(decoder_config, decimation, options.cpu_threads, RefineEdgesMethod::kProfile,
                                              options.probe_margin, WorkerPoolOptions(), false, options.small_tag_rescue, pool);
@@ -190,6 +200,13 @@ struct Detector::Impl {
     Fail(ErrorCode::kUnsupported, "frames cannot be imported in multi-level mode");
   }
 
+  void CheckImport(const uint8_t *key, size_t bytes, size_t bytes_per_pixel) const {
+    if (key == nullptr) Fail(ErrorCode::kInvalidArgument, "the frame is null");
+    if (bytes < bytes_per_pixel * options.width * options.height) {
+      Fail(ErrorCode::kInvalidArgument, "the imported buffer is smaller than the frame");
+    }
+  }
+
   void Publish(const DetectionList &list, Clock::time_point start) {
     result.detections.assign(list.begin(), list.end());
     result.ready = true;
@@ -201,34 +218,66 @@ struct Detector::Impl {
     result.timing.total_ms = Ms(start, end);
   }
 
-  const Result &Run(const uint8_t *grey, size_t stride) {
+  // Publishes the frame the pipeline just finished, or an empty result when there is none.
+  void PublishPipelined(const DetectionList *list, Clock::time_point start) {
+    result.timing.gpu_ms = pipeline->last_profile().total_ms;
+    result.timing.submits = pipeline->last_profile().submits;
+    result.timing.candidates = static_cast<uint32_t>(pipeline->last_quads().size());
+    if (list != nullptr) {
+      Publish(*list, start);
+      return;
+    }
+    result.ready = false;
+    result.detections.clear();
+    result.poses.clear();
+    result.timing = Timing();
+    result.timing.total_ms = Ms(start, Clock::now());
+  }
+
+  // A width * height buffer that no frame in flight reads.
+  uint8_t *AcquireCopy() {
+    const auto busy = [&](const uint8_t *p) {
+      return pipeline ? pipeline->InUse(p) : tracker != nullptr && p == last_copy;
+    };
+    auto it = std::find_if(copies.begin(), copies.end(), [&](const auto &c) { return !busy(c.data()); });
+    if (it == copies.end()) {
+      copies.emplace_back(static_cast<size_t>(options.width) * options.height);
+      it = std::prev(copies.end());
+    }
+    last_copy = it->data();
+    return it->data();
+  }
+
+  // Whether a stage goes on reading the caller's frame after Detect() has returned.
+  bool KeepsFrame() const { return pipeline || (tracker && tracker->async() && !tracker->tracking().async_copy); }
+
+  const Result &Run(const uint8_t *grey, size_t stride, bool copy) {
     const auto start = Clock::now();
     result.timing = Timing();
-    const uint8_t *frame = grey;
-    if (stride != 0 && stride != options.width) {
-      packed.resize(static_cast<size_t>(options.width) * options.height);
-      for (uint32_t y = 0; y < options.height; ++y) {
-        std::memcpy(packed.data() + static_cast<size_t>(y) * options.width, grey + static_cast<size_t>(y) * stride,
-                    options.width);
-      }
-      frame = packed.data();
+    const size_t width = options.width;
+    const bool yuyv = std::find(yuyv_frames.begin(), yuyv_frames.end(), grey) != yuyv_frames.end();
+    if (yuyv && stride != 0) Fail(ErrorCode::kInvalidArgument, "an imported YUYV frame has no stride");
+    if (stride == 0) stride = width;
+    if (stride < width) Fail(ErrorCode::kInvalidArgument, "the stride is smaller than the width");
+    copy = copy && KeepsFrame();
+    const uint8_t *frame = grey;   // what the GPU reads
+    const uint8_t *decode = grey;  // what the CPU reads
+    if (yuyv) {
+      uint8_t *luma = AcquireCopy();
+      const size_t pixels = width * options.height;
+      for (size_t i = 0; i < pixels; ++i) luma[i] = grey[2 * i];
+      decode = luma;
+      if (copy) frame = luma;
+    } else if (stride != width || copy) {
+      uint8_t *packed = AcquireCopy();
+      for (uint32_t y = 0; y < options.height; ++y) std::memcpy(packed + y * width, grey + y * stride, width);
+      frame = decode = packed;
     }
 
     if (tracker) {
       Publish(tracker->Detect(frame), start);
     } else if (pipeline) {
-      const DetectionList *list = pipeline->Push(frame, options.width, options.height, config.reversed_border);
-      result.timing.gpu_ms = pipeline->last_profile().total_ms;
-      result.timing.submits = pipeline->last_profile().submits;
-      result.timing.candidates = static_cast<uint32_t>(pipeline->last_quads().size());
-      if (list != nullptr) {
-        Publish(*list, start);
-      } else {
-        result.ready = false;
-        result.detections.clear();
-        result.poses.clear();
-        result.timing.total_ms = Ms(start, Clock::now());
-      }
+      PublishPipelined(pipeline->Push(frame, options.width, options.height, config.reversed_border, decode), start);
     } else if (multi) {
       const auto t0 = Clock::now();
       const std::vector<DetectedQuad> quads = multi->Detect(frame);
@@ -248,7 +297,7 @@ struct Detector::Impl {
       const auto t2 = Clock::now();
       result.timing.quad_ms = Ms(t1, t2);
       result.timing.candidates = static_cast<uint32_t>(quads.size());
-      const DetectionList &list = decoder->Decode(quads, frame, options.width, options.height, config.reversed_border);
+      const DetectionList &list = decoder->Decode(quads, decode, options.width, options.height, config.reversed_border);
       result.timing.decode_ms = Ms(t2, Clock::now());
       Publish(list, start);
     }
@@ -265,19 +314,20 @@ Detector::~Detector() = default;
 
 const Result &Detector::Detect(const uint8_t *grey, size_t stride) {
   if (grey == nullptr) throw Error(ErrorCode::kInvalidArgument, "the frame is null");
-  return Guard([&]() -> const Result & { return impl_->Run(grey, stride); });
+  return Guard([&]() -> const Result & { return impl_->Run(grey, stride, false); });
+}
+
+const Result &Detector::DetectCopy(const uint8_t *grey, size_t stride) {
+  if (grey == nullptr) throw Error(ErrorCode::kInvalidArgument, "the frame is null");
+  return Guard([&]() -> const Result & { return impl_->Run(grey, stride, true); });
 }
 
 const Result &Detector::Flush() {
   return Guard([&]() -> const Result & {
     if (impl_->pipeline) {
       const auto start = Clock::now();
-      const DetectionList *list = impl_->pipeline->Flush();
-      if (list != nullptr) {
-        impl_->Publish(*list, start);
-      } else {
-        impl_->result.ready = false;
-      }
+      impl_->result.timing = Timing();
+      impl_->PublishPipelined(impl_->pipeline->Flush(), start);
     }
     return impl_->result;
   });
@@ -285,6 +335,7 @@ const Result &Detector::Flush() {
 
 void Detector::ImportHostFrame(const uint8_t *ptr, size_t bytes) {
   Guard([&] {
+    impl_->CheckImport(ptr, bytes, 1);
     impl_->AnyGpu().ImportHostFrame(ptr, bytes);
     if (impl_->gpu_second) impl_->gpu_second->ImportHostFrame(ptr, bytes);
   });
@@ -292,8 +343,11 @@ void Detector::ImportHostFrame(const uint8_t *ptr, size_t bytes) {
 
 void Detector::ImportDmaBufFrame(const uint8_t *key, int dmabuf_fd, size_t bytes, bool yuyv) {
   Guard([&] {
+    impl_->CheckImport(key, bytes, yuyv ? 2 : 1);
+    if (yuyv && impl_->tracker) Fail(ErrorCode::kUnsupported, "YUYV frames cannot be imported in mode kTracking");
     impl_->AnyGpu().ImportDmaBufFrame(key, dmabuf_fd, bytes, yuyv);
     if (impl_->gpu_second) impl_->gpu_second->ImportDmaBufFrame(key, dmabuf_fd, bytes, yuyv);
+    if (yuyv) impl_->yuyv_frames.push_back(key);
   });
 }
 

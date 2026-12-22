@@ -95,6 +95,24 @@ pipelined = vk.Detector(o)
 assert not pipelined.DetectBuffer(frame).ready
 assert pipelined.Flush().ready
 
+# The caller's buffer may change or go away between the calls.
+o.pipeline_depth = 2
+pipelined = vk.Detector(o)
+found = []
+for i in range(6):
+    scratch = bytearray(frame)
+    r = pipelined.DetectBuffer(scratch) if i % 2 else pipelined.DetectBytes(vk.ByteVector(list(scratch)))
+    scratch[:] = bytes(len(scratch))
+    del scratch
+    if r.ready:
+        found.append([d.id for d in r.detections])
+while True:
+    r = pipelined.Flush()
+    if not r.ready:
+        break
+    found.append([d.id for d in r.detections])
+assert found == [[316]] * 6, found
+
 # Errors become Python exceptions.
 for call, kind in (
     (lambda: detector.DetectBuffer(frame[:100]), ValueError),

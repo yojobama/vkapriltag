@@ -1,5 +1,6 @@
 #include "vkapriltag/gpu/GpuDetector.h"
 
+#include "vkapriltag/common/Errors.h"
 #include "vkapriltag/common/Profiler.h"
 #include "vkapriltag/gpu/CpuDecimate.h"
 #include "vkapriltag/vk/EmbeddedShaders.h"
@@ -95,30 +96,30 @@ GpuDetector::GpuDetector(vk::Context &ctx, vk::Lane &lane, vk::Lane *transfer_la
             "vkCreateSemaphore");
   }
   if (config_.decimation == 0) {
-    throw std::runtime_error("decimation must be >= 1");
+    throw std::invalid_argument("decimation must be >= 1");
   }
   if (config_.width % config_.decimation != 0 || config_.height % config_.decimation != 0) {
-    throw std::runtime_error("width and height must each be evenly divisible by decimation");
+    throw std::invalid_argument("width and height must each be evenly divisible by decimation");
   }
   // The boundary passes work on the decimated interior, which needs at least one pixel.
   if (config_.width / config_.decimation < 3 || config_.height / config_.decimation < 3) {
-    throw std::runtime_error("width/decimation and height/decimation must each be >= 3");
+    throw std::invalid_argument("width/decimation and height/decimation must each be >= 3");
   }
   if (config_.max_uf_iterations == 0) {
-    throw std::runtime_error("max_uf_iterations must be >= 1");
+    throw std::invalid_argument("max_uf_iterations must be >= 1");
   }
   // QBPoint/IPoint pack the doubled decimated coordinate (at most 2*width/decimation) into 14 bits
   // per axis; rejects configurations that would truncate it.
   const uint32_t max_packed_x = 2u * (config_.width / config_.decimation);
   const uint32_t max_packed_y = 2u * (config_.height / config_.decimation);
   if (max_packed_x > 16383 || max_packed_y > 16383) {
-    throw std::runtime_error(
+    throw std::invalid_argument(
         "2*(width/decimation) and 2*(height/decimation) must each be <= 16383");
   }
   // RawLineFitPoint packs blob_index into 22 bits (see common.glsl), bounding max_raw_blobs.
   static_assert(sizeof(RawLineFitPoint) == 8, "RawLineFitPoint packing changed");
   if (config_.max_raw_blobs > (1u << 22)) {
-    throw std::runtime_error(
+    throw std::invalid_argument(
         "max_raw_blobs must be <= 2^22 to fit RawLineFitPoint's packed blob_index");
   }
 
@@ -203,7 +204,7 @@ GpuDetector::GpuDetector(vk::Context &ctx, vk::Lane &lane, vk::Lane *transfer_la
   const uint64_t max_groups = caps.max_workgroup_count[0];
   const uint64_t decimated_pixels = uint64_t(decimated_width_) * decimated_height_;
   if ((decimated_pixels + plan_.wg1d.x - 1) / plan_.wg1d.x > max_groups) {
-    throw std::runtime_error("the decimated frame exceeds this device's workgroup-count limit; "
+    throw UnsupportedError("the decimated frame exceeds this device's workgroup-count limit; "
                              "raise the decimation");
   }
   qbp_capacity_ = static_cast<uint32_t>(std::min<uint64_t>(qbp_capacity_, max_groups * plan_.wg1d.x));

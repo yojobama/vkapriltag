@@ -294,8 +294,9 @@ rounding they would change.
 `FramePipeline(detector, quad_decode, tag_decoder)` overlaps the GPU pass of frame N with the CPU tail of frame N-1: each
 slot owns a thread that runs `GpuDetector::Detect`; `Push` hands over a frame and decodes the one before it on the caller's
 thread. Results arrive one `Push` late (two with a second `GpuDetector` that has its own `vk::Lane`, which doubles the device
-memory). The line-fit records are copied out of the in-place view before the next `Detect`. `Flush()` drains it. The frame
-buffer must stay valid until `depth()` further calls have returned.
+memory). The line-fit records are copied out of the in-place view before the next `Detect`. Each `Flush()` finishes the oldest
+frame in flight. The frame buffer must stay valid until `depth()` further calls have returned; `Detector` gives strided and
+`DetectCopy` frames a buffer that no frame in flight reads (`InUse`).
 
 ### 7.2 TrackingDetector (opt-in)
 
@@ -378,7 +379,7 @@ Only these headers are installed (`deps_lint` enforces it, and that they include
 
 | Header | Contents |
 | --- | --- |
-| `Detector.h` | `Detector` (pimpl; `Detect`, `Flush`, `ImportHostFrame`, `ImportDmaBufFrame`, `Reset`, `Describe`), `DetectorOptions`, `Mode`, `Level`, `Result`, `Timing`, `Device`, `DeviceOptions`, `Error`, `ErrorCode` |
+| `Detector.h` | `Detector` (pimpl; `Detect`, `DetectCopy`, `Flush`, `ImportHostFrame`, `ImportDmaBufFrame`, `Reset`, `Describe`), `DetectorOptions`, `Mode`, `Level`, `Result`, `Timing`, `Device`, `DeviceOptions`, `Error`, `ErrorCode` |
 | `Detection.h` | `Detection` (family, id, hamming, `decision_margin`, `H[9]`, centre `c`, corners `p`), `DetectionList` |
 | `Family.h` | `Family` (`ByName`, `All`) |
 | `Pose.h` | `CameraIntrinsics`, `TagPose`, `TagPosePair` |
@@ -412,7 +413,8 @@ const Result &result = detector.Detect(grey);       // detections, poses (when o
 
 One `WorkerPool` serves the quad fit, the decode and the pose estimator. `PoseEstimator` runs on the result when `tag_size` is positive.
 Combinations the stages cannot do (levels with tracking or pipelining, families of different border width) throw
-`Error(ErrorCode::kUnsupported)`. The candidate filters `min_white_black_diff` (block contrast, at most 255), `min_cluster_pixels` (raised to 2),
+`Error(ErrorCode::kUnsupported)`. Internal `DeviceError` and `UnsupportedError` (`common/Errors.h`) become `kDevice` and
+`kUnsupported`, `std::invalid_argument` becomes `kInvalidArgument` and anything else `kRuntime`. The candidate filters `min_white_black_diff` (block contrast, at most 255), `min_cluster_pixels` (raised to 2),
 `min_tag_pixels` (a level's own non-zero value wins for that level) and `probe_margin` (finite, not negative) reach `DetectorConfig` and the
 `TagDecoder` of every mode; the matching environment variables override them, and small-tag rescue still adjusts the first two on top
 (`probe_margin` drops a candidate whose unrefined margin is below it, only with edge refinement and one family).
