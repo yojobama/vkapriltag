@@ -500,22 +500,33 @@ bool LevelPass(double cell, const Image *im, Quad *quad, double *ramp = nullptr)
   return true;
 }
 
-// Heckbert's projective map of the unit square onto quad q, applied to (u, v); q's corners 0..3 are
-// the square's (0,0), (1,0), (1,1) and (0,1).
-void SquareToQuad(const Quad *q, double u, double v, double *x, double *y) {
-  const double dx1 = q->p[1][0] - q->p[2][0], dx2 = q->p[3][0] - q->p[2][0];
-  const double dy1 = q->p[1][1] - q->p[2][1], dy2 = q->p[3][1] - q->p[2][1];
-  const double sx = q->p[0][0] - q->p[1][0] + q->p[2][0] - q->p[3][0];
-  const double sy = q->p[0][1] - q->p[1][1] + q->p[2][1] - q->p[3][1];
-  const double den = dx1 * dy2 - dx2 * dy1;
-  const double g = den != 0 ? (sx * dy2 - dx2 * sy) / den : 0;
-  const double h = den != 0 ? (dx1 * sy - sx * dy1) / den : 0;
-  const double a = q->p[1][0] - q->p[0][0] + g * q->p[1][0], b = q->p[3][0] - q->p[0][0] + h * q->p[3][0];
-  const double d = q->p[1][1] - q->p[0][1] + g * q->p[1][1], e = q->p[3][1] - q->p[0][1] + h * q->p[3][1];
-  const double w = g * u + h * v + 1;
-  *x = (a * u + b * v + q->p[0][0]) / w;
-  *y = (d * u + e * v + q->p[0][1]) / w;
-}
+// Heckbert's projective map of the unit square onto a quad, whose corners 0..3 are the square's (0,0), (1,0), (1,1)
+// and (0,1).
+struct SquareMap {
+  double a, b, c, d, e, f, g, h;
+
+  explicit SquareMap(const Quad *q) {
+    const double dx1 = q->p[1][0] - q->p[2][0], dx2 = q->p[3][0] - q->p[2][0];
+    const double dy1 = q->p[1][1] - q->p[2][1], dy2 = q->p[3][1] - q->p[2][1];
+    const double sx = q->p[0][0] - q->p[1][0] + q->p[2][0] - q->p[3][0];
+    const double sy = q->p[0][1] - q->p[1][1] + q->p[2][1] - q->p[3][1];
+    const double den = dx1 * dy2 - dx2 * dy1;
+    g = den != 0 ? (sx * dy2 - dx2 * sy) / den : 0;
+    h = den != 0 ? (dx1 * sy - sx * dy1) / den : 0;
+    a = q->p[1][0] - q->p[0][0] + g * q->p[1][0];
+    b = q->p[3][0] - q->p[0][0] + h * q->p[3][0];
+    c = q->p[0][0];
+    d = q->p[1][1] - q->p[0][1] + g * q->p[1][1];
+    e = q->p[3][1] - q->p[0][1] + h * q->p[3][1];
+    f = q->p[0][1];
+  }
+
+  void Apply(double u, double v, double *x, double *y) const {
+    const double w = 1.0 / (g * u + h * v + 1);
+    *x = (a * u + b * v + c) * w;
+    *y = (d * u + e * v + f) * w;
+  }
+};
 
 // Centre of mass of the strongest positive gradient lobe of prof[from..to] (falling: the strongest
 // negative one); -1 if there is none.
@@ -547,12 +558,13 @@ double LobeCentroid(const double *prof, int from, int to, bool falling) {
 // Returns false with too few edges of either polarity.
 bool PayloadShrink(const Quad *q, int width_cells, const Image *im, double mid, double *shrink) {
   constexpr int kN = 17;
+  const SquareMap map(q);
   const double cells = width_cells;
   double spp = 0, spk = 0, skk = 0, sps = 0, sks = 0;
   int rising = 0, falling = 0;
   for (int axis = 0; axis < 2; ++axis) {
     const auto at = [&](double along, double across, double *x, double *y, double *out) {
-      SquareToQuad(q, (axis == 0 ? along : across) / cells, (axis == 0 ? across : along) / cells, x, y);
+      map.Apply((axis == 0 ? along : across) / cells, (axis == 0 ? across : along) / cells, x, y);
       return geom::SampleEdge<float>(im, *x, *y, out);
     };
     for (int row = 1; row < width_cells - 1; ++row) {
@@ -595,11 +607,12 @@ bool PayloadShrink(const Quad *q, int width_cells, const Image *im, double mid, 
 // levels are not clipped, too few cells can be measured, or the sides disagree).
 double ClipBias(const Quad *q, int width_cells, const Image *im) {
   const double cells = width_cells;
+  const SquareMap map(q);
   double black_v[64], white_v[64];
   int nb = 0, nw = 0;
   auto at = [&](double u, double v, double *out) {
     double x, y;
-    SquareToQuad(q, u, v, &x, &y);
+    map.Apply(u, v, &x, &y);
     return geom::SampleEdge<float>(im, x, y, out);
   };
   for (int i = 0; i < width_cells && nb < 62; ++i) {  // border cells along the top and bottom
@@ -636,7 +649,7 @@ double ClipBias(const Quad *q, int width_cells, const Image *im) {
       bool ok = true;
       for (int j = 0; j < kN && ok; ++j) {
         uv(-0.5 + 2.0 * j / (kN - 1), &u, &v);
-        SquareToQuad(q, u, v, &px[j], &py[j]);
+        map.Apply(u, v, &px[j], &py[j]);
         ok = geom::SampleEdge<float>(im, px[j], py[j], &prof[j]);
       }
       if (!ok) continue;

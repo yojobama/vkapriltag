@@ -5,12 +5,13 @@
 #include "Geometry.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
 #include <emmintrin.h>
-#elif defined(__ARM_NEON)
+#elif defined(__aarch64__) || defined(_M_ARM64)
 #include <arm_neon.h>
 #endif
 #include <vector>
@@ -24,6 +25,7 @@ constexpr int kMaxC = 8;             // columns (or rows) one pixel's frozen win
 constexpr int kMaxJ = 11;            // homography plus up to three blur parameters
 constexpr int kMotionPixels = 800;  // working-set size of the motion-blur search
 constexpr int kMaxT = 16;           // all parameters: geometry, blur, three levels, two slopes
+constexpr int kBlock = 128;         // pixels evaluated at a time, so that their columns stay in the L1 cache
 
 unsigned DevFlags() {
   static const unsigned v = static_cast<unsigned>(
@@ -51,11 +53,156 @@ struct Knobs {
 };
 const Knobs kKnobs;
 
-// Standard normal CDF, density and CDF integral (z Phi(z) + phi(z)), tabulated over [-4, 4].
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+using V4 = __m128;
+inline V4 VSet(float a) { return _mm_set1_ps(a); }
+inline V4 VLoad(const float *p) { return _mm_loadu_ps(p); }
+inline void VStore(float *p, V4 v) { _mm_storeu_ps(p, v); }
+inline V4 VAdd(V4 a, V4 b) { return _mm_add_ps(a, b); }
+inline V4 VSub(V4 a, V4 b) { return _mm_sub_ps(a, b); }
+inline V4 VMul(V4 a, V4 b) { return _mm_mul_ps(a, b); }
+inline V4 VDiv(V4 a, V4 b) { return _mm_div_ps(a, b); }
+inline V4 VMin(V4 a, V4 b) { return _mm_min_ps(a, b); }
+inline V4 VMax(V4 a, V4 b) { return _mm_max_ps(a, b); }
+inline V4 VSqrt(V4 a) { return _mm_sqrt_ps(a); }
+inline V4 VMulAdd(V4 acc, V4 a, V4 b) { return _mm_add_ps(acc, _mm_mul_ps(a, b)); }
+// Comparisons give masks of all ones or zeros per lane.
+inline V4 VGe(V4 a, V4 b) { return _mm_cmpge_ps(a, b); }
+inline V4 VAnd(V4 a, V4 b) { return _mm_and_ps(a, b); }
+inline V4 VOr(V4 a, V4 b) { return _mm_or_ps(a, b); }
+inline V4 VAndNot(V4 mask, V4 a) { return _mm_andnot_ps(mask, a); }  // a where the mask is clear, else 0
+inline int VBits(V4 mask) { return _mm_movemask_ps(mask); }
+inline V4 VTrunc(V4 a) { return _mm_cvtepi32_ps(_mm_cvttps_epi32(a)); }
+inline void VStoreInt(int *p, V4 a) { _mm_storeu_si128(reinterpret_cast<__m128i *>(p), _mm_cvttps_epi32(a)); }
+inline void VTranspose(V4 *a, V4 *b, V4 *c, V4 *d) { _MM_TRANSPOSE4_PS(*a, *b, *c, *d); }
+#elif defined(__aarch64__) || defined(_M_ARM64)
+using V4 = float32x4_t;
+inline V4 VSet(float a) { return vdupq_n_f32(a); }
+inline V4 VLoad(const float *p) { return vld1q_f32(p); }
+inline void VStore(float *p, V4 v) { vst1q_f32(p, v); }
+inline V4 VAdd(V4 a, V4 b) { return vaddq_f32(a, b); }
+inline V4 VSub(V4 a, V4 b) { return vsubq_f32(a, b); }
+inline V4 VMul(V4 a, V4 b) { return vmulq_f32(a, b); }
+inline V4 VDiv(V4 a, V4 b) { return vdivq_f32(a, b); }
+inline V4 VMin(V4 a, V4 b) { return vminq_f32(a, b); }
+inline V4 VMax(V4 a, V4 b) { return vmaxq_f32(a, b); }
+inline V4 VSqrt(V4 a) { return vsqrtq_f32(a); }
+inline V4 VMulAdd(V4 acc, V4 a, V4 b) { return vfmaq_f32(acc, a, b); }
+// Comparisons give masks of all ones or zeros per lane.
+inline V4 VGe(V4 a, V4 b) { return vreinterpretq_f32_u32(vcgeq_f32(a, b)); }
+inline V4 VAnd(V4 a, V4 b) { return vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(a), vreinterpretq_u32_f32(b))); }
+inline V4 VOr(V4 a, V4 b) { return vreinterpretq_f32_u32(vorrq_u32(vreinterpretq_u32_f32(a), vreinterpretq_u32_f32(b))); }
+// a where the mask is clear, else 0
+inline V4 VAndNot(V4 mask, V4 a) { return vreinterpretq_f32_u32(vbicq_u32(vreinterpretq_u32_f32(a), vreinterpretq_u32_f32(mask))); }
+inline int VBits(V4 mask) {
+  static const uint32_t kBit[4] = {1, 2, 4, 8};
+  return static_cast<int>(vaddvq_u32(vandq_u32(vreinterpretq_u32_f32(mask), vld1q_u32(kBit))));
+}
+inline void VStoreInt(int *p, V4 a) { vst1q_s32(p, vcvtq_s32_f32(a)); }
+inline void VTranspose(V4 *a, V4 *b, V4 *c, V4 *d) {
+  const float32x4x2_t ab = vtrnq_f32(*a, *b), cd = vtrnq_f32(*c, *d);
+  *a = vcombine_f32(vget_low_f32(ab.val[0]), vget_low_f32(cd.val[0]));
+  *b = vcombine_f32(vget_low_f32(ab.val[1]), vget_low_f32(cd.val[1]));
+  *c = vcombine_f32(vget_high_f32(ab.val[0]), vget_high_f32(cd.val[0]));
+  *d = vcombine_f32(vget_high_f32(ab.val[1]), vget_high_f32(cd.val[1]));
+}
+#else
+struct V4 {
+  float v[4];
+};
+template <typename F>
+inline V4 VEach(F f) { return V4{{f(0), f(1), f(2), f(3)}}; }
+inline float MaskOf(bool b) { return std::bit_cast<float>(b ? 0xFFFFFFFFu : 0u); }
+inline uint32_t BitsOf(float f) { return std::bit_cast<uint32_t>(f); }
+inline V4 VSet(float a) { return V4{{a, a, a, a}}; }
+inline V4 VLoad(const float *p) { return V4{{p[0], p[1], p[2], p[3]}}; }
+inline void VStore(float *p, V4 v) { std::copy(v.v, v.v + 4, p); }
+inline V4 VAdd(V4 a, V4 b) { return VEach([&](int l) { return a.v[l] + b.v[l]; }); }
+inline V4 VSub(V4 a, V4 b) { return VEach([&](int l) { return a.v[l] - b.v[l]; }); }
+inline V4 VMul(V4 a, V4 b) { return VEach([&](int l) { return a.v[l] * b.v[l]; }); }
+inline V4 VDiv(V4 a, V4 b) { return VEach([&](int l) { return a.v[l] / b.v[l]; }); }
+inline V4 VMin(V4 a, V4 b) { return VEach([&](int l) { return a.v[l] < b.v[l] ? a.v[l] : b.v[l]; }); }
+inline V4 VMax(V4 a, V4 b) { return VEach([&](int l) { return a.v[l] > b.v[l] ? a.v[l] : b.v[l]; }); }
+inline V4 VSqrt(V4 a) { return VEach([&](int l) { return std::sqrt(a.v[l]); }); }
+inline V4 VMulAdd(V4 acc, V4 a, V4 b) { return VEach([&](int l) { return acc.v[l] + a.v[l] * b.v[l]; }); }
+// Comparisons give masks of all ones or zeros per lane.
+inline V4 VGe(V4 a, V4 b) { return VEach([&](int l) { return MaskOf(a.v[l] >= b.v[l]); }); }
+inline V4 VAnd(V4 a, V4 b) { return VEach([&](int l) { return std::bit_cast<float>(BitsOf(a.v[l]) & BitsOf(b.v[l])); }); }
+inline V4 VOr(V4 a, V4 b) { return VEach([&](int l) { return std::bit_cast<float>(BitsOf(a.v[l]) | BitsOf(b.v[l])); }); }
+// a where the mask is clear, else 0
+inline V4 VAndNot(V4 mask, V4 a) {
+  return VEach([&](int l) { return std::bit_cast<float>(~BitsOf(mask.v[l]) & BitsOf(a.v[l])); });
+}
+inline int VBits(V4 mask) {
+  int bits = 0;
+  for (int l = 0; l < 4; ++l) bits |= static_cast<int>(BitsOf(mask.v[l]) >> 31) << l;
+  return bits;
+}
+inline V4 VTrunc(V4 a) { return VEach([&](int l) { return static_cast<float>(static_cast<int>(a.v[l])); }); }
+inline void VStoreInt(int *p, V4 a) {
+  for (int l = 0; l < 4; ++l) p[l] = static_cast<int>(a.v[l]);
+}
+inline void VTranspose(V4 *a, V4 *b, V4 *c, V4 *d) {
+  const V4 m[4] = {*a, *b, *c, *d};
+  V4 *const out[4] = {a, b, c, d};
+  for (int i = 0; i < 4; ++i) *out[i] = VEach([&](int l) { return m[l].v[i]; });
+}
+#endif
+
+// Whether a mask is set in every lane.
+#if defined(__aarch64__) || defined(_M_ARM64)
+inline bool VAll(V4 mask) { return vminvq_u32(vreinterpretq_u32_f32(mask)) != 0; }
+#else
+inline bool VAll(V4 mask) { return VBits(mask) == 15; }
+#endif
+
+inline double VSum(V4 v) {
+  float t[4];
+  VStore(t, v);
+  return (static_cast<double>(t[0]) + t[1]) + (static_cast<double>(t[2]) + t[3]);
+}
+// The sums over the lanes of four vectors.
+inline V4 VSum4(V4 a, V4 b, V4 c, V4 d) {
+  VTranspose(&a, &b, &c, &d);
+  return VAdd(VAdd(a, b), VAdd(c, d));
+}
+inline V4 VSelect(V4 mask, V4 a, V4 b) { return VOr(VAnd(mask, a), VAndNot(mask, b)); }
+// The floor for values above -60, as a float; lower values give -60.
+#if defined(__aarch64__) || defined(_M_ARM64)
+inline V4 VFloor(V4 a) { return vrndmq_f32(VMax(a, VSet(-60.0f))); }
+#else
+inline V4 VFloor(V4 a) { return VSub(VTrunc(VAdd(VMax(a, VSet(-60.0f)), VSet(64.0f))), VSet(64.0f)); }
+#endif
+
+// The standard normal distribution and density at z, clamped to [-4, 4]: Abramowitz and Stegun 26.2.17, with
+// exp(-z^2 / 2) as the 16th power of a sixth-order series.
+inline void Normal(V4 z, V4 *cdf, V4 *pdf) {
+  z = VMin(VMax(z, VSet(-4.0f)), VSet(4.0f));
+  const V4 h = VMul(VMul(z, z), VSet(-1.0f / 32.0f));
+  V4 e = VMulAdd(VSet(1.0f / 120.0f), h, VSet(1.0f / 720.0f));
+  e = VMulAdd(VSet(1.0f / 24.0f), h, e);
+  e = VMulAdd(VSet(1.0f / 6.0f), h, e);
+  e = VMulAdd(VSet(0.5f), h, e);
+  e = VMulAdd(VSet(1.0f), h, e);
+  e = VMulAdd(VSet(1.0f), h, e);
+  for (int k = 0; k < 4; ++k) e = VMul(e, e);
+  const V4 p = VMul(e, VSet(0.3989422804f));
+  const V4 az = VMax(z, VSub(VSet(0.0f), z));
+  const V4 t = VDiv(VSet(1.0f), VMulAdd(VSet(1.0f), az, VSet(0.2316419f)));
+  V4 q = VMulAdd(VSet(-1.821255978f), t, VSet(1.330274429f));
+  q = VMulAdd(VSet(1.781477937f), t, q);
+  q = VMulAdd(VSet(-0.356563782f), t, q);
+  q = VMulAdd(VSet(0.319381530f), t, q);
+  q = VMul(VMul(q, t), p);
+  *cdf = VSelect(VGe(z, VSet(0.0f)), VSub(VSet(1.0f), q), q);
+  *pdf = p;
+}
+
+// The standard normal distribution and density, tabulated over [-4, 4].
 struct NormalTable {
   static constexpr int kSteps = 32;
   static constexpr int kN = 8 * kSteps + 2;
-  float cdf[kN], pdf[kN], gint[kN];
+  float cdf[kN], pdf[kN];
   NormalTable() {
     for (int i = 0; i < kN; ++i) {
       const double z = -4.0 + static_cast<double>(i) / kSteps;
@@ -63,7 +210,6 @@ struct NormalTable {
       const double p = std::exp(-0.5 * z * z) / std::sqrt(2.0 * 3.14159265358979323846);
       cdf[i] = static_cast<float>(c);
       pdf[i] = static_cast<float>(p);
-      gint[i] = static_cast<float>(z * c + p);
     }
   }
 };
@@ -78,79 +224,41 @@ inline void Lut(float z, float *cdf, float *pdf) {
   *pdf = kNormal.pdf[i] + f * (kNormal.pdf[i + 1] - kNormal.pdf[i]);
 }
 
-inline void LutG(float z, float *cdf, float *gint) {
-  if (z >= 4.0f) {
-    *cdf = 1.0f;
-    *gint = z;
-    return;
-  }
-  float t = (z + 4.0f) * NormalTable::kSteps;
-  t = std::max(t, 0.0f);
-  const int i = static_cast<int>(t);
-  const float f = t - static_cast<float>(i);
-  *cdf = kNormal.cdf[i] + f * (kNormal.cdf[i + 1] - kNormal.cdf[i]);
-  *gint = kNormal.gint[i] + f * (kNormal.gint[i + 1] - kNormal.gint[i]);
-}
-
-// Blurred cell-column coverage along one axis at position u: a[t] for column lo + t, and its
-// derivatives with respect to u, the blur width s and (box model) the box length l.
+// Blurred cell-column coverage along one axis at four positions u with blur width s: a[t] for column lo + t, and its
+// derivatives with respect to u and s.
 struct Axis {
-  float a[kMaxC], du[kMaxC], ds[kMaxC], dl[kMaxC];
+  V4 a[kMaxC], du[kMaxC], ds[kMaxC];
 };
 
-template <bool Box, bool Deriv>
-inline void AxisEval(float u, float s, float l, int lo, int n, int width, Axis *ax) {
-  if (n == 1) {
-    ax->a[0] = 1.0f;
-    if (Deriv) ax->du[0] = ax->ds[0] = ax->dl[0] = 0.0f;
-    return;
-  }
-  float c[kMaxC + 1], dt[kMaxC + 1], dsb[kMaxC + 1], dlb[kMaxC + 1];
-  const float inv_s = 1.0f / s;
-  const float inv_l = Box ? 1.0f / l : 0.0f;
-  c[0] = 0.0f;
-  dt[0] = dsb[0] = dlb[0] = 0.0f;
-  c[n] = 1.0f;
-  dt[n] = dsb[n] = dlb[n] = 0.0f;
-  for (int t = 1; t < n; ++t) {
-    const int k = lo + t;
-    if (k < 0) {
-      c[t] = 0.0f;
-      dt[t] = dsb[t] = dlb[t] = 0.0f;
-    } else if (k > width) {
-      c[t] = 1.0f;
-      dt[t] = dsb[t] = dlb[t] = 0.0f;
-    } else if (Box) {
-      const float d = static_cast<float>(k) - u;
-      const float zp = (d + 0.5f * l) * inv_s, zm = (d - 0.5f * l) * inv_s;
-      float cp, gp, cm, gm;
-      LutG(zp, &cp, &gp);
-      LutG(zm, &cm, &gm);
-      const float cc = s * inv_l * (gp - gm);
-      c[t] = cc;
-      if (Deriv) {
-        dt[t] = (cp - cm) * inv_l;
-        dsb[t] = cc * inv_s - (zp * cp - zm * cm) * inv_l;
-        dlb[t] = (0.5f * (cp + cm) - cc) * inv_l;
-      }
-    } else {
-      const float z = (static_cast<float>(k) - u) * inv_s;
-      float cc, pp;
-      Lut(z, &cc, &pp);
-      c[t] = cc;
-      if (Deriv) {
-        dt[t] = pp * inv_s;
-        dsb[t] = -pp * z * inv_s;
-      }
-    }
-  }
+template <bool Deriv>
+inline void AxisEval(V4 u, float s, int lo, int n, int width, Axis *ax) {
+  const V4 zero = VSet(0.0f), one = VSet(1.0f);
+  V4 c0 = zero, dt0 = zero, ds0 = zero;  // at the column's lower boundary
+  const V4 inv_s = VSet(1.0f / s);
   for (int t = 0; t < n; ++t) {
-    ax->a[t] = c[t + 1] - c[t];
-    if (Deriv) {
-      ax->du[t] = dt[t] - dt[t + 1];
-      ax->ds[t] = dsb[t + 1] - dsb[t];
-      if (Box) ax->dl[t] = dlb[t + 1] - dlb[t];
+    const int k = lo + t + 1;
+    V4 c1 = one, dt1 = zero, ds1 = zero;
+    if (t + 1 < n && k < 0) {
+      c1 = zero;
+    } else if (t + 1 < n && k <= width) {
+      const V4 z = VMul(VSub(VSet(static_cast<float>(k)), u), inv_s);
+      if (VAll(VGe(VMax(z, VSub(zero, z)), VSet(4.0f)))) {
+        c1 = VAnd(VGe(z, zero), one);  // the boundary is out of reach of all four
+      } else {
+        V4 pp;
+        Normal(z, &c1, &pp);
+        dt1 = VMul(pp, inv_s);
+        ds1 = VSub(zero, VMul(dt1, z));
+      }
     }
+    ax->a[t] = VSub(c1, c0);
+    if (Deriv) {
+      ax->du[t] = VSub(dt0, dt1);
+      ax->ds[t] = VSub(ds1, ds0);
+    }
+    c0 = c1;
+    dt0 = dt1;
+    ds0 = ds1;
   }
 }
 
@@ -161,13 +269,16 @@ struct Fit {
   uint8_t cls[kPad][kPad];  // [row + 1][column + 1]: 0 black, 1 white, 2 outside, 3 unknown
   double cx = 0, cy = 0, scale = 1;
   int n = 0;
+  int plain = 0;  // the first pixels, whose window holds at most one boundary per axis (PlainModel)
   std::vector<float> x, y, obs, u0, v0, gu, gv;
+  std::vector<float> bu, bv;    // plain pixels: the boundary's position on each axis
+  std::vector<uint8_t> corner;  // plain pixels: the classes of the window's four cells, two bits each
   std::vector<int8_t> i0, j0;
   std::vector<uint8_t> nu, nv;
   std::vector<float> A, B, C;  // black (plus half the unknown), white (plus half the unknown), outside coverage
-  std::vector<float> J;        // columns of the Jacobian and weighted system, each padded to a multiple of 8 pixels
   void Clear() {
     n = 0;
+    plain = 0;
     x.clear();
     y.clear();
     obs.clear();
@@ -347,11 +458,7 @@ void BuildFit(Fit *f, const Mapping &map, double half_window_px, double reach_px
   const int lr = std::max(1, static_cast<int>(std::lround(k * 0.382)));
   const int x0 = box.x0, x1 = box.x1;
   const int width = (x1 - x0) / k + 2;
-  thread_local std::vector<float> row_u, row_v, row_gu;
-  row_u.resize(width);
-  row_v.resize(width);
-  row_gu.resize(width);
-  const size_t cap = static_cast<size_t>(box.y1 - box.y0 + 1) * static_cast<size_t>(width);
+  const size_t cap = static_cast<size_t>(box.y1 - box.y0 + 1) * static_cast<size_t>(width) + 4;  // read in fours
   const auto grow = [cap](auto &v) {
     if (v.size() < cap) v.resize(cap);
   };
@@ -369,82 +476,150 @@ void BuildFit(Fit *f, const Mapping &map, double half_window_px, double reach_px
   grow(f->A);
   grow(f->B);
   grow(f->C);
+  grow(f->bu);
+  grow(f->bv);
+  grow(f->corner);
+  // Pixels with a larger window go behind the plain ones.
+  struct Other {
+    float x, y, obs, u, v, gu, gv;
+    int lo[2], hi[2];
+  };
+  thread_local std::vector<Other> others;
+  others.clear();
   size_t out = 0;
+  const auto put = [&](size_t at, const Other &o) {
+    f->x[at] = o.x;
+    f->y[at] = o.y;
+    f->obs[at] = o.obs;
+    f->u0[at] = o.u;
+    f->v0[at] = o.v;
+    f->gu[at] = o.gu;
+    f->gv[at] = o.gv;
+    f->i0[at] = static_cast<int8_t>(o.lo[0]);
+    f->j0[at] = static_cast<int8_t>(o.lo[1]);
+    f->nu[at] = static_cast<uint8_t>(o.hi[0] - o.lo[0] + 1);
+    f->nv[at] = static_cast<uint8_t>(o.hi[1] - o.lo[1] + 1);
+  };
+  const V4 one = VSet(1.0f), vext = VSet(-ext), vlim = VSet(lim), vr = VSet(rmax), vhw = VSet(hw), vreach = VSet(reach);
+  const V4 low = VSet(-1.0f), high = VSet(static_cast<float>(W)), vis = VSet(inv_scale);
+  const V4 vg0 = VSet(g0), vg1 = VSet(g1), vg3 = VSet(g3), vg4 = VSet(g4), vg6 = VSet(g6), vg7 = VSet(g7);
+  static const float kLane[4] = {0, 1, 2, 3};
+  const V4 lane = VLoad(kLane);
+  // The classes at the corners of a window that starts at cell (i, j) and is one or two cells wide and high.
+  uint8_t corners[2][2][kPad][kPad];
+  for (int dv = 0; dv < 2; ++dv) {
+    for (int du = 0; du < 2; ++du) {
+      for (int j = 0; j < W + 2; ++j) {
+        for (int i = 0; i < W + 2; ++i) {
+          const int je = std::min(j + dv, W + 1), ie = std::min(i + du, W + 1);
+          corners[dv][du][j][i] =
+              static_cast<uint8_t>(f->cls[j][i] | f->cls[j][ie] << 2 | f->cls[je][i] << 4 | f->cls[je][ie] << 6);
+        }
+      }
+    }
+  }
+  const V4 clear = VSet(1.0f - 2.0f * rmax);
+  const double cell_lo = -ext, cell_hi = lim;
   for (int py = box.y0; py <= box.y1; ++py) {
     const uint8_t *row = im->data + static_cast<size_t>(py) * im->stride;
     const float y = (static_cast<float>(py) + 0.5f - cyf) * inv_scale;
-    const float a0 = g1 * y + g2, b0 = g4 * y + g5, c0 = g7 * y + 1.0f;
+    const V4 a0 = VSet(g1 * y + g2), b0 = VSet(g4 * y + g5), c0 = VSet(g7 * y + 1.0f);
     const int off = ((-(py * lr)) % k + k) % k;
     const int xfirst = x0 + (((off - x0) % k) + k) % k;
     if (xfirst > x1) continue;
-    const int count = (x1 - xfirst) / k + 1;
-    const float xs = (static_cast<float>(xfirst) + 0.5f - cxf) * inv_scale;
-    const float xstep = static_cast<float>(k) * inv_scale;
-    for (int i = 0; i < count; ++i) {
-      const float x = xs + static_cast<float>(i) * xstep;
-      const float iw = 1.0f / (g6 * x + c0);
-      const float u = (g0 * x + a0) * iw, v = (g3 * x + b0) * iw;
-      row_u[i] = u;
-      row_v[i] = v;
-      row_gu[i] = iw;
+    // The row's part inside the four lines u, v = -ext and u, v = lim, with a pixel to spare; `inside` is exact.
+    double from = -1e9, to = 1e9;
+    const double yd = y, wd = map.g[7] * yd + 1.0;
+    for (int side = 0; side < 4; ++side) {
+      const double *line = side < 2 ? map.g : map.g + 3;
+      const double sign = (side & 1) == 0 ? 1.0 : -1.0, bound = (side & 1) == 0 ? cell_lo : cell_hi;
+      const double at0 = sign * (line[1] * yd + line[2] - bound * wd), slope = sign * (line[0] - bound * map.g[6]);
+      if (slope > 1e-9) from = std::max(from, -at0 / slope);
+      else if (slope < -1e-9) to = std::min(to, -at0 / slope);
     }
-    for (int i = 0; i < count; ++i) {
-      const float u = row_u[i], v = row_v[i];
-      if (u < -ext || u > lim || v < -ext || v > lim) continue;
-      if (FloorI(u - rmax) == FloorI(u + rmax) && FloorI(v - rmax) == FloorI(v + rmax)) continue;
-      const float iw = row_gu[i];
-      const float gux = (g0 - u * g6) * iw, guy = (g1 - u * g7) * iw;
-      const float gvx = (g3 - v * g6) * iw, gvy = (g4 - v * g7) * iw;
-      const float gu = std::sqrt(gux * gux + guy * guy) * inv_scale;
-      const float gv = std::sqrt(gvx * gvx + gvy * gvy) * inv_scale;
-      const float ru = hw * gu, rv = hw * gv;
-      const int i0 = std::clamp(FloorI(u - ru), -1, W), i1 = std::clamp(FloorI(u + ru), -1, W);
-      const int j0 = std::clamp(FloorI(v - rv), -1, W), j1 = std::clamp(FloorI(v + rv), -1, W);
-      if (i0 == i1 && j0 == j1) continue;
-      const int first = ClassOf(*f, j0, i0);
-      bool varies = false, unknown = false;
-      for (int j = j0; j <= j1; ++j) {
-        for (int ii = i0; ii <= i1; ++ii) {
-          const int cl = ClassOf(*f, j, ii);
-          varies |= cl != first;
-          unknown |= cl == 3;
+    const double step = k / f->scale, origin = (xfirst + 0.5 - f->cx) / f->scale;
+    const int last = (x1 - xfirst) / k;
+    const int start = static_cast<int>(std::clamp((from - origin) / step - 1.0, 0.0, last + 1.0));
+    const int count = static_cast<int>(std::clamp((to - origin) / step + 2.0, 0.0, last + 1.0));
+    const V4 xs = VSet((static_cast<float>(xfirst) + 0.5f - cxf) * inv_scale);
+    const V4 xstep = VSet(static_cast<float>(k) * inv_scale);
+    for (int i = start; i < count; i += 4) {
+      const V4 x = VMulAdd(xs, VAdd(VSet(static_cast<float>(i)), lane), xstep);
+      const V4 iw = VDiv(one, VMulAdd(c0, vg6, x));
+      const V4 u = VMul(VMulAdd(a0, vg0, x), iw), v = VMul(VMulAdd(b0, vg3, x), iw);
+      const V4 inside = VAnd(VAnd(VGe(u, vext), VGe(vlim, u)), VAnd(VGe(v, vext), VGe(vlim, v)));
+      // Whether the widest window lies within one cell on both axes.
+      const V4 ul = VSub(u, vr), vl = VSub(v, vr);
+      const V4 same = VAnd(VGe(clear, VSub(ul, VFloor(ul))), VGe(clear, VSub(vl, VFloor(vl))));
+      int bits = VBits(VAndNot(same, inside));
+      if (count - i < 4) bits &= (1 << (count - i)) - 1;
+      if (bits == 0) continue;
+      const V4 gux = VMul(VSub(vg0, VMul(u, vg6)), iw), guy = VMul(VSub(vg1, VMul(u, vg7)), iw);
+      const V4 gvx = VMul(VSub(vg3, VMul(v, vg6)), iw), gvy = VMul(VSub(vg4, VMul(v, vg7)), iw);
+      const V4 gu = VMul(VSqrt(VMulAdd(VMul(gux, gux), guy, guy)), vis);
+      const V4 gv = VMul(VSqrt(VMulAdd(VMul(gvx, gvx), gvy, gvy)), vis);
+      const auto cells = [&](V4 pos, V4 radius, int *from, int *to) {
+        VStoreInt(from, VMin(VMax(VFloor(VSub(pos, radius)), low), high));
+        VStoreInt(to, VMin(VMax(VFloor(VAdd(pos, radius)), low), high));
+      };
+      int i0[4], i1[4], j0[4], j1[4], ulo[4], uhi[4], vlo[4], vhi[4];
+      cells(u, VMul(vhw, gu), i0, i1);
+      cells(v, VMul(vhw, gv), j0, j1);
+      cells(u, VMul(vreach, gu), ulo, uhi);
+      cells(v, VMul(vreach, gv), vlo, vhi);
+      float fx[4], fu[4], fv[4], fgu[4], fgv[4];
+      VStore(fx, x);
+      VStore(fu, u);
+      VStore(fv, v);
+      VStore(fgu, gu);
+      VStore(fgv, gv);
+      for (int l = 0; l < 4; ++l) {
+        if (((bits >> l) & 1) == 0) continue;
+        const int wide = i1[l] - i0[l], tall = j1[l] - j0[l];
+        if (wide <= 1 && tall <= 1) {
+          const int code = corners[tall][wide][j0[l] + 1][i0[l] + 1];
+          if (code == (code & 3) * 0x55 || (code & (code >> 1) & 0x55) != 0) continue;
         }
+        const int first = ClassOf(*f, j0[l], i0[l]);
+        bool varies = wide <= 1 && tall <= 1, unknown = false;
+        for (int j = varies ? j1[l] + 1 : j0[l]; j <= j1[l]; ++j) {
+          for (int ii = i0[l]; ii <= i1[l]; ++ii) {
+            const int cl = ClassOf(*f, j, ii);
+            varies |= cl != first;
+            unknown |= cl == 3;
+          }
+        }
+        if (!varies || unknown) continue;
+        Other o = {fx[l], y, static_cast<float>(row[xfirst + (i + l) * k]), fu[l], fv[l], fgu[l], fgv[l], {ulo[l], vlo[l]}, {uhi[l], vhi[l]}};
+        for (int axis = 0; axis < 2; ++axis) {
+          if (o.hi[axis] - o.lo[axis] + 1 <= kMaxC) continue;
+          const int mid = std::clamp(FloorI(axis == 0 ? o.u : o.v), -1, W);
+          o.lo[axis] = std::max(o.lo[axis], mid - (kMaxC - 1) / 2);
+          o.hi[axis] = std::min(o.hi[axis], o.lo[axis] + kMaxC - 1);
+        }
+        const int du = o.hi[0] - o.lo[0], dv = o.hi[1] - o.lo[1];
+        if (du > 1 || dv > 1) {
+          others.push_back(o);
+          continue;
+        }
+        put(out, o);
+        // An axis without a boundary has the same cell on both sides of an arbitrary one.
+        f->bu[out] = static_cast<float>(o.lo[0] + 1);
+        f->bv[out] = static_cast<float>(o.lo[1] + 1);
+        f->corner[out] = corners[dv][du][o.lo[1] + 1][o.lo[0] + 1];
+        ++out;
       }
-      if (!varies || unknown) continue;
-      f->x[out] = xs + static_cast<float>(i) * xstep;
-      f->y[out] = y;
-      f->obs[out] = static_cast<float>(row[xfirst + i * k]);
-      f->u0[out] = u;
-      f->v0[out] = v;
-      f->gu[out] = gu;
-      f->gv[out] = gv;
-      for (int axis = 0; axis < 2; ++axis) {
-        const float pos = axis == 0 ? u : v;
-        const float rr = reach * (axis == 0 ? gu : gv);
-        int lo = std::clamp(FloorI(pos - rr), -1, W);
-        int hi = std::clamp(FloorI(pos + rr), -1, W);
-        if (hi - lo + 1 > kMaxC) {
-          const int mid = std::clamp(FloorI(pos), -1, W);
-          lo = std::max(lo, mid - (kMaxC - 1) / 2);
-          hi = std::min(hi, lo + kMaxC - 1);
-        }
-        if (axis == 0) {
-          f->i0[out] = static_cast<int8_t>(lo);
-          f->nu[out] = static_cast<uint8_t>(hi - lo + 1);
-        } else {
-          f->j0[out] = static_cast<int8_t>(lo);
-          f->nv[out] = static_cast<uint8_t>(hi - lo + 1);
-        }
-      }
-      ++out;
     }
   }
+  f->plain = static_cast<int>(out);
+  for (const Other &o : others) put(out++, o);
   f->n = static_cast<int>(out);
 }
 
 // Fixes each pixel's column and row window for blur widths up to sigma_px.
 void Freeze(Fit *f, double sigma_px, double extra_px = 0) {
   const int W = f->width;
+  f->plain = 0;
   const float reach = static_cast<float>(kKnobs.reach * sigma_px + extra_px);
   f->i0.resize(f->n);
   f->j0.resize(f->n);
@@ -470,15 +645,89 @@ void Freeze(Fit *f, double sigma_px, double extra_px = 0) {
       }
     }
   }
-  f->A.resize(f->n);
-  f->B.resize(f->n);
-  f->C.resize(f->n);
+  const size_t padded = static_cast<size_t>(f->n) + 4;
+  if (f->A.size() < padded) f->A.resize(padded);
+  if (f->B.size() < padded) f->B.resize(padded);
+  if (f->C.size() < padded) f->C.resize(padded);
 }
 
-// The model at every pixel of the working set: class coverages and, with Deriv, the derivatives of the
-// base prediction (levels p.lev, unknown cells at the mid-level) with respect to the parameters.
+// For the four classes at the corners of a plain pixel's window, the black (or white) coverage as a polynomial
+// c + cu a + cv b + cuv a b in the lower column's share a and the lower row's share b.
+struct CornerTable {
+  float black[256][4], white[256][4];
+  CornerTable() {
+    static const float kBlack[4] = {1, 0, 0, 0.5f}, kWhite[4] = {0, 1, 0, 0.5f};
+    for (int code = 0; code < 256; ++code) {
+      const int c00 = code & 3, c10 = (code >> 2) & 3, c01 = (code >> 4) & 3, c11 = code >> 6;
+      const auto fill = [&](const float *share, float *out) {
+        out[0] = share[c11];
+        out[1] = share[c01] - share[c11];
+        out[2] = share[c10] - share[c11];
+        out[3] = share[c00] - share[c10] - share[c01] + share[c11];
+      };
+      fill(kBlack, black[code]);
+      fill(kWhite, white[code]);
+    }
+  }
+};
+const CornerTable kCorners;
+
+// The model at the plain pixels begin to end - 1, four at a time: class coverages and, with Deriv, the derivatives of
+// the base prediction as ModelPass gives them. Writes up to three pixels past the end.
+template <bool Deriv>
+void PlainModel(Fit *f, const Params &p, int begin, int end, float *Jb, size_t js) {
+  const V4 one = VSet(1.0f);
+  V4 g[8];
+  for (int k = 0; k < 8; ++k) g[k] = VSet(static_cast<float>(p.map.g[k]));
+  const V4 is0 = VSet(static_cast<float>(1.0 / p.s[0])), is1 = VSet(static_cast<float>(1.0 / p.s[1]));
+  const V4 black = VSet(static_cast<float>(p.lev[0] - p.lev[2])), white = VSet(static_cast<float>(p.lev[1] - p.lev[2]));
+  for (int idx = begin; idx < end; idx += 4) {
+    const V4 x = VLoad(&f->x[idx]), y = VLoad(&f->y[idx]);
+    const V4 iw = VDiv(one, VMulAdd(VMulAdd(one, g[6], x), g[7], y));
+    const V4 u = VMul(VMulAdd(VMulAdd(g[2], g[0], x), g[1], y), iw), v = VMul(VMulAdd(VMulAdd(g[5], g[3], x), g[4], y), iw);
+    const V4 inv_su = VDiv(is0, VLoad(&f->gu[idx])), inv_sv = VDiv(is1, VLoad(&f->gv[idx]));
+    const V4 zu = VMul(VSub(VLoad(&f->bu[idx]), u), inv_su), zv = VMul(VSub(VLoad(&f->bv[idx]), v), inv_sv);
+    V4 a, b, pdu, pdv;
+    Normal(zu, &a, &pdu);
+    Normal(zv, &b, &pdv);
+    const uint8_t *code = &f->corner[idx];
+    V4 k0 = VLoad(kCorners.black[code[0]]), ku = VLoad(kCorners.black[code[1]]);
+    V4 kv = VLoad(kCorners.black[code[2]]), kuv = VLoad(kCorners.black[code[3]]);
+    VTranspose(&k0, &ku, &kv, &kuv);
+    V4 w0 = VLoad(kCorners.white[code[0]]), wu = VLoad(kCorners.white[code[1]]);
+    V4 wv = VLoad(kCorners.white[code[2]]), wuv = VLoad(kCorners.white[code[3]]);
+    VTranspose(&w0, &wu, &wv, &wuv);
+    const V4 kda = VMulAdd(ku, kuv, b), wda = VMulAdd(wu, wuv, b);  // derivatives with respect to a
+    const V4 A = VMulAdd(VMulAdd(k0, kv, b), kda, a), B = VMulAdd(VMulAdd(w0, wv, b), wda, a);
+    VStore(&f->A[idx], A);
+    VStore(&f->B[idx], B);
+    VStore(&f->C[idx], VSub(VSub(one, A), B));
+    if (Deriv) {
+      const V4 kdb = VMulAdd(kv, kuv, a), wdb = VMulAdd(wv, wuv, a);
+      const V4 zero = VSet(0.0f);
+      const V4 pu = VMul(VSub(zero, VMul(pdu, inv_su)), VMulAdd(VMul(black, kda), white, wda));
+      const V4 pv = VMul(VSub(zero, VMul(pdv, inv_sv)), VMulAdd(VMul(black, kdb), white, wdb));
+      const V4 xi = VMul(x, iw), yi = VMul(y, iw);
+      const V4 q = VSub(zero, VMulAdd(VMul(pu, u), pv, v));
+      float *col = Jb + (idx - begin);
+      VStore(col, VMul(pu, xi));
+      VStore(col + js, VMul(pu, yi));
+      VStore(col + 2 * js, VMul(pu, iw));
+      VStore(col + 3 * js, VMul(pv, xi));
+      VStore(col + 4 * js, VMul(pv, yi));
+      VStore(col + 5 * js, VMul(pv, iw));
+      VStore(col + 6 * js, VMul(q, xi));
+      VStore(col + 7 * js, VMul(q, yi));
+      VStore(col + 8 * js, VMul(VMul(zu, pu), VLoad(&f->gu[idx])));
+      VStore(col + 9 * js, VMul(VMul(zv, pv), VLoad(&f->gv[idx])));
+    }
+  }
+}
+
+// The model at the pixels begin to end - 1, for any window: class coverages and, with Deriv, the derivatives of the
+// base prediction (levels p.lev, unknown cells at the mid-level) with respect to the parameters, in columns of js.
 template <bool Box, bool Deriv>
-void ModelPass(Fit *f, const Params &p) {
+void ModelPass(Fit *f, const Params &p, int begin, int end, float *Jb, size_t js) {
   const float g0 = static_cast<float>(p.map.g[0]), g1 = static_cast<float>(p.map.g[1]), g2 = static_cast<float>(p.map.g[2]);
   const float g3 = static_cast<float>(p.map.g[3]), g4 = static_cast<float>(p.map.g[4]), g5 = static_cast<float>(p.map.g[5]);
   const float g6 = static_cast<float>(p.map.g[6]), g7 = static_cast<float>(p.map.g[7]);
@@ -487,17 +736,14 @@ void ModelPass(Fit *f, const Params &p) {
   const float s0 = static_cast<float>(p.s[0]), s1 = static_cast<float>(p.s[1]), s2 = static_cast<float>(p.s[2]);
   const int W = f->width;
   const float inv_scale = static_cast<float>(1.0 / f->scale);
-  const size_t js = static_cast<size_t>((f->n + 7) & ~7);
-  if (Deriv && f->J.size() < (kMaxT + 1) * js) f->J.resize((kMaxT + 1) * js);
-  float *const Jb = f->J.data();
   Axis au, av;
-  for (int idx = 0; idx < f->n; ++idx) {
+  for (int idx = begin; idx < end; ++idx) {
     const float x = f->x[idx], y = f->y[idx];
     const float iw = 1.0f / (g6 * x + g7 * y + 1.0f);
     const float u = (g0 * x + g1 * y + g2) * iw, v = (g3 * x + g4 * y + g5) * iw;
     const float gu = f->gu[idx], gv = f->gv[idx];
     const int i0 = f->i0[idx], j0 = f->j0[idx], nu = f->nu[idx], nv = f->nv[idx];
-    if (!Box && nu * nv == 2) {
+    if (!Box && !Deriv && nu * nv == 2) {
       // A single cell edge: one boundary along one axis.
       const bool ua = nu == 2;
       const float pos = ua ? u : v;
@@ -515,26 +761,9 @@ void ModelPass(Fit *f, const Params &p) {
       f->A[idx] = S[0] + 0.5f * S[3];
       f->B[idx] = S[1] + 0.5f * S[3];
       f->C[idx] = S[2];
-      if (Deriv) {
-        const float d = (lv[cl_hi] - lv[cl_lo]) * pp * inv_s;
-        const float pu = ua ? d : 0.0f, pv = ua ? 0.0f : d;
-        const float pb = d * z;
-        const float xi = x * iw, yi = y * iw;
-        const float q = pu * u + pv * v;
-        Jb[0 * js + idx] = pu * xi;
-        Jb[1 * js + idx] = pu * yi;
-        Jb[2 * js + idx] = pu * iw;
-        Jb[3 * js + idx] = pv * xi;
-        Jb[4 * js + idx] = pv * yi;
-        Jb[5 * js + idx] = pv * iw;
-        Jb[6 * js + idx] = -q * xi;
-        Jb[7 * js + idx] = -q * yi;
-        Jb[8 * js + idx] = ua ? pb * gu : 0.0f;
-        Jb[9 * js + idx] = ua ? 0.0f : pb * gv;
-      }
       continue;
     }
-    if (!Box && nu == 2 && nv == 2) {
+    if (!Box && !Deriv && nu == 2 && nv == 2) {
       // One boundary on each axis: four cells.
       const int c00 = f->cls[j0 + 1][i0 + 1], c10 = f->cls[j0 + 1][i0 + 2], c01 = f->cls[j0 + 2][i0 + 1], c11 = f->cls[j0 + 2][i0 + 2];
       const float inv_su = 1.0f / (s0 * gu), inv_sv = 1.0f / (s1 * gv);
@@ -551,23 +780,6 @@ void ModelPass(Fit *f, const Params &p) {
       f->A[idx] = S[0] + 0.5f * S[3];
       f->B[idx] = S[1] + 0.5f * S[3];
       f->C[idx] = S[2];
-      if (Deriv) {
-        const float l00 = lv[c00], l10 = lv[c10], l01 = lv[c01], l11 = lv[c11];
-        const float pu = pdu * inv_su * (b0 * (l10 - l00) + b1 * (l11 - l01));
-        const float pv = pdv * inv_sv * (a0 * (l01 - l00) + a1 * (l11 - l10));
-        const float xi = x * iw, yi = y * iw;
-        const float q = pu * u + pv * v;
-        Jb[0 * js + idx] = pu * xi;
-        Jb[1 * js + idx] = pu * yi;
-        Jb[2 * js + idx] = pu * iw;
-        Jb[3 * js + idx] = pv * xi;
-        Jb[4 * js + idx] = pv * yi;
-        Jb[5 * js + idx] = pv * iw;
-        Jb[6 * js + idx] = -q * xi;
-        Jb[7 * js + idx] = -q * yi;
-        Jb[8 * js + idx] = zu * pu * gu;
-        Jb[9 * js + idx] = zv * pv * gv;
-      }
       continue;
     }
     if (Box) {
@@ -577,74 +789,114 @@ void ModelPass(Fit *f, const Params &p) {
       const float inv_t = 1.0f / static_cast<float>(taps);
       const float st = std::sqrt(s0 * s0 + len * len * inv_t * inv_t / 12.0f);
       const float dst = s0 / st;
-      float S[4] = {0, 0, 0, 0};
-      float Jt[kMaxJ] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-      for (int t = 0; t < taps; ++t) {
-        const float frac = (static_cast<float>(t) + 0.5f) * inv_t - 0.5f;
-        const float xt = x + frac * s1 * inv_scale, yt = y + frac * s2 * inv_scale;
-        const float iwt = 1.0f / (g6 * xt + g7 * yt + 1.0f);
-        const float ut = (g0 * xt + g1 * yt + g2) * iwt, vt = (g3 * xt + g4 * yt + g5) * iwt;
-        AxisEval<false, Deriv>(ut, st * gu, 0.0f, i0, nu, W, &au);
-        AxisEval<false, Deriv>(vt, st * gv, 0.0f, j0, nv, W, &av);
-        float pu = 0, pv = 0, pbu = 0, pbv = 0;
+      const V4 zero = VSet(0.0f);
+      V4 S[4] = {zero, zero, zero, zero};
+      V4 Jt[kMaxJ];
+      for (V4 &sum : Jt) sum = zero;
+      // Four taps at a time; the last group repeats taps with weight 0.
+      for (int t = 0; t < taps; t += 4) {
+        float fr[4], wt[4];
+        for (int l = 0; l < 4; ++l) {
+          fr[l] = (static_cast<float>(std::min(t + l, taps - 1)) + 0.5f) * inv_t - 0.5f;
+          wt[l] = t + l < taps ? inv_t : 0.0f;
+        }
+        const V4 frac = VLoad(fr), weight = VLoad(wt);
+        const V4 xt = VMulAdd(VSet(x), frac, VSet(s1 * inv_scale)), yt = VMulAdd(VSet(y), frac, VSet(s2 * inv_scale));
+        const V4 iwt = VDiv(VSet(1.0f), VMulAdd(VMulAdd(VSet(1.0f), VSet(g6), xt), VSet(g7), yt));
+        const V4 ut = VMul(VMulAdd(VMulAdd(VSet(g2), VSet(g0), xt), VSet(g1), yt), iwt);
+        const V4 vt = VMul(VMulAdd(VMulAdd(VSet(g5), VSet(g3), xt), VSet(g4), yt), iwt);
+        AxisEval<Deriv>(ut, st * gu, i0, nu, W, &au);
+        AxisEval<Deriv>(vt, st * gv, j0, nv, W, &av);
+        V4 pu = zero, pv = zero, pbu = zero, pbv = zero;
         for (int j = 0; j < nv; ++j) {
-          const float cv = av.a[j];
           const uint8_t *crow = &f->cls[j0 + j + 1][i0 + 1];
+          // The row's sums of the level times the column shares and their derivatives.
+          V4 la = zero, ldu = zero, lds = zero;
+          const V4 cv = VMul(av.a[j], weight);
           for (int i = 0; i < nu; ++i) {
             const int c = crow[i];
-            S[c] += au.a[i] * cv * inv_t;
+            S[c] = VMulAdd(S[c], au.a[i], cv);
             if (Deriv) {
-              const float l = lv[c] * inv_t;
-              pu += l * au.du[i] * cv;
-              pv += l * au.a[i] * av.du[j];
-              pbu += l * au.ds[i] * cv;
-              pbv += l * au.a[i] * av.ds[j];
+              const V4 l = VSet(lv[c]);
+              la = VMulAdd(la, l, au.a[i]);
+              ldu = VMulAdd(ldu, l, au.du[i]);
+              lds = VMulAdd(lds, l, au.ds[i]);
             }
+          }
+          if (Deriv) {
+            pu = VMulAdd(pu, ldu, cv);
+            pbu = VMulAdd(pbu, lds, cv);
+            pv = VMulAdd(pv, la, VMul(av.du[j], weight));
+            pbv = VMulAdd(pbv, la, VMul(av.ds[j], weight));
           }
         }
         if (Deriv) {
-          const float xi = xt * iwt, yi = yt * iwt;
-          const float q = pu * ut + pv * vt;
-          Jt[0] += pu * xi;
-          Jt[1] += pu * yi;
-          Jt[2] += pu * iwt;
-          Jt[3] += pv * xi;
-          Jt[4] += pv * yi;
-          Jt[5] += pv * iwt;
-          Jt[6] -= q * xi;
-          Jt[7] -= q * yi;
-          Jt[8] += (pbu * gu + pbv * gv) * dst;
-          const float gux = (g0 - ut * g6) * iwt, guy = (g1 - ut * g7) * iwt;
-          const float gvx = (g3 - vt * g6) * iwt, gvy = (g4 - vt * g7) * iwt;
-          Jt[9] += frac * inv_scale * (pu * gux + pv * gvx);
-          Jt[10] += frac * inv_scale * (pu * guy + pv * gvy);
+          const V4 xi = VMul(xt, iwt), yi = VMul(yt, iwt);
+          const V4 q = VSub(zero, VMulAdd(VMul(pu, ut), pv, vt));
+          Jt[0] = VMulAdd(Jt[0], pu, xi);
+          Jt[1] = VMulAdd(Jt[1], pu, yi);
+          Jt[2] = VMulAdd(Jt[2], pu, iwt);
+          Jt[3] = VMulAdd(Jt[3], pv, xi);
+          Jt[4] = VMulAdd(Jt[4], pv, yi);
+          Jt[5] = VMulAdd(Jt[5], pv, iwt);
+          Jt[6] = VMulAdd(Jt[6], q, xi);
+          Jt[7] = VMulAdd(Jt[7], q, yi);
+          Jt[8] = VAdd(Jt[8], VMulAdd(VMul(pbu, VSet(gu)), pbv, VSet(gv)));
+          const V4 step = VMul(frac, iwt);
+          const V4 gux = VSub(VSet(g0), VMul(ut, VSet(g6))), guy = VSub(VSet(g1), VMul(ut, VSet(g7)));
+          const V4 gvx = VSub(VSet(g3), VMul(vt, VSet(g6))), gvy = VSub(VSet(g4), VMul(vt, VSet(g7)));
+          Jt[9] = VMulAdd(Jt[9], step, VMulAdd(VMul(pu, gux), pv, gvx));
+          Jt[10] = VMulAdd(Jt[10], step, VMulAdd(VMul(pu, guy), pv, gvy));
         }
       }
-      f->A[idx] = S[0] + 0.5f * S[3];
-      f->B[idx] = S[1] + 0.5f * S[3];
-      f->C[idx] = S[2];
+      float share[4];
+      VStore(share, VSum4(S[0], S[1], S[2], S[3]));
+      f->A[idx] = share[0] + 0.5f * share[3];
+      f->B[idx] = share[1] + 0.5f * share[3];
+      f->C[idx] = share[2];
       if (Deriv) {
-        for (int k = 0; k < kMaxJ; ++k) Jb[k * js + idx] = Jt[k];
+        float sums[12];
+        VStore(sums, VSum4(Jt[0], Jt[1], Jt[2], Jt[3]));
+        VStore(sums + 4, VSum4(Jt[4], Jt[5], Jt[6], Jt[7]));
+        VStore(sums + 8, VSum4(Jt[8], Jt[9], Jt[10], zero));
+        for (int k = 0; k < kMaxJ; ++k) {
+          const float unit = k < 8 ? 1.0f : k == 8 ? dst : inv_scale;
+          Jb[k * js + (idx - begin)] = unit * sums[k];
+        }
       }
       continue;
     }
-    AxisEval<false, Deriv>(u, s0 * gu, 0.0f, i0, nu, W, &au);
-    AxisEval<false, Deriv>(v, s1 * gv, 0.0f, j0, nv, W, &av);
+    AxisEval<Deriv>(VSet(u), s0 * gu, i0, nu, W, &au);
+    AxisEval<Deriv>(VSet(v), s1 * gv, j0, nv, W, &av);
+    const auto lane0 = [](const V4 *from, int count, float *to) {
+      float t[4];
+      for (int i = 0; i < count; ++i) {
+        VStore(t, from[i]);
+        to[i] = t[0];
+      }
+    };
+    float ua[kMaxC], udu[kMaxC], uds[kMaxC], va[kMaxC], vdu[kMaxC], vds[kMaxC];
+    lane0(au.a, nu, ua);
+    lane0(av.a, nv, va);
+    if (Deriv) {
+      lane0(au.du, nu, udu);
+      lane0(au.ds, nu, uds);
+      lane0(av.du, nv, vdu);
+      lane0(av.ds, nv, vds);
+    }
     float S[4] = {0, 0, 0, 0};
     float pu = 0, pv = 0, pbu = 0, pbv = 0;
     for (int j = 0; j < nv; ++j) {
-      const float cv = av.a[j];
       const uint8_t *crow = &f->cls[j0 + j + 1][i0 + 1];
       for (int i = 0; i < nu; ++i) {
         const int c = crow[i];
-        const float wgt = au.a[i] * cv;
-        S[c] += wgt;
+        S[c] += ua[i] * va[j];
         if (Deriv) {
           const float l = lv[c];
-          pu += l * au.du[i] * cv;
-          pv += l * au.a[i] * av.du[j];
-          pbu += l * au.ds[i] * cv;
-          pbv += l * au.a[i] * av.ds[j];
+          pu += l * udu[i] * va[j];
+          pv += l * ua[i] * vdu[j];
+          pbu += l * uds[i] * va[j];
+          pbv += l * ua[i] * vds[j];
         }
       }
     }
@@ -654,28 +906,38 @@ void ModelPass(Fit *f, const Params &p) {
     if (Deriv) {
       const float xi = x * iw, yi = y * iw;
       const float q = pu * u + pv * v;
-      Jb[0 * js + idx] = pu * xi;
-      Jb[1 * js + idx] = pu * yi;
-      Jb[2 * js + idx] = pu * iw;
-      Jb[3 * js + idx] = pv * xi;
-      Jb[4 * js + idx] = pv * yi;
-      Jb[5 * js + idx] = pv * iw;
-      Jb[6 * js + idx] = -q * xi;
-      Jb[7 * js + idx] = -q * yi;
-      Jb[8 * js + idx] = pbu * gu;
-      Jb[9 * js + idx] = pbv * gv;
+      Jb[0 * js + (idx - begin)] = pu * xi;
+      Jb[1 * js + (idx - begin)] = pu * yi;
+      Jb[2 * js + (idx - begin)] = pu * iw;
+      Jb[3 * js + (idx - begin)] = pv * xi;
+      Jb[4 * js + (idx - begin)] = pv * yi;
+      Jb[5 * js + (idx - begin)] = pv * iw;
+      Jb[6 * js + (idx - begin)] = -q * xi;
+      Jb[7 * js + (idx - begin)] = -q * yi;
+      Jb[8 * js + (idx - begin)] = pbu * gu;
+      Jb[9 * js + (idx - begin)] = pbv * gv;
     }
   }
 }
 
-inline void RunModel(Fit *f, const Params &p, bool deriv) {
+// The model at the pixels begin to end - 1, which must be all plain or all not.
+inline void RunModel(Fit *f, const Params &p, bool deriv, int begin, int end, float *cols = nullptr, size_t js = 0) {
   if (p.box) {
-    if (deriv) ModelPass<true, true>(f, p);
-    else ModelPass<true, false>(f, p);
+    if (deriv) ModelPass<true, true>(f, p, begin, end, cols, js);
+    else ModelPass<true, false>(f, p, begin, end, cols, js);
+  } else if (begin < f->plain) {
+    if (deriv) PlainModel<true>(f, p, begin, end, cols, js);
+    else PlainModel<false>(f, p, begin, end, cols, js);
   } else {
-    if (deriv) ModelPass<false, true>(f, p);
-    else ModelPass<false, false>(f, p);
+    if (deriv) ModelPass<false, true>(f, p, begin, end, cols, js);
+    else ModelPass<false, false>(f, p, begin, end, cols, js);
   }
+}
+
+// The class coverages at every pixel.
+inline void Coverage(Fit *f, const Params &p) {
+  if (f->plain > 0) RunModel(f, p, false, 0, f->plain);
+  RunModel(f, p, false, f->plain, f->n);
 }
 
 // Linear least squares for the three levels at fixed mapping and blur, from the model pass. Returns the SSE.
@@ -727,39 +989,10 @@ struct Accum {
   double jtr[kMaxT];
 };
 
-#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
-using V4 = __m128;
-inline V4 VZero() { return _mm_setzero_ps(); }
-inline V4 VLoad(const float *p) { return _mm_loadu_ps(p); }
-inline V4 VMulAdd(V4 acc, V4 a, V4 b) { return _mm_add_ps(acc, _mm_mul_ps(a, b)); }
-inline double VSum(V4 v) {
-  alignas(16) float t[4];
-  _mm_store_ps(t, v);
-  return (static_cast<double>(t[0]) + t[1]) + (static_cast<double>(t[2]) + t[3]);
-}
-#elif defined(__ARM_NEON)
-using V4 = float32x4_t;
-inline V4 VZero() { return vdupq_n_f32(0.0f); }
-inline V4 VLoad(const float *p) { return vld1q_f32(p); }
-inline V4 VMulAdd(V4 acc, V4 a, V4 b) { return vmlaq_f32(acc, a, b); }
-inline double VSum(V4 v) { return static_cast<double>(vgetq_lane_f32(v, 0)) + vgetq_lane_f32(v, 1) + vgetq_lane_f32(v, 2) + vgetq_lane_f32(v, 3); }
-#else
-struct V4 {
-  float v[4];
-};
-inline V4 VZero() { return V4{{0, 0, 0, 0}}; }
-inline V4 VLoad(const float *p) { return V4{{p[0], p[1], p[2], p[3]}}; }
-inline V4 VMulAdd(V4 acc, V4 a, V4 b) {
-  for (int l = 0; l < 4; ++l) acc.v[l] += a.v[l] * b.v[l];
-  return acc;
-}
-inline double VSum(V4 v) { return (static_cast<double>(v.v[0]) + v.v[1]) + (static_cast<double>(v.v[2]) + v.v[3]); }
-#endif
-
 // Dot products of column a with four columns b0..b3 over n8 (a multiple of 8) elements.
 inline void Dot4(const float *a, const float *b0, const float *b1, const float *b2, const float *b3, int n8, double *out) {
-  V4 s0 = VZero(), s1 = VZero(), s2 = VZero(), s3 = VZero();
-  V4 t0 = VZero(), t1 = VZero(), t2 = VZero(), t3 = VZero();
+  V4 s0 = VSet(0.0f), s1 = s0, s2 = s0, s3 = s0;
+  V4 t0 = s0, t1 = s0, t2 = s0, t3 = s0;
   for (int i = 0; i < n8; i += 8) {
     const V4 a0 = VLoad(a + i), a1 = VLoad(a + i + 4);
     s0 = VMulAdd(s0, a0, VLoad(b0 + i));
@@ -777,75 +1010,113 @@ inline void Dot4(const float *a, const float *b0, const float *b1, const float *
   out[3] = VSum(s3) + VSum(t3);
 }
 
-// Evaluates the model at p and accumulates the cost and, with mode 2, the normal equations of the geometry,
-// blur, level and illumination slope parameters over the Huber-weighted residuals.
-void Evaluate(Fit *f, Params *p, double kcut, int mode, Accum *acc, bool run_model = true) {
-  const bool normal = mode >= 1;
-  if (run_model) RunModel(f, *p, normal);
-  const int n = f->n;
-  const float kc = static_cast<float>(kcut);
-  const int ng = p->box ? 11 : 10;
-  const int nt = ng + 5;
-  const int stride = (n + 7) & ~7;
-  float *const cols = f->J.data();
-  thread_local std::vector<float> gw;
-  if (normal && gw.size() < static_cast<size_t>(stride)) gw.resize(stride);
-  const float L0 = static_cast<float>(p->lev[0]), L1 = static_cast<float>(p->lev[1]), L2 = static_cast<float>(p->lev[2]);
-  const float lx = static_cast<float>(p->lx), ly = static_cast<float>(p->ly);
-  double cost = 0;
-  int count = 0;
-  for (int idx = 0; idx < n; ++idx) {
-    const float a = f->A[idx], bb = f->B[idx], c = f->C[idx];
-    const float base = L0 * a + L1 * bb + L2 * c;
-    const float gain = 1.0f + lx * f->x[idx] + ly * f->y[idx];
-    const float pred = gain * base;
-    const float ob = f->obs[idx];
-    const bool skip = (ob >= 255.0f && pred >= 255.0f) || (ob <= 0.0f && pred <= 0.0f);
-    const float r = skip ? 0.0f : ob - pred;
-    const float ar = std::fabs(r);
-    const float sw = skip ? 0.0f : (ar <= kc ? 1.0f : std::sqrt(kc / ar));
-    cost += ar <= kc ? r * r : kc * (2.0f * ar - kc);
-    count += skip ? 0 : 1;
-    if (normal) {
-      const float g = gain * sw;
-      const float sb = sw * base;
-      gw[idx] = g;
-      cols[static_cast<size_t>(ng) * stride + idx] = g * a;
-      cols[static_cast<size_t>(ng + 1) * stride + idx] = g * bb;
-      cols[static_cast<size_t>(ng + 2) * stride + idx] = g * c;
-      cols[static_cast<size_t>(ng + 3) * stride + idx] = sb * f->x[idx];
-      cols[static_cast<size_t>(ng + 4) * stride + idx] = sb * f->y[idx];
-      cols[static_cast<size_t>(nt) * stride + idx] = sw * r;
+// The dot products of four columns with four others, over n8 pixels (a multiple of 8).
+inline void Dot4x4(const float *a0, const float *a1, const float *a2, const float *a3, const float *b0, const float *b1,
+                   const float *b2, const float *b3, int n8, double out[4][4]) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+  // Sixteen running sums, which these processors have the registers for.
+  const float *const a[4] = {a0, a1, a2, a3};
+  V4 s[4][4];
+  for (auto &row : s) {
+    for (V4 &sum : row) sum = VSet(0.0f);
+  }
+  for (int i = 0; i < n8; i += 4) {
+    const V4 c0 = VLoad(b0 + i), c1 = VLoad(b1 + i), c2 = VLoad(b2 + i), c3 = VLoad(b3 + i);
+    for (int r = 0; r < 4; ++r) {
+      const V4 x = VLoad(a[r] + i);
+      s[r][0] = VMulAdd(s[r][0], x, c0);
+      s[r][1] = VMulAdd(s[r][1], x, c1);
+      s[r][2] = VMulAdd(s[r][2], x, c2);
+      s[r][3] = VMulAdd(s[r][3], x, c3);
     }
   }
-  acc->cost = cost;
-  acc->n = count;
+  for (int r = 0; r < 4; ++r) {
+    for (int c = 0; c < 4; ++c) out[r][c] = VSum(s[r][c]);
+  }
+#else
+  Dot4(a0, b0, b1, b2, b3, n8, out[0]);
+  Dot4(a1, b0, b1, b2, b3, n8, out[1]);
+  Dot4(a2, b0, b1, b2, b3, n8, out[2]);
+  Dot4(a3, b0, b1, b2, b3, n8, out[3]);
+#endif
+}
+
+// Evaluates the model at p and accumulates the Huber cost and, with `normal`, the normal equations of the geometry,
+// blur, level and illumination slope parameters over the weighted residuals.
+void Evaluate(Fit *f, const Params &p, double kcut, bool normal, Accum *acc) {
+  const int n = f->n;
+  const int ng = p.box ? 11 : 10;
+  const int nt = ng + 5;
+  constexpr size_t js = kBlock;
+  alignas(16) float cols[(kMaxT + 1) * js];  // the Jacobian's columns, then the residual's
+  const V4 one = VSet(1.0f), zero = VSet(0.0f), full = VSet(255.0f);
+  const V4 kc = VSet(static_cast<float>(kcut)), two = VSet(2.0f);
+  const V4 L0 = VSet(static_cast<float>(p.lev[0])), L1 = VSet(static_cast<float>(p.lev[1])), L2 = VSet(static_cast<float>(p.lev[2]));
+  const V4 lx = VSet(static_cast<float>(p.lx)), ly = VSet(static_cast<float>(p.ly));
+  static const float kLane[4] = {0, 1, 2, 3};
+  acc->cost = 0;
+  acc->n = 0;
   if (normal) {
-    for (int k = 0; k < ng; ++k) {
-      float *col = cols + static_cast<size_t>(k) * stride;
-      for (int i = 0; i < n; ++i) col[i] *= gw[i];
-    }
-    for (int k = 0; k <= nt; ++k) {
-      float *col = cols + static_cast<size_t>(k) * stride;
-      for (int i = n; i < stride; ++i) col[i] = 0.0f;
-    }
-    // Columns i..nt (the residual is column nt) in groups of four; the last group repeats a column.
     for (int i = 0; i < nt; ++i) {
-      const float *ci = cols + static_cast<size_t>(i) * stride;
-      for (int k = i; k <= nt; k += 4) {
-        const float *b[4];
-        for (int l = 0; l < 4; ++l) b[l] = cols + static_cast<size_t>(std::min(k + l, nt)) * stride;
-        double v[4];
-        Dot4(ci, b[0], b[1], b[2], b[3], stride, v);
-        for (int l = 0; l < 4 && k + l <= nt; ++l) {
-          if (k + l == nt) {
-            acc->jtr[i] = v[l];
-          } else {
-            acc->jtj[i][k + l] = v[l];
-            acc->jtj[k + l][i] = v[l];
+      std::fill(acc->jtj[i], acc->jtj[i] + nt, 0.0);
+      acc->jtr[i] = 0;
+    }
+  }
+  for (int begin = 0; begin < n;) {
+    const int end = std::min(begin + kBlock, !p.box && begin < f->plain ? f->plain : n);
+    RunModel(f, p, normal, begin, end, cols, js);
+    V4 cost = zero, used = zero;
+    for (int idx = begin; idx < end; idx += 4) {
+      const V4 a = VLoad(&f->A[idx]), b = VLoad(&f->B[idx]), c = VLoad(&f->C[idx]);
+      const V4 x = VLoad(&f->x[idx]), y = VLoad(&f->y[idx]), obs = VLoad(&f->obs[idx]);
+      const V4 base = VMulAdd(VMulAdd(VMul(L0, a), L1, b), L2, c);
+      const V4 gain = VMulAdd(VMulAdd(one, lx, x), ly, y);
+      const V4 pred = VMul(gain, base);
+      // Left out: clipped pixels that are predicted beyond the clipping level, and lanes past the end.
+      V4 skip = VOr(VAnd(VGe(obs, full), VGe(pred, full)), VAnd(VGe(zero, obs), VGe(zero, pred)));
+      if (end - idx < 4) skip = VOr(skip, VGe(VLoad(kLane), VSet(static_cast<float>(end - idx))));
+      const V4 res = VAndNot(skip, VSub(obs, pred));
+      const V4 ar = VMax(res, VSub(zero, res));
+      const V4 inner = VGe(kc, ar);
+      const V4 sw = VAndNot(skip, VSelect(inner, one, VSqrt(VDiv(kc, VMax(ar, kc)))));
+      cost = VAdd(cost, VSelect(inner, VMul(res, res), VMul(kc, VSub(VMul(two, ar), kc))));
+      used = VAdd(used, VAndNot(skip, one));
+      if (!normal) continue;
+      const V4 g = VMul(gain, sw), sb = VMul(sw, base);
+      float *col = cols + (idx - begin);
+      for (int k = 0; k < ng; ++k, col += js) VStore(col, VMul(VLoad(col), g));
+      VStore(col, VMul(g, a));
+      VStore(col + js, VMul(g, b));
+      VStore(col + 2 * js, VMul(g, c));
+      VStore(col + 3 * js, VMul(sb, x));
+      VStore(col + 4 * js, VMul(sb, y));
+      VStore(col + 5 * js, VMul(sw, res));
+    }
+    acc->cost += VSum(cost);
+    acc->n += static_cast<int>(VSum(used));
+    if (normal) {
+      const int done = end - begin, n8 = (done + 7) & ~7;
+      for (int k = 0; k <= nt; ++k) std::fill(cols + k * js + done, cols + k * js + n8, 0.0f);
+      // The upper triangle in tiles of 4 x 4 columns; the residual is column nt.
+      double v[4][4];
+      for (int i = 0; i < nt; i += 4) {
+        for (int k = i; k <= nt; k += 4) {
+          const auto col = [&](int c) { return cols + static_cast<size_t>(std::min(c, nt)) * js; };
+          Dot4x4(col(i), col(i + 1), col(i + 2), col(i + 3), col(k), col(k + 1), col(k + 2), col(k + 3), n8, v);
+          for (int a = 0; a < 4 && i + a < nt; ++a) {
+            for (int b = 0; b < 4 && k + b <= nt; ++b) {
+              if (k + b == nt) acc->jtr[i + a] += v[a][b];
+              else if (k + b >= i + a) acc->jtj[i + a][k + b] += v[a][b];
+            }
           }
         }
       }
+    }
+    begin = end;
+  }
+  if (normal) {
+    for (int i = 0; i < nt; ++i) {
+      for (int k = 0; k < i; ++k) acc->jtj[i][k] = acc->jtj[k][i];
     }
   }
 }
@@ -887,9 +1158,9 @@ bool SolveStep(const Accum &cur, bool box, double lambda, double *delta) {
 
 // Levenberg-Marquardt over the geometry and blur; returns the final cost and leaves the best
 // parameters in *p. Stops when the corners move less than `tol` pixels.
-double Optimise(Fit *f, Params *p, double kcut, int max_iter, double tol, int width, double *initial_cost = nullptr, bool model_done = false) {
+double Optimise(Fit *f, Params *p, double kcut, int max_iter, double tol, int width, double *initial_cost = nullptr) {
   Accum cur, trial;
-  Evaluate(f, p, kcut, 2, &cur, !model_done);
+  Evaluate(f, *p, kcut, true, &cur);
   if (initial_cost != nullptr) *initial_cost = cur.cost;
   double lambda = 1e-3;
   double prev[4][2];
@@ -912,7 +1183,7 @@ double Optimise(Fit *f, Params *p, double kcut, int max_iter, double tol, int wi
         *p = q;
         return cur.cost;
       }
-      Evaluate(f, &q, kcut, 2, &trial);
+      Evaluate(f, q, kcut, iter + 1 < max_iter, &trial);  // the last step needs only its cost
       if (trial.n > 0 && trial.cost < cur.cost) {
         *p = q;
         std::swap(cur, trial);
@@ -1003,7 +1274,7 @@ bool PolishDetection(const Image *im, Detection *det) {
     const double s = candidates[ci];
     p.s[0] = p.s[1] = s;
     Freeze(&scan, s);
-    ModelPass<false, false>(&scan, p);
+    Coverage(&scan, p);
     double sse = 0;
     if (!FitLevels(scan, &p, &sse)) continue;
     if (sse < best_cost) {
@@ -1054,14 +1325,14 @@ bool PolishDetection(const Image *im, Detection *det) {
   BuildFit(&fit, p.map, window, kKnobs.reach * reach_s, box, im);
   if (fit.n < 40) return false;
   p.smax = reach_s;
-  ModelPass<false, true>(&fit, p);
+  Coverage(&fit, p);
   FitLevels(fit, &p);
 
   const double kcut = std::max(6.0, 4.0 * 1.4826 * MedianAbsResidual(fit, p));
   double start_cost = 0;
   const double tol = kKnobs.tol;
   const int iters = static_cast<int>(kKnobs.iters);
-  double cost = Optimise(&fit, &p, kcut, iters, tol, W, &start_cost, true);
+  double cost = Optimise(&fit, &p, kcut, iters, tol, W, &start_cost);
 
   bool moving_accepted = false;
   if (std::max(p.s[0], p.s[1]) > 1.4 && (DevFlags() & 8) == 0) {
@@ -1079,7 +1350,7 @@ bool PolishDetection(const Image *im, Detection *det) {
       sub.scale = fit.scale;
       std::copy(&fit.cls[0][0], &fit.cls[0][0] + kPad * kPad, &sub.cls[0][0]);
       const auto take = [&](std::vector<float> &dst, const std::vector<float> &src) {
-        if (dst.size() < static_cast<size_t>(m)) dst.resize(m);
+        if (dst.size() < static_cast<size_t>(m) + 4) dst.resize(m + 4);
         for (int i = 0, idx = 0; i < m; ++i, idx += k) dst[i] = src[idx];
       };
       take(sub.x, fit.x);
@@ -1117,7 +1388,7 @@ bool PolishDetection(const Image *im, Detection *det) {
         moving.taps = std::clamp(static_cast<int>(std::ceil(len / 1.6)), 3, 9);
         const double st = std::sqrt(sigma0 * sigma0 + len * len / 12.0);
         Freeze(mf, st, 0.5 * len);
-        ModelPass<true, false>(mf, moving);
+        Coverage(mf, moving);
         double sse = 0;
         if (FitLevels(*mf, &moving, &sse) && sse < best_sse) {
           best_sse = sse;
@@ -1129,9 +1400,8 @@ bool PolishDetection(const Image *im, Detection *det) {
         const double len = std::hypot(moving2.s[1], moving2.s[2]);
         Freeze(mf, std::sqrt(sigma0 * sigma0 + len * len / 12.0) * 1.15, 0.6 * len);
         const double cost_moving = Optimise(mf, &moving2, kcut, 5, 2.5 * tol, W);
-        Params plain = p;
         Accum tmp;
-        Evaluate(mf, &plain, kcut, 0, &tmp);
+        Evaluate(mf, p, kcut, false, &tmp);
         if (cost_moving < 0.97 * tmp.cost) {
           if (thinned) {
             Freeze(&fit, std::sqrt(sigma0 * sigma0 + len * len / 12.0) * 1.15, 0.6 * len);
