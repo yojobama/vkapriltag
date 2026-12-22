@@ -28,6 +28,10 @@ set(SHADER_SOURCES
   shaders/uf_init_u8.comp
   shaders/uf_init_scan.comp
   shaders/uf_init_scan_u8.comp
+  shaders/uf_runs_init.comp
+  shaders/uf_runs_merge.comp
+  shaders/uf_runs_count.comp
+  shaders/blob_diff_runs.comp
   shaders/uf_count_runs.comp
   shaders/uf_count_runs_u8.comp
   shaders/uf_merge.comp

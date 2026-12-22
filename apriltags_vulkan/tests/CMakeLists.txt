@@ -75,6 +75,13 @@ if(TARGET vk_eval AND Python3_FOUND)
             --corpus ${CMAKE_CURRENT_SOURCE_DIR}/corpus
             --golden ${CMAKE_CURRENT_SOURCE_DIR}/golden)
   set_tests_properties(golden_detections PROPERTIES TIMEOUT 600)
+  # The per-pixel labelling, which integrated GPUs use only with the bit masks off.
+  add_test(NAME golden_detections_bit_runs_off
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/golden_test.py
+            --vk-eval $<TARGET_FILE:vk_eval>
+            --corpus ${CMAKE_CURRENT_SOURCE_DIR}/corpus
+            --golden ${CMAKE_CURRENT_SOURCE_DIR}/golden)
+  set_tests_properties(golden_detections_bit_runs_off PROPERTIES TIMEOUT 600 ENVIRONMENT "APRILTAG_VK_BIT_RUNS=0")
   add_test(NAME golden_detections_facade
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/golden_test.py
             --vk-eval $<TARGET_FILE:vk_eval>

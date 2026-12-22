@@ -135,6 +135,7 @@ variables with no configuration field are environment only. For the reasoning be
 | `APRILTAG_VK_FUSED_THRESHOLD` | bool | on with 8-bit storage |  | environment can only disable | Fused block min/max and threshold; 0 keeps the separate passes. |
 | `APRILTAG_VK_UF_INIT_SCAN` | bool | on where supported |  | environment can only disable | Initialise the labelling with a workgroup scan; 0 uses uf_init and a compression. |
 | `APRILTAG_VK_COUNT_RUNS` | bool | on for integrated GPUs |  | environment only | Count blob sizes per run piece (needs the init scan). |
+| `APRILTAG_VK_BIT_RUNS` | bool | on for integrated GPUs |  | environment only | Label run starts found on bit masks instead of pixels (needs sparse labelling and a width of at least 4). |
 | `APRILTAG_VK_SPARSE` | bool | on | `DetectorConfig::sparse_labelling` | environment wins | Dispatch the labelling over the cells that hold contrast only (needs fused threshold, init scan, count runs). |
 | `APRILTAG_VK_MERGE_X4` | bool | on for integrated GPUs |  | environment only | Merge four pixels per thread (needs 8-bit storage and a width divisible by 4). |
 | `APRILTAG_VK_MERGE_BAND` | int | 8 discrete, 0 integrated or sparse |  | environment only | Rows merged in bands of this many (power of two) before the band boundaries; 0 is one pass. |

@@ -1,0 +1,36 @@
+#version 450
+// Points every node at its root and adds its length to the root's count while that is below min_blob_pixels.
+// A pixel's root is then parent[its node].
+#extension GL_GOOGLE_include_directive : require
+
+layout(std430, binding = 0) buffer Parent { uint parent[]; };
+layout(std430, binding = 2) buffer BlobSize { uint blob_size[]; };
+layout(push_constant) uniform PushConstants {
+  uint width;
+  uint height;
+  // Must equal blob_diff_runs.comp's min_blob_pixels.
+  uint min_blob_pixels;
+} pc;
+#define MASK_BINDING 1
+#define CELL_LIST_BINDING 3
+#include "bit_runs.glsl"
+
+void main() {
+  uint x0, y;
+  if (!ThreadWord(x0, y)) return;
+  uint planes = Planes(masks[y * MaskWords() + x0 / 16u]);
+  uint base = y * pc.width + x0;
+  for (uint todo = Starts(planes) & Share(); todo != 0u; todo &= todo - 1u) {
+    uint i = base + (uint(findLSB(todo)) & 15u);
+    uint n = parent[i];
+    if (n == i) continue;
+    uint p = parent[n];
+    while (p != n) {
+      n = p;
+      p = parent[n];
+    }
+    parent[i] = n;
+    // i is not a root, so no other invocation writes its entry.
+    if (blob_size[n] < pc.min_blob_pixels) atomicAdd(blob_size[n], blob_size[i]);
+  }
+}

@@ -10,6 +10,9 @@ layout(constant_id = 3) const uint kAdaptiveFloor = 0u;
 // Non-zero: lists each 64 x 4 pixel cell that holds a block with contrast in cell_list (cell_list.glsl)
 // and adds its four workgroups, one per pixel row, to the labelling passes' dispatch arguments.
 layout(constant_id = 4) const uint kSparse = 0u;
+// Non-zero: writes a byte of bit masks per 4 pixels in place of a code per pixel, and one workgroup per cell
+// (bit_runs.glsl).
+layout(constant_id = 5) const uint kBitRuns = 0u;
 
 layout(std430, binding = 0) readonly buffer DecimatedImage { uint8_t decimated[]; };
 layout(std430, binding = 1) readonly buffer UnfilteredMinMax { uint minmax_unfiltered[]; };
@@ -55,13 +58,36 @@ void main() {
   if (kSparse != 0u && !ambiguous) {
     uint cell = by * ((pc.block_width + 15u) / 16u) + (bx >> 4u);
     if (atomicOr(active_cells[cell], 1u) == 0u) {
-      cell_list[atomicAdd(cell_args[0], 4u) / 4u] = cell;
+      const uint groups = kBitRuns != 0u ? 1u : 4u;
+      cell_list[atomicAdd(cell_args[0], groups) / groups] = cell;
       cell_args[1] = 1u;
       cell_args[2] = 1u;
     }
   }
   uint x_end = min(bx * 4u + 4u, pc.decimated_width);
   uint y_end = min(by * 4u + 4u, pc.decimated_height);
+  if (kBitRuns != 0u) {
+    const uint row_bytes = (pc.decimated_width + 15u) / 16u * 4u;
+    const bool aligned = (pc.decimated_width & 3u) == 0u;
+    for (uint y = by * 4u; y < y_end; ++y) {
+      uint row = y * pc.decimated_width;
+      uint bits = 0u;
+      if (!ambiguous && aligned) {
+        uvec4 v = (uvec4(decimated_words[row / 4u + bx]) >> uvec4(0u, 8u, 16u, 24u)) & 0xFFu;
+        uvec4 white = uvec4(greaterThan(v, uvec4(thresh))) << uvec4(0u, 1u, 2u, 3u);
+        bits = white.x | white.y | white.z | white.w;
+        bits |= (~bits & 15u) << 4u;
+      } else if (!ambiguous) {
+        for (uint x = bx * 4u; x < x_end; ++x) bits |= (uint(decimated[row + x]) > thresh ? 1u : 16u) << (x & 3u);
+      }
+      thresholded[y * row_bytes + bx] = uint8_t(bits);
+      // The last block of a row also clears the rest of its mask word.
+      if (bx + 1u == pc.block_width) {
+        for (uint k = bx + 1u; k < row_bytes; ++k) thresholded[y * row_bytes + k] = uint8_t(0u);
+      }
+    }
+    return;
+  }
   if ((pc.decimated_width & 3u) == 0u) {
     for (uint y = by * 4u; y < y_end; ++y) {
       uint w = (y * pc.decimated_width) / 4u + bx;

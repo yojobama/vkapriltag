@@ -1633,6 +1633,7 @@ void TestPlan(const char *golden_dir) {
       {"fused_threshold_off", 2, nullptr, {{"APRILTAG_VK_FUSED_THRESHOLD", "0"}}},
       {"uf_init_scan_off", 2, nullptr, {{"APRILTAG_VK_UF_INIT_SCAN", "0"}}},
       {"uf_verify", 2, nullptr, {{"APRILTAG_VK_UF_VERIFY", "1"}}},
+      {"bit_runs_off", 2, nullptr, {{"APRILTAG_VK_BIT_RUNS", "0"}}},
       {"sparse_off", 2, nullptr, {{"APRILTAG_VK_SPARSE", "0"}}},
       {"merge_x4_on", 2, nullptr, {{"APRILTAG_VK_MERGE_X4", "1"}}},
       {"merge_band_16", 2, nullptr, {{"APRILTAG_VK_MERGE_BAND", "16"}}},

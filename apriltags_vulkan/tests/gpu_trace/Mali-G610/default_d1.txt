@@ -19,13 +19,13 @@ barrier compute
 dispatch threshold_block_u8 grid=20,15,1 push=20:41233cded3bfba23
 barrier compute
 barrier indirect
-dispatch_indirect uf_init_scan_u8 offset=0 push=12:d8c9e923f6312fb6
+dispatch_indirect uf_runs_init offset=0 push=12:d8c9e923f6312fb6
 barrier compute
-dispatch_indirect uf_merge_x4_u8 offset=0 push=16:d23781c83e195d0e
+dispatch_indirect uf_runs_merge offset=0 push=16:d23781c83e195d0e
 barrier compute
-dispatch_indirect uf_count_runs_u8 offset=0 push=16:c8b8bc262302d256
+dispatch_indirect uf_runs_count offset=0 push=16:c8b8bc262302d256
 barrier compute
-dispatch_indirect blob_diff_u8 offset=0 push=20:9aee6afa8cd25737
+dispatch_indirect blob_diff_runs offset=0 push=20:9aee6afa8cd25737
 barrier compute+transfer
 copy bytes=4 src_offset=0 dst_offset=4
 dispatch hash_group grid=128,1,1 push=20:53ebba11db67e5dc

@@ -113,6 +113,11 @@ PipelinePlan ResolvePlan(const vk::DeviceCaps &caps, const DetectorConfig &confi
   const bool want_sparse = env.Bool("APRILTAG_VK_SPARSE", config.sparse_labelling);
   p.sparse = p.threshold_block && p.uf_init_scan && p.count_runs && want_sparse;
 
+  // The masks take 4 bytes per 16 pixels in the thresholded buffer.
+  p.bit_runs = p.sparse && decimated_width >= 4u && env.Bool("APRILTAG_VK_BIT_RUNS", integrated);
+  // A small frame has too few words to fill the device with one thread each.
+  const uint64_t pixels = uint64_t(decimated_width) * (config.height / config.decimation);
+  p.boundary_threads = pixels < 150000u ? 2u : 1u;
   // 16 threads per sparse workgroup.
   p.init_one_subgroup = p.sparse && caps.subgroup_size >= 16u;
 
@@ -194,6 +199,8 @@ std::string PipelinePlan::Describe() const {
   line("uf_init_scan", uf_init_scan);
   line("count_runs", count_runs);
   line("sparse", sparse);
+  line("bit_runs", bit_runs);
+  line("boundary_threads", boundary_threads);
   line("init_one_subgroup", init_one_subgroup);
   line("merge_flag_mode", merge_flag_mode);
   line("merge_x4", merge_x4);

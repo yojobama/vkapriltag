@@ -44,6 +44,8 @@ struct PipelinePlan {
   bool uf_init_scan = false;
   bool count_runs = false;
   bool sparse = false;
+  bool bit_runs = false;  // labelling and boundary points on bit masks (bit_runs.glsl), needs sparse
+  uint32_t boundary_threads = 1;  // threads per 16 pixels in blob_diff_runs: 1 or 2
   bool init_one_subgroup = false;  // uf_init_scan's workgroup is one subgroup: no shared memory or barrier
   uint32_t merge_flag_mode = 0;
   bool merge_x4 = false;

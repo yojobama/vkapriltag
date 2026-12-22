@@ -128,6 +128,8 @@ const OptionDescriptor kTable[] = {
      "Initialise the labelling with a workgroup scan; 0 uses uf_init and a compression."},
     {"APRILTAG_VK_COUNT_RUNS", T::kBool, "on for integrated GPUs", C::kTuning, P::kEnvOnly, "",
      "Count blob sizes per run piece (needs the init scan)."},
+    {"APRILTAG_VK_BIT_RUNS", T::kBool, "on for integrated GPUs", C::kTuning, P::kEnvOnly, "",
+     "Label run starts found on bit masks instead of pixels (needs sparse labelling and a width of at least 4)."},
     {"APRILTAG_VK_SPARSE", T::kBool, "on", C::kTuning, P::kEnvWins, "DetectorConfig::sparse_labelling",
      "Dispatch the labelling over the cells that hold contrast only (needs fused threshold, init scan, count runs)."},
     {"APRILTAG_VK_MERGE_X4", T::kBool, "on for integrated GPUs", C::kTuning, P::kEnvOnly, "",

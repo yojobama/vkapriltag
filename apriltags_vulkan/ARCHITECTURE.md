@@ -63,8 +63,8 @@ throws otherwise); a 4x4 block grid on the decimated frame; one pixel of the dec
 | 2 | Block min and max | `block_minmax_u8` (or `block_minmax_decimate_u8`, which also decimates, when box decimation is off) | Min and max of each 4x4 block of the decimated frame |
 | 3 | Noise floor | `noise_floor` (one workgroup) | Median block range times `adaptive_floor_scale` (2.0) gives the frame's contrast floor, at least `min_white_black_diff` (5) |
 | 4 | Threshold | `threshold_block_u8` (fused block filter plus threshold), or `block_filter` and `threshold` without 8-bit storage | 3x3 min/max over blocks, then each pixel becomes 0, 255 or 127 (ambiguous); with sparse labelling it also lists the 64 x 4 pixel cells that hold contrast and adds up the indirect arguments of the passes over them |
-| 5 | Labelling | `uf_init_scan` (each pixel points at its run start), `uf_merge` (one pass; `uf_merge_x4_u8` on integrated GPUs), then `uf_count_runs` (integrated) or `uf_compress_count` (discrete) | Union-find over the thresholded image; blob sizes are counted here, capped at `min_cluster_pixels` |
-| 6 | Boundary points | `blob_diff(_u8)` | Up to 4 boundary points per interior pixel (E, SE, S, SW) between a black and a white pixel whose blobs are at least `min_cluster_pixels` large, appended to one compacted buffer with an atomic counter; each point carries the two region roots (rep0, rep1) |
+| 5 | Labelling | Integrated: `uf_runs_init`, `uf_runs_merge`, `uf_runs_count` on bit masks (section 4.1, "Bit-mask runs"). Otherwise: `uf_init_scan` (each pixel points at its run start), `uf_merge` (one pass; `uf_merge_x4_u8` on integrated GPUs), then `uf_count_runs` (integrated) or `uf_compress_count` (discrete) | Union-find over the thresholded image; blob sizes are counted here, capped at `min_cluster_pixels` |
+| 6 | Boundary points | `blob_diff(_u8)`; `blob_diff_runs` with the bit masks | Up to 4 boundary points per interior pixel (E, SE, S, SW) between a black and a white pixel whose blobs are at least `min_cluster_pixels` large, appended to one compacted buffer with an atomic counter; each point carries the two region roots (rep0, rep1) |
 | 7 | Group | `hash_group` | An open-addressing hash table on the (rep0, rep1) pair gives each distinct pair a dense id |
 | 8 | Extents | `reduce_extents_hash_subgroup` (discrete with subgroup ballot, arithmetic and shuffle) or `reduce_extents_hash_atomic64_x4` or `reduce_extents_hash_x4` | Per pair: bounding box, point count, gradient moments |
 | 9 | Select | `select_blobs` | Keeps pairs whose size, bounding-box aspect (`aspect_max` 8), fill ratio (0.5 to 2.5) and border polarity fit a tag; at most `max_blobs` survive |
@@ -85,7 +85,7 @@ Counted from `RecordFrameHead` and `RecordFusedTail` for the default configurati
 | Device class | Dispatches | Composition |
 | --- | --- | --- |
 | Discrete (RX 9060 XT) | 19 | threshold 4 (decimate, block min/max, noise floor, threshold), labelling 4 (`uf_init_scan`, `uf_merge` twice for the banded merge, `uf_compress_count`), argument builders 2 (`build_indirect_args` twice), then boundary, hash, extents, select, scan, scatter and three sorts (9) |
-| Integrated (Mali-G610) | 15 | threshold 4, labelling 3 (`uf_init_scan`, one indirect `uf_merge`, `uf_count_runs`), then boundary, hash, extents, select, scatter and three sorts (8; the lean tail drops both argument builders and the scan) |
+| Integrated (Mali-G610) | 15 | threshold 4, labelling 3 (`uf_runs_init`, `uf_runs_merge`, `uf_runs_count`), then boundary, hash, extents, select, scatter and three sorts (8; the lean tail drops both argument builders and the scan) |
 
 At decimation 1 with 8-bit storage the decimate dispatch disappears (18 and 14). The three sort dispatches always
 exist; the large-blob ones are indirect and run zero groups when no blob needs more than one run.
@@ -148,6 +148,7 @@ reached through the `APRILTAG_VK_FORCE_NO_*` switches and are covered by the gol
 | `uf_init_scan` | on | on | subgroup arithmetic, at most 64 subgroups per workgroup, not `UF_VERIFY`; `UF_INIT_SCAN=0` falls back to `uf_init` plus `uf_compress` |
 | Count runs (`uf_count_runs`) | off | on | integrated and `uf_init_scan`; `COUNT_RUNS` |
 | Sparse (compacted) labelling | off | on | `sparse_labelling` and fused threshold, `uf_init_scan`, count runs; `SPARSE` |
+| Bit-mask runs | off | on | needs sparse labelling and a decimated width of at least 4; `BIT_RUNS`. `threshold_block_u8` stores a white and a black bit per pixel in the thresholded buffer in place of a byte, and the union-find nodes are the first pixels of the runs within each 16-pixel word (`bit_runs.glsl`). `blob_diff_runs` finds the boundary pixels by bit operations and writes each word's points as one block (2 threads per word below 150,000 pixels, else 1). Replaces the init scan, merge and count shaders named in the rows above and below |
 | Merge | banded: 8-row bands, then across them (2 dispatches) | 4 pixels per thread (`uf_merge_x4_u8`), one pass | `MERGE_BAND`; `MERGE_X4` (needs `_u8` and width divisible by 4); the convergence flag uses a read-guarded global `atomicOr` on unified memory (`merge_flag_mode`) |
 | Extents reduction | subgroup variant | `atomic64_x4` if 64-bit atomics, else `x4` (32-bit) | subgroup ballot, arithmetic and shuffle, not integrated; `FORCE_NO_SUBGROUP`, `FORCE_NO_INT64_ATOMIC` |
 | Lean tail | 0 | 3 | bit 1: fixed-grid kernels instead of `build_indirect_args` (needs fused flow and the x4 reduction); bit 2: `select_blobs` writes the offsets, no `scan_blob_counts`; `LEAN_TAIL` |

@@ -57,29 +57,39 @@ const std::array<StageDesc, kNumStages> &Table() {
        {Buf::kDecimatedView, Buf::kMinMaxUnfiltered, Buf::kThresholded, Buf::kContrastFloor, Buf::kActiveCells, Buf::kCellList,
         Buf::kCellArgs},
        20, Wg2d,
-       [](const Ctx &c) { return std::vector<uint32_t>{c.plan.adaptive_floor ? 1u : 0u, c.plan.sparse ? 1u : 0u}; }},
+       [](const Ctx &c) { return std::vector<uint32_t>{c.plan.adaptive_floor ? 1u : 0u, c.plan.sparse ? 1u : 0u, c.plan.bit_runs ? 1u : 0u}; }},
       {Stage::kNoiseFloor, "noise_floor", [](const Ctx &c) { return c.plan.threshold_block && c.plan.adaptive_floor; },
        [](const Ctx &) -> std::string { return "noise_floor"; }, {Buf::kMinMaxUnfiltered, Buf::kContrastFloor}, 12, Wg1d,
        NoSpec},
       {Stage::kUfInit, "uf_init", Always, [](const Ctx &c) { return Pick(c, "uf_init", "uf_init_u8"); },
        {Buf::kParent, Buf::kThresholded}, 8, Wg2d, [](const Ctx &) { return std::vector<uint32_t>{kUfInitRun}; }},
       {Stage::kUfInitScan, "uf_init_scan", [](const Ctx &c) { return c.plan.uf_init_scan; },
-       [](const Ctx &c) { return Pick(c, "uf_init_scan", "uf_init_scan_u8"); },
+       [](const Ctx &c) { return c.plan.bit_runs ? std::string("uf_runs_init") : Pick(c, "uf_init_scan", "uf_init_scan_u8"); },
        {Buf::kParent, Buf::kThresholded, Buf::kBlobSize, Buf::kCellList}, 12,
        [](const Ctx &c) { return vk::WorkgroupSize{c.plan.sparse ? 16u : c.plan.wg1d.x, 1, 1}; },
-       [](const Ctx &c) { return std::vector<uint32_t>{c.plan.count_runs ? 1u : 0u, c.plan.sparse ? 1u : 0u, c.plan.init_one_subgroup ? 1u : 0u}; }},
+       [](const Ctx &c) {
+         if (c.plan.bit_runs) return std::vector<uint32_t>{};
+         return std::vector<uint32_t>{c.plan.count_runs ? 1u : 0u, c.plan.sparse ? 1u : 0u, c.plan.init_one_subgroup ? 1u : 0u};
+       }},
       {Stage::kUfCountRuns, "uf_count_runs", [](const Ctx &c) { return c.plan.count_runs; },
-       [](const Ctx &c) { return Pick(c, "uf_count_runs", "uf_count_runs_u8"); },
+       [](const Ctx &c) { return c.plan.bit_runs ? std::string("uf_runs_count") : Pick(c, "uf_count_runs", "uf_count_runs_u8"); },
        {Buf::kParent, Buf::kThresholded, Buf::kBlobSize, Buf::kCellList}, 16,
-       [](const Ctx &c) { return vk::WorkgroupSize{c.plan.sparse ? 16u : c.plan.wg1d.x, 1, 1}; },
-       [](const Ctx &c) { return std::vector<uint32_t>{c.plan.sparse ? 1u : 0u}; }},
+       [](const Ctx &c) { return vk::WorkgroupSize{c.plan.bit_runs ? 32u : c.plan.sparse ? 16u : c.plan.wg1d.x, 1, 1}; },
+       [](const Ctx &c) { return c.plan.bit_runs ? std::vector<uint32_t>{} : std::vector<uint32_t>{c.plan.sparse ? 1u : 0u}; }},
       {Stage::kUfMerge, "uf_merge", Always,
-       [](const Ctx &c) { return c.plan.merge_x4 ? std::string("uf_merge_x4_u8") : Pick(c, "uf_merge", "uf_merge_u8"); },
+       [](const Ctx &c) {
+         return c.plan.bit_runs   ? std::string("uf_runs_merge")
+                : c.plan.merge_x4 ? std::string("uf_merge_x4_u8")
+                                  : Pick(c, "uf_merge", "uf_merge_u8");
+       },
        {Buf::kParent, Buf::kThresholded, Buf::kUfChanged, Buf::kCellList}, 16,
        [](const Ctx &c) {
-         return vk::WorkgroupSize{c.plan.sparse ? (c.plan.merge_x4 ? 16u : 64u) : c.plan.wg1d.x, 1, 1};
+         return vk::WorkgroupSize{c.plan.sparse ? (c.plan.merge_x4 || c.plan.bit_runs ? 16u : 64u) : c.plan.wg1d.x, 1, 1};
        },
-       [](const Ctx &c) { return std::vector<uint32_t>{c.plan.merge_flag_mode, c.plan.sparse ? 1u : 0u}; }},
+       [](const Ctx &c) {
+         if (c.plan.bit_runs) return std::vector<uint32_t>{};
+         return std::vector<uint32_t>{c.plan.merge_flag_mode, c.plan.sparse ? 1u : 0u};
+       }},
       {Stage::kUfCompress, "uf_compress", Always, [](const Ctx &) -> std::string { return "uf_compress"; },
        {Buf::kParent, Buf::kUfChanged}, 12, Wg1d, NoSpec},
       {Stage::kUfCompressCount, "uf_compress_count", Always,
@@ -87,11 +97,19 @@ const std::array<StageDesc, kNumStages> &Table() {
        {Buf::kParent, Buf::kUfChanged, Buf::kThresholded, Buf::kBlobSize}, 16, Wg1d, NoSpec},
       {Stage::kUfFinal, "uf_final", Always, [](const Ctx &c) { return Pick(c, "uf_final", "uf_final_u8"); },
        {Buf::kParent, Buf::kBlobSize, Buf::kThresholded}, 12, Wg1d, NoSpec},
-      {Stage::kBlobDiff, "blob_diff", Always, [](const Ctx &c) { return Pick(c, "blob_diff", "blob_diff_u8"); },
+      {Stage::kBlobDiff, "blob_diff", Always,
+       [](const Ctx &c) { return c.plan.bit_runs ? std::string("blob_diff_runs") : Pick(c, "blob_diff", "blob_diff_u8"); },
        {Buf::kParent, Buf::kQbpCompacted, Buf::kQbpCounter, Buf::kQbpKeys, Buf::kUfChanged, Buf::kBlobSize,
         Buf::kThresholded, Buf::kCellList},
-       20, [](const Ctx &c) { return c.plan.sparse ? vk::WorkgroupSize{16, 4, 1} : c.plan.wg2d; },
-       [](const Ctx &c) { return std::vector<uint32_t>{c.plan.count_runs ? 1u : 0u, c.plan.sparse ? 1u : 0u}; }},
+       20,
+       [](const Ctx &c) {
+         if (c.plan.bit_runs) return vk::WorkgroupSize{16u * c.plan.boundary_threads, 1, 1};
+         return c.plan.sparse ? vk::WorkgroupSize{16, 4, 1} : c.plan.wg2d;
+       },
+       [](const Ctx &c) {
+         if (c.plan.bit_runs) return std::vector<uint32_t>{};
+         return std::vector<uint32_t>{c.plan.count_runs ? 1u : 0u, c.plan.sparse ? 1u : 0u};
+       }},
       {Stage::kBuildQbpArgs, "build_indirect_args", Always, [](const Ctx &) -> std::string { return "build_indirect_args"; },
        {Buf::kQbpCounter, Buf::kIndirectArgs}, 20, Single, NoSpec},
       {Stage::kHashGroup, "hash_group", Always, [](const Ctx &) -> std::string { return "hash_group"; },

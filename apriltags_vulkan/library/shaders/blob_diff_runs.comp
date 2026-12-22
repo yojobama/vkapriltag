@@ -1,0 +1,128 @@
+#version 450
+// blob_diff_u8.comp on bit masks: finds the boundary pixels of a word by bit operations and reads parent[] and
+// blob_size[] only for these.
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+layout(std430, binding = 0) readonly buffer Parent { uint parent[]; };
+layout(std430, binding = 1) writeonly buffer Compacted { uint compacted[]; };
+layout(std430, binding = 2) buffer Counter { uint counter; };
+layout(std430, binding = 3) writeonly buffer Keys { uvec2 keys[]; };
+layout(std430, binding = 5) readonly buffer BlobSize { uint blob_size[]; };
+layout(push_constant) uniform PushConstants {
+  uint width;
+  uint height;
+  uint capacity;
+  uint honour_changed_flag;
+  // Must equal uf_runs_count.comp's min_blob_pixels.
+  uint min_blob_pixels;
+} pc;
+#define MASK_BINDING 6
+#define CELL_LIST_BINDING 7
+#include "bit_runs.glsl"
+
+// Three neighbouring words of a row, and their pixels -1 to 16 relative to this thread's word at bits 0 to 17.
+struct Row {
+  uint left, mid, right;  // planes
+  uint white, black;
+};
+
+Row LoadRow(uint word, bool has_left, bool has_right) {
+  Row r;
+  r.left = has_left ? Planes(masks[word - 1u]) : 0u;
+  r.mid = Planes(masks[word]);
+  r.right = has_right ? Planes(masks[word + 1u]) : 0u;
+  r.white = ((r.left >> 15u) & 1u) | ((r.mid & 0xFFFFu) << 1u) | ((r.right & 1u) << 17u);
+  r.black = (r.left >> 31u) | ((r.mid >> 16u) << 1u) | (((r.right >> 16u) & 1u) << 17u);
+  return r;
+}
+
+// The node of the pixel at bit `b` (0 to 17) of `r`, of the given colour; `base` is the index of the row's pixel at
+// bit 1.
+uint NodeAt(Row r, uint base, uint b, bool white) {
+  uint half_shift = white ? 0u : 16u;
+  if (b == 0u) return base - 16u + RunStart((r.left >> half_shift) & 0xFFFFu, 15u);
+  if (b == 17u) return base + 16u;
+  return base + RunStart((r.mid >> half_shift) & 0xFFFFu, b - 1u);
+}
+
+// The root of that pixel's blob.
+uint Root(Row r, uint base, uint b, bool white) { return parent[NodeAt(r, base, b, white)]; }
+
+// The pixels of `need` whose blob is large enough to matter, with one lookup per run; may hold others of those runs.
+uint Usable(Row r, uint base, uint need) {
+  uint usable = 0u;
+  need &= r.white | r.black;
+  while (need != 0u) {
+    uint b = uint(findLSB(need));
+    bool white = ((r.white >> b) & 1u) != 0u;
+    uint plane = (white ? r.white : r.black) >> b;
+    uint run = ((1u << uint(findLSB(~plane))) - 1u) << b;
+    if (blob_size[Root(r, base, b, white)] >= pc.min_blob_pixels) usable |= run;
+    need &= ~run;
+  }
+  return usable;
+}
+
+void put(uint pos, uint rep_a, uint rep_b, uint px, uint py, int gx, int gy) {
+  if (pos >= pc.capacity) return;
+  compacted[pos] = PackQBPoint(px, py, gx, gy);
+  keys[pos] = uvec2(min(rep_a, rep_b), max(rep_a, rep_b));
+}
+
+void main() {
+  uint x0, y;
+  if (!ThreadWord(x0, y) || y < 1u || y + 1u >= pc.height) return;
+  uint row_words = MaskWords();
+  uint word = y * row_words + x0 / 16u;
+  if (masks[word] == 0u) return;
+  // Only the threads whose pixels touch a neighbouring word read it.
+  bool has_left = x0 > 0u && (Share() & 1u) != 0u;
+  bool has_right = x0 + 16u < pc.width && (Share() & 0x8000u) != 0u;
+  Row t = LoadRow(word, has_left, has_right);
+  Row d = LoadRow(word + row_words, has_left, has_right);
+
+  // Bit b of each is set when pixel b and its E, SE, S or SW neighbour have opposite colours.
+  uint east = (t.white & (t.black >> 1u)) | (t.black & (t.white >> 1u));
+  uint south_east = (t.white & (d.black >> 1u)) | (t.black & (d.white >> 1u));
+  uint south = (t.white & d.black) | (t.black & d.white);
+  uint south_west = (t.white & (d.black << 1u)) | (t.black & (d.white << 1u));
+  // Without SW where W and S are labelled and differ: W's own SE connection covers that edge.
+  uint covered = ((t.white << 1u) & d.black) | ((t.black << 1u) & d.white);
+  if (x0 == 0u) covered &= ~4u;  // but the first column emits nothing
+  // This word's pixels, without the frame's first and last column.
+  uint own = (Share() & 0xFFFFu) << 1u;
+  if (x0 == 0u) own &= ~2u;
+  if (x0 + 17u > pc.width - 1u) own &= (1u << (pc.width - x0)) - 1u;
+
+  east &= own;
+  south_east &= own;
+  south &= own;
+  south_west &= own & ~covered;
+  if ((east | south_east | south | south_west) == 0u) return;
+
+  uint base = y * pc.width + x0;
+  uint base_down = base + pc.width;
+  uint here = Usable(t, base, east | (east << 1u) | south_east | south | south_west);
+  uint down = Usable(d, base_down, south | (south_east << 1u) | (south_west >> 1u));
+  east &= here & (here >> 1u);
+  south_east &= here & (down >> 1u);
+  south &= here & down;
+  south_west &= here & (down << 1u);
+  uint count = uint(bitCount(east) + bitCount(south_east) + bitCount(south) + bitCount(south_west));
+  if (count == 0u) return;
+
+  // One block of the list for the thread keeps the points along an edge together, which the later passes merge.
+  uint pos = atomicAdd(counter, count);
+  for (uint todo = east | south_east | south | south_west; todo != 0u; todo &= todo - 1u) {
+    uint b = uint(findLSB(todo));
+    bool white = ((t.white >> b) & 1u) != 0u;
+    uint x = x0 + b - 1u;
+    int g = white ? -1 : 1;
+    uint rep0 = Root(t, base, b, white);
+    if (((east >> b) & 1u) != 0u) put(pos++, rep0, Root(t, base, b + 1u, !white), x * 2u + 1u, y * 2u, g, 0);
+    if (((south_east >> b) & 1u) != 0u) put(pos++, rep0, Root(d, base_down, b + 1u, !white), x * 2u + 1u, y * 2u + 1u, g, g);
+    if (((south >> b) & 1u) != 0u) put(pos++, rep0, Root(d, base_down, b, !white), x * 2u, y * 2u + 1u, 0, g);
+    if (((south_west >> b) & 1u) != 0u) put(pos++, rep0, Root(d, base_down, b - 1u, !white), x * 2u - 1u, y * 2u + 1u, -g, g);
+  }
+}

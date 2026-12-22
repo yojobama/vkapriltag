@@ -1,0 +1,47 @@
+#version 450
+// Joins each run piece with the pieces of the same colour that overlap it in the row below (4-connected).
+#extension GL_GOOGLE_include_directive : require
+
+layout(std430, binding = 0) buffer Parent { uint parent[]; };
+layout(push_constant) uniform PushConstants {
+  uint width;
+  uint height;
+} pc;
+#define MASK_BINDING 1
+#define CELL_LIST_BINDING 3
+#include "bit_runs.glsl"
+#include "union_find.glsl"
+
+void main() {
+  uint x0, y;
+  if (!ThreadWord(x0, y) || y + 1u >= pc.height) return;
+  uint row = MaskWords();
+  uint word = y * row + x0 / 16u;
+  uint top = masks[word];
+  uint bottom = masks[word + row];
+  if ((top & bottom) == 0u) return;
+  top = Planes(top);
+  bottom = Planes(bottom);
+  uint todo = Starts(top & bottom) & Share();
+  // An overlap that continues from the word to the left was joined there.
+  uint bottom_left = 0u;
+  if (x0 > 0u) {
+    bottom_left = Planes(masks[word + row - 1u]);
+    uint left = Planes(masks[word - 1u] & masks[word + row - 1u]);
+    todo &= ~((left >> 15u) & 0x00010001u);
+  }
+  uint base = y * pc.width + x0;
+  for (; todo != 0u; todo &= todo - 1u) {
+    uint b = uint(findLSB(todo));
+    uint half_shift = b & 16u;
+    uint s = b & 15u;
+    uint top_plane = (top >> half_shift) & 0xFFFFu;
+    uint start = RunStart((bottom >> half_shift) & 0xFFFFu, s);
+    if (((y + 1u) & 3u) != 0u) {
+      // Linked by uf_runs_init.comp: the first overlap of a piece that starts in this word.
+      bool starts_here = start > 0u || ((bottom_left >> (half_shift + 15u)) & 1u) == 0u;
+      if (starts_here && (top_plane & ((1u << s) - 1u) & ~((1u << start) - 1u)) == 0u) continue;
+    }
+    doUnion(base + RunStart(top_plane, s), base + pc.width + start);
+  }
+}
