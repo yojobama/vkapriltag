@@ -37,7 +37,7 @@ changes (sections such as 8ac or 8bb cited below) are in
 - **Faster sort and labelling on integrated GPUs**: a further 4 to 6% less per frame at decimation 2 and 3 to 8% at decimation 1 on the same board;
   frames with hundreds of candidate blobs are unchanged. The detections are the same.
 - **Counting sort on integrated GPUs**: blobs of more than 256 points are sorted by counting points per angle bin, in one dispatch instead of
-  three. Orange Pi 5 Plus, total per frame: 3 to 5% less. The detections are the same. `APRILTAG_VK_SORT_COUNTING=0` restores runs and merges.
+  three. Orange Pi 5 Plus, total per frame: 2 to 6% less. The detections are the same. `APRILTAG_VK_SORT_COUNTING=0` restores runs and merges.
 - **New labelling on integrated GPUs**: connected components are found on runs held as bit masks, 16 pixels at a time, and so are the boundary
   points. Orange Pi 5 Plus, total per frame: 1 to 7% less at decimation 2 and 10 to 15% less at decimation 1. The detections are the same.
   `APRILTAG_VK_BIT_RUNS=0` restores the per-pixel labelling.
@@ -45,6 +45,9 @@ changes (sections such as 8ac or 8bb cited below) are in
   tags keep the previous method. Orange Pi 5 Plus, total per frame: 3 to 11% less at decimation 2, 2% less at decimation 1 (720p). The p95 corner error
   is about halved on most sharp scenarios of the corpus; the same tags are found. Corners move by hundredths of a pixel.
   `APRILTAG_VK_PROFILE_FEATURES=31` restores the previous refinement.
+- **Fewer candidate blobs reach the sort and the quad fit**: blobs whose gradients or point count do not fit a closed outline are rejected on the
+  GPU. Orange Pi 5 Plus, total per frame: 0.5 to 3% less. The detections are the same on the test corpus. Not applied with `hull_quad` or
+  `small_tag_rescue`.
 
 ### Added
 

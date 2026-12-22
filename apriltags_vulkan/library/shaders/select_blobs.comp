@@ -26,6 +26,8 @@ layout(constant_id = 4) const uint kLocalCap = 1024;
 // Largest blob listed; 0 lists none.
 layout(constant_id = 5) const uint kLargeCap = 1024;
 layout(constant_id = 6) const uint kSortThreads = 256;
+// Non-zero: rejects blobs whose sums do not fit a closed outline (OutlineTest).
+layout(constant_id = 7) const uint kOutlineTest = 0;
 #include "sort_runs.glsl"
 // As in sort_points_local_body.glsl; written with kAtomicOffsets.
 layout(std430, binding = 8) buffer LargeBlobs {
@@ -59,6 +61,18 @@ bool hasReversedBorder(MinMaxExtentsGpu e) {
              (e.min_y + e.max_y) * e.gy_sum;
   float two_dot = float(sum2) - 0.10236 * float(e.gx_sum) + 0.057162 * float(e.gy_sum);
   return two_dot < 0.0;
+}
+
+// Whether the sums of a blob with a w by h bounding box can belong to a mostly complete outline.
+bool OutlineTest(MinMaxExtentsGpu e, float w, float h) {
+  const float n = float(e.count);
+  if (n < 1.2 * (w + h)) return false;
+  // Gradients cancel around a closed outline: the net gradient per point is near 0.
+  const vec2 g = vec2(float(e.gx_sum), float(e.gy_sum));
+  if (dot(g, g) > 0.49 * n * n) return false;
+  // The mean distance along the gradient from the box centre is at most w*h/(w+h) for a whole outline.
+  const int sum2 = e.pxgx_plus_pygy_sum * 2 - (e.min_x + e.max_x) * e.gx_sum - (e.min_y + e.max_y) * e.gy_sum;
+  return abs(float(sum2)) * (w + h) <= 2.4 * n * w * h;
 }
 
 // Filters raw blob i.
@@ -108,6 +122,8 @@ void SelectBlob(uint i) {
   bool quad_reversed_border = hasReversedBorder(e);
   if (pc.reversed_border == 0u && quad_reversed_border) return;
   if (pc.normal_border == 0u && !quad_reversed_border) return;
+
+  if (kOutlineTest != 0u && !OutlineTest(e, float(bbox_w), float(bbox_h))) return;
 
   uint pos = atomicAdd(counter, 1u);
   if (pos >= pc.max_blobs) return;
