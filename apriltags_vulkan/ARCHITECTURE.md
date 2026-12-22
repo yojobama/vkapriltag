@@ -339,7 +339,8 @@ intrinsics only: undistort corners first. It is not part of `Detect`; it needs i
 ### 8.1 One worker pool
 
 `WorkerPool` (`common/WorkerPool.cpp`) is a persistent pool; work is handed out by an atomic index and the caller drains
-batches too. `ParallelFor(count, fn(i, slot))` returns when all items are done; `slot` indexes per-thread scratch. The
+batches too. `ParallelFor(count, fn(i, slot))` returns when all items are done; `slot` indexes per-thread scratch. Once every
+item is claimed the caller withdraws the places no worker has taken, so it never waits for a worker that has yet to wake. The
 pool is shared by `std::shared_ptr` among stages that run one after another: `MakeWorkerPool(config)` builds it and passes it
 to `QuadDecode`, `TagDecoder` and `PoseEstimator` (`TrackingDetector` and `MultiLevelDetector` do this internally). A call from
 inside the pool's own task throws `std::logic_error`; calls from two threads serialise (`contended_calls()`). The

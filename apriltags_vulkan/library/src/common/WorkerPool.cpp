@@ -199,7 +199,7 @@ void WorkerPool::ParallelFor(size_t count, const std::function<void(size_t, unsi
     next_.store(0, std::memory_order_relaxed);
     helpers = std::min(workers_.size(), count - 1);
     outstanding_.store(helpers, std::memory_order_relaxed);
-    tickets_.store(static_cast<int>(helpers), std::memory_order_relaxed);
+    tickets_.store(static_cast<int>(helpers), std::memory_order_release);  // publishes the batch to late workers
     generation_.fetch_add(1, std::memory_order_release);
   }
   if (helpers == workers_.size()) {
@@ -210,6 +210,11 @@ void WorkerPool::ParallelFor(size_t count, const std::function<void(size_t, unsi
 
   // The calling thread also drains the batch, as slot 0.
   DrainBatch(0);
+
+  // Every item is claimed: places that no worker has taken yet are withdrawn, so the wait below is only for workers
+  // that are running items and never for one that has yet to wake.
+  const int unclaimed = tickets_.exchange(0, std::memory_order_acq_rel);
+  if (unclaimed > 0) outstanding_.fetch_sub(static_cast<size_t>(unclaimed), std::memory_order_acq_rel);
 
   std::exception_ptr error;
   {
