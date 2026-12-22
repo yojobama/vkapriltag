@@ -101,8 +101,9 @@ exist; the large-blob ones are indirect and run zero groups when no blob exceeds
 - **Pre-recorded command buffers.** With `prerecord_` (fused, no transfer-queue upload; `APRILTAG_VK_PRERECORD=0` turns it
   off for per-dispatch timing and capture) the command buffer is recorded once per (kind, imported-frame key, chunk)
   and replayed (`FindRecorded`, `RecordPersistent`).
-- **Completion.** `lane_.SubmitPersistentAndWait` waits on a fence, or on a flag the shader writes
-  (`vk::CompletionFlag`, `RecordSet`) where the device has device-coherent host memory (AMD) or `APRILTAG_VK_FLAG_POLL=1`.
+- **Completion.** `lane_.SubmitPersistentAndWait` waits on a fence, or polls a flag the last command sets
+  (`vk::CompletionFlag`, `RecordSet`): a word where the device has device-coherent host memory (AMD), a `VkEvent` on Arm GPUs or
+  elsewhere with `APRILTAG_VK_FLAG_POLL=1`. After 2 ms without the flag it waits on the fence.
 - **Verification and retry (off by default).** One merge pass joins every component, so the default frame does not
   verify the labelling and always completes in one submission. With `APRILTAG_VK_UF_VERIFY=1` the frame ends its labelling
   with a verification merge that sets `uf_changed_buf_`; if the flag is set, `DetectFused` submits continuation chunks
@@ -152,7 +153,7 @@ reached through the `APRILTAG_VK_FORCE_NO_*` switches and are covered by the gol
 | Lean tail | 0 | 3 | bit 1: fixed-grid kernels instead of `build_indirect_args` (needs fused flow and the x4 reduction); bit 2: `select_blobs` writes the offsets, no `scan_blob_counts`; `LEAN_TAIL` |
 | Sort workgroup | up to 1024 | 256 | `SORT_WG`; split size 1024, rank-all 256 (`SORT_SPLIT`, `SORT_RANK_ALL`) |
 | Fused submits, pre-recording | on | on | both readbacks host-visible and cached; `FUSE_SUBMITS`, `PRERECORD` |
-| Completion flag | on (AMD) | off | device-coherent host memory; `FLAG_POLL` |
+| Completion flag | on (AMD), a word | on (Arm), an event | device-coherent host memory or an Arm GPU; `FLAG_POLL` |
 | Keep-alive | off | 6 ms | `keepalive_ms` negative selects 6 on integrated, 0 elsewhere (`KEEPALIVE_MS`) |
 | Pre-warm | on | on | `prewarm_lead_us` negative selects 3000 (`PREWARM_LEAD_US=0` off) |
 | Grey frame memory | `DeviceLocalMapped` if the device has a mappable window, else staged | `DeviceLocalMapped` (unified) | `gray_direct_write_`; staging fallback `upload_staging_` |
@@ -256,7 +257,7 @@ The profile fit (`RefineEdgesProfile`, `ProfilePass`): along each side a profile
 strongest step; a strength-weighted total-least-squares line is fitted through the points (`FitSide`). The refinements are
 bits of `APRILTAG_VK_PROFILE_FEATURES` (default 31, read once per process): bit 1 outlier drop, bit 2 coarse-to-fine passes
 (narrower windows, up to three), bit 4 halfway-crossing placement for ramps wider than 0.6 cell, bit 8 clip bias
-(`ClipBias`, `GrowQuad`), bit 16 the level pass (`LevelPass`) which, when more than 25% of the first-pass profiles touch a
+(`ClipBias`, `GrowQuad`; only when the payload's own edges have moved too, `PayloadShrink`), bit 16 the level pass (`LevelPass`) which, when more than 25% of the first-pass profiles touch a
 window end (a blurred quad), refits each side from half a cell outside to half a cell inside at the mid grey level.
 `PROFILE_FEATURES=15` reproduces the output before the level pass.
 

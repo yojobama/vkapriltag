@@ -9,29 +9,30 @@
 
 namespace apriltag_vulkan::vk {
 
-// A word the last command of a submission sets, so the host can see the work is done without
-// waiting for the fence to wake it. Only memory with VK_AMD_device_coherent_memory makes the host
-// see the write while the submission is still running; elsewhere it is plain host-visible memory and
-// the observation is outside the specification.
+// Something the last command of a submission sets, so the host can see the work is done without
+// waiting for the fence to wake it: a word in VK_AMD_device_coherent_memory, whose writes the host
+// sees while the submission is still running, or an event polled with vkGetEventStatus elsewhere.
 class CompletionFlag {
  public:
   explicit CompletionFlag(const Context &ctx);
+  ~CompletionFlag();
+  CompletionFlag(const CompletionFlag &) = delete;
+  CompletionFlag &operator=(const CompletionFlag &) = delete;
 
-  // True when the word is in device-coherent memory.
-  bool spec_defined() const { return spec_defined_; }
-
-  // Clears the word; call before the submission that will set it.
+  // Clears the flag; call before the submission that will set it.
   void Arm();
 
-  // Records the write that sets the word after every earlier command in `cmd`.
+  // Records the command that sets the flag after every earlier command in `cmd`.
   void RecordSet(VkCommandBuffer cmd) const;
 
-  // Polls the word for up to `limit`; true when it was set.
+  // Polls the flag for up to `limit`; true when it was set.
   bool Wait(std::chrono::microseconds limit) const;
 
  private:
+  VkDevice device_;
+  bool use_word_;
   Buffer buffer_;
-  bool spec_defined_ = false;
+  VkEvent event_ = VK_NULL_HANDLE;
 };
 
 }  // namespace apriltag_vulkan::vk

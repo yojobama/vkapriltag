@@ -102,7 +102,7 @@ class ComputePipeline {
   // Inserts a standalone buffer memory barrier.
   static void Barrier(VkCommandBuffer cmd, BarrierKind kind = BarrierKind::Compute);
 
-  // Makes preceding transfer writes visible to host reads of mapped memory (required before
+  // Makes preceding shader and transfer writes visible to host reads of mapped memory (required before
   // reading a readback buffer after a fence wait).
   static void HostReadBarrier(VkCommandBuffer cmd);
 

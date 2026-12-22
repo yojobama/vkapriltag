@@ -223,9 +223,11 @@ GpuDetector::GpuDetector(vk::Context &ctx, vk::Lane &lane, vk::Lane *transfer_la
   CreateBuffers();
   CreatePipelines();
 
-  // Completion by polling a flag: on by default only with device-coherent host memory, where the
-  // write is visible to the host while the submission runs; APRILTAG_VK_FLAG_POLL=1 forces it.
-  const bool want_flag = env_.Bool("APRILTAG_VK_FLAG_POLL", ctx_.caps().has_device_coherent_memory);
+  // Completion by polling a flag: on by default with device-coherent host memory (a word) and on Arm
+  // GPUs (an event).
+  constexpr uint32_t kVendorArm = 0x13B5;
+  const bool want_flag = env_.Bool("APRILTAG_VK_FLAG_POLL", ctx_.caps().has_device_coherent_memory ||
+                                                                ctx_.caps().vendor_id == kVendorArm);
   if (want_flag && plan_.prerecord && plan_.fused_submits) {
     completion_flag_ = std::make_unique<vk::CompletionFlag>(ctx_);
   }

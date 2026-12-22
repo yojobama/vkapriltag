@@ -532,6 +532,70 @@ double RefineError(av::RefineEdgesMethod method, const EdgeCase &c, double *sign
   return worst;
 }
 
+// The worst corner error of the profile refinement on a tag whose border is `border` cells wide, blurred and then
+// exposed `gain` times (values above 255 clip).
+double TagRefineError(double border, double gain) {
+  constexpr int W = 160, H = 160, kSs = 8, kCells = 8;
+  constexpr double kSide = 80, kSigma = 0.7;
+  const double cx = 79.6, cy = 80.3, a = 17 * kPi / 180.0;
+  std::vector<double> img(size_t(W) * H);
+  for (int y = 0; y < H; ++y) {
+    for (int x = 0; x < W; ++x) {
+      int white = 0;
+      for (int s = 0; s < kSs * kSs; ++s) {
+        const double dx = x + (s % kSs + 0.5) / kSs - cx, dy = y + (s / kSs + 0.5) / kSs - cy;
+        const double u = ((dx * std::cos(a) + dy * std::sin(a)) / kSide + 0.5) * kCells;
+        const double v = ((-dx * std::sin(a) + dy * std::cos(a)) / kSide + 0.5) * kCells;
+        const double depth = std::min({u, v, kCells - u, kCells - v});
+        const int i = std::clamp(int(std::floor(u)), 1, kCells - 2), j = std::clamp(int(std::floor(v)), 1, kCells - 2);
+        white += depth < 0 || (depth >= border && (i * 5 + j * 3 + i * j) % 7 < 4);
+      }
+      img[size_t(y) * W + x] = double(white) / (kSs * kSs);
+    }
+  }
+  const int r = 3;
+  std::vector<uint8_t> pix(img.size(), 255);
+  for (int y = r; y < H - r; ++y) {
+    for (int x = r; x < W - r; ++x) {
+      double sum = 0, weight = 0;
+      for (int j = -r; j <= r; ++j) {
+        for (int i = -r; i <= r; ++i) {
+          const double w = std::exp(-0.5 * (i * i + j * j) / (kSigma * kSigma));
+          sum += w * img[size_t(y + j) * W + x + i];
+          weight += w;
+        }
+      }
+      pix[size_t(y) * W + x] = uint8_t(std::lround(std::min(255.0, 20 + 235 * gain * sum / weight)));
+    }
+  }
+  av::Image im = {pix.data(), W, H, W};
+  const double base[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+  double truth[4][2];
+  av::Quad q = {};
+  for (int k = 0; k < 4; ++k) {
+    const double x = base[k][0] * kSide / 2, y = base[k][1] * kSide / 2;
+    truth[k][0] = cx + x * std::cos(a) - y * std::sin(a);
+    truth[k][1] = cy + x * std::sin(a) + y * std::cos(a);
+    q.p[k][0] = float(truth[k][0] + 0.4);
+    q.p[k][1] = float(truth[k][1] - 0.3);
+  }
+  av::RefineEdges(av::RefineEdgesMethod::kProfile, 1, kCells, &im, &q);
+  double worst = 0;
+  for (int k = 0; k < 4; ++k) worst = std::max(worst, std::hypot(q.p[k][0] - truth[k][0], q.p[k][1] - truth[k][1]));
+  return worst;
+}
+
+// The clipped-exposure correction acts on clipping, and not on a border that is not one cell wide.
+void TestClipBias() {
+  const double plain = TagRefineError(1.0, 1.0), thin = TagRefineError(0.93, 1.0), thick = TagRefineError(1.07, 1.0);
+  const double clipped = TagRefineError(1.0, 1.8);
+  std::printf("  border 1.00: %.3f px, 0.93: %.3f px, 1.07: %.3f px, clipped: %.3f px\n", plain, thin, thick, clipped);
+  CHECK(plain < 0.08);
+  CHECK(thin < 0.08);
+  CHECK(thick < 0.08);
+  CHECK(clipped < 0.15);
+}
+
 void TestEdges() {
   // Bounds on the worst corner error (px) for each method, about 1.5x what the methods reach today;
   // the starting quad is about 1 px off. kExact drifts with blur, kProfile handles it by its level pass.
@@ -551,6 +615,7 @@ void TestEdges() {
     CHECK(std::hypot(dx, dy) < 0.15);
     std::printf("  side %.0f angle %2.0f sigma %.1f: exact %.3f px, profile %.3f px\n", t.c.side, t.c.angle_deg, t.c.sigma, exact, prof);
   }
+  TestClipBias();
 }
 
 // ---------------------------------------------------------------- quad fit on synthetic rings

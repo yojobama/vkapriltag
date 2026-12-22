@@ -82,11 +82,17 @@ It blames a correction that assumes a border exactly one cell wide. Our `ClipBia
 runs whenever white reaches 250 **or** black falls to 4 (**checked**), so clean synthetic images trigger it. Our corpus cannot
 show the fault because its borders are exact. "Wrong" there includes corners over 8 px off, so not all are false IDs.
 
+**Outcome (later on 2026-12-22): confirmed and fixed**, see `research/PROGRESS-clip-bias-event-poll.md`. The "wrong" detections in our run
+were all real tags cut by the frame edge, none a false ID.
+
 **Test:** ICRA random and rotation on the current head with `APRILTAG_VK_PROFILE_FEATURES` at 31 and 23, and classify the wrong
 detections. **If confirmed:** require payload edges to show the same shrink, or turn the correction off by default. Turning it off
 costs accuracy on overexposed frames (0.07 back towards 0.22 px).
 
 ### 3.3 False detections on the Orange Pi
+
+**Outcome (later on 2026-12-22): stale test data.** With a clean copy of the corpus the Pi gives 1 / 0, as published, and `hull_quad`
+finds 58 more tags at d2 with no more false ones.
 
 The Pi scores 35 false at d2 and 23 at d1, also in baseline builds; 34 of the 35 are in `obstruction` (**traced**). The Pi's corpus
 copy differs, so this may be a truth mismatch or a real ARM/Mali fault. Copy the desktop corpus and truth across, compare

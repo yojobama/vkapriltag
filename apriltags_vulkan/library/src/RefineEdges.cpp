@@ -215,6 +215,7 @@ constexpr double kLevelTaps = 20;      // taps across the window of the level pa
 constexpr double kMinLevelContrast = 50.0;  // smallest white minus black, in grey levels, the level pass accepts
 constexpr double kLevelSpacing = 1.5;  // pixels between its profiles along a side
 constexpr int kMaxProfileTaps = 96;
+constexpr double kMinShrinkRatio = 1.0 / 3.0;  // least payload shrink, relative to the border's, taken as clipping
 constexpr double kCrossingCells = 0.6;  // ramps wider than this many cells use the halfway crossing
 
 // Weighted total-least-squares line through the points (relative to the side's midpoint): its centre
@@ -534,6 +535,54 @@ double LobeCentroid(const double *prof, int from, int to, bool falling) {
   return sj / sg;
 }
 
+// The distance in pixels by which the edges between the payload's black and white cells have moved into the
+// black: positive when black regions are smaller than their cells, about 0 when only the border is irregular.
+// Fits shift = delta * polarity + scale * (line - middle), as the fitted outline may be smaller than the tag.
+// Returns false with too few edges of either polarity.
+bool PayloadShrink(const Quad *q, int width_cells, const Image *im, double mid, double *shrink) {
+  constexpr int kN = 17;
+  const double cells = width_cells;
+  double spp = 0, spk = 0, skk = 0, sps = 0, sks = 0;
+  int rising = 0, falling = 0;
+  for (int axis = 0; axis < 2; ++axis) {
+    const auto at = [&](double along, double across, double *x, double *y, double *out) {
+      SquareToQuad(q, (axis == 0 ? along : across) / cells, (axis == 0 ? across : along) / cells, x, y);
+      return geom::SampleEdge<float>(im, *x, *y, out);
+    };
+    for (int row = 1; row < width_cells - 1; ++row) {
+      bool have = false, white = false;
+      for (int col = 1; col < width_cells - 1; ++col) {
+        double x, y, sample;
+        const bool ok = at(col + 0.5, row + 0.5, &x, &y, &sample);
+        const bool now = ok && sample >= mid;
+        if (have && ok && now != white) {
+          double prof[kN], px[kN], py[kN];
+          bool inside = true;
+          for (int j = 0; j < kN && inside; ++j) inside = at(col - 0.5 + j / double(kN - 1), row + 0.5, &px[j], &py[j], &prof[j]);
+          const double j = inside ? LobeCentroid(prof, 1, kN - 2, white) : -1;
+          if (j >= 0) {
+            const double cell_px = std::hypot(px[kN - 1] - px[0], py[kN - 1] - py[0]);
+            const double shift = (j / (kN - 1) - 0.5) * cell_px;
+            const double polarity = white ? 1 : -1, line = col - 0.5 * cells;
+            spp += 1;
+            spk += polarity * line;
+            skk += line * line;
+            sps += polarity * shift;
+            sks += line * shift;
+            ++(white ? falling : rising);
+          }
+        }
+        have = ok;
+        white = now;
+      }
+    }
+  }
+  const double det = spp * skk - spk * spk;
+  if (rising < 3 || falling < 3 || det <= 1e-9) return false;
+  *shrink = (sps * skk - sks * spk) / det;
+  return true;
+}
+
 // Clipped exposure shrinks every black region by about the same distance delta, so a border that
 // should be one cell wide measures cell - 2 delta while the fitted outline is itself 2 delta small.
 // Measures the border's width across white payload cells and returns delta in pixels (0 when the
@@ -613,7 +662,11 @@ double ClipBias(const Quad *q, int width_cells, const Image *im) {
       return 0;  // the sides disagree: the border is not one cell wide
     }
   }
-  return std::fabs(delta) > 0.02 && std::fabs(delta) < 1.5 ? delta : 0;
+  if (std::fabs(delta) <= 0.02 || std::fabs(delta) >= 1.5) return 0;
+  // Clipping moves the payload's edges as well; a border that is not one cell wide leaves them in place.
+  double shrink = 0;
+  if (!PayloadShrink(q, width_cells, im, mid, &shrink) || shrink / delta < kMinShrinkRatio) return 0;
+  return delta;
 }
 
 // Moves every side of the quad outward by d pixels and re-intersects them.

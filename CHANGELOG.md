@@ -24,6 +24,15 @@ changes (sections such as 8ac or 8bb cited below) are in
 - **`Flush()`** returns an empty result, not the previous detections, when no frame is in flight. It returns the oldest frame in flight, so
   `pipeline_depth` 2 needs two calls to drain; `Detector.h` now says so.
 - A stride below the width, and an imported buffer smaller than the frame, are rejected with `kInvalidArgument`.
+- **Corners were up to 0.3 px too far out on clean, high-contrast tags whose border is not exactly one cell wide.** The correction for clipped
+  exposure judged from the border alone. It now also needs the payload's edges to have moved. On a third of the ICRA 2020 images the median
+  worst-corner error falls from 0.31 to 0.02 px (random) and from 0.26 to 0.02 px (rotation).
+- The barrier before the host reads the results also covers shader writes.
+
+### Changed
+
+- **Faster on Arm Mali GPUs**: the end of a frame is detected by polling a Vulkan event. Orange Pi 5 Plus, total per frame: 3 to 4% less back to
+  back, 9% less at camera rate. The calling thread is busy while it waits; `APRILTAG_VK_FLAG_POLL=0` restores the blocking wait.
 
 ### Added
 
