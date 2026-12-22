@@ -3,6 +3,7 @@
 #include "vkapriltag/common/Options.h"
 
 #include "Geometry.h"
+#include "LobeKernels.h"
 #include "TapKernels.h"
 #include "TestHooks.h"
 
@@ -299,18 +300,11 @@ bool ProfilePass(float range, double cell, const Image *im, Quad *quad,
       const double alpha = (1.0 + s) / (np + 1);
       double x0, y0;
       side.PointAt(alpha, &x0, &y0);
-      // The tap positions first (a loop the compiler can vectorise), then the loads. The positions
-      // move along a line, so the first and last taps bound every tap's pixel.
-      int xis[kMaxTaps], yis[kMaxTaps];
-      float fxs[kMaxTaps], fys[kMaxTaps];
-      const float fx0 = static_cast<float>(x0), fy0 = static_cast<float>(y0);
-      for (int m = 0; m < taps; ++m) {
-        const float u = -range - kProfileStep + kProfileStep * m;
-        geom::TapAlong<float, false>(fx0, fy0, u, fnx, fny, &xis[m], &yis[m], &fxs[m], &fys[m]);
-      }
-      if (!geom::BlockInside(im, xis[0], yis[0]) || !geom::BlockInside(im, xis[taps - 1], yis[taps - 1])) continue;
       float prof[kMaxTaps];
-      geom::BlendTaps(im, xis, yis, fxs, fys, taps, prof);
+      if (!geom::SampleLine(im, static_cast<float>(x0), static_cast<float>(y0), -range - kProfileStep, kProfileStep, fnx,
+                            fny, taps, prof)) {
+        continue;
+      }
 
       // Gradient along the normal (outside brighter than inside for a normal border).
       float g[kMaxTaps];
@@ -401,6 +395,7 @@ bool LevelPass(double cell, const Image *im, Quad *quad, double *ramp = nullptr)
   bool any = false;
   double widths[4 * kMaxProfilePoints];
   int nwidths = 0;
+  float profiles[kMaxProfilePoints][kMaxProfileTaps];
 
   for (int edge = 0; edge < 4; edge++) {
     const SideSampler side(quad, edge);
@@ -433,16 +428,16 @@ bool LevelPass(double cell, const Image *im, Quad *quad, double *ramp = nullptr)
       const double alpha = (1.0 + s) / (np + 1);
       double x0, y0;
       side.PointAt(alpha, &x0, &y0);
-      const float fx0 = static_cast<float>(x0), fy0 = static_cast<float>(y0);
-      bool inside = true;
-      double lo = 0, hi = 0;
-      for (int m = 0; m < ends && inside; ++m) {
-        float vl = 0, vh = 0;
-        inside = at(fx0, fy0, m, &vl) && at(fx0, fy0, taps - 1 - m, &vh);
-        lo += vl;
-        hi += vh;
+      const float *pr = profiles[count];
+      if (!geom::SampleLine(im, static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(-r_in), step, fnx, fny,
+                            taps, profiles[count])) {
+        continue;
       }
-      if (!inside) continue;
+      double lo = 0, hi = 0;
+      for (int m = 0; m < ends; ++m) {
+        lo += pr[m];
+        hi += pr[taps - 1 - m];
+      }
       inner[count] = lo / ends;
       outer[count] = hi / ends;
       px[count] = x0;
@@ -461,8 +456,7 @@ bool LevelPass(double cell, const Image *im, Quad *quad, double *ramp = nullptr)
         const double mid = 0.5 * (white + black), margin = 0.25 * (white - black);
         for (int i = 0; i < count; ++i) {
           if (outer[i] < mid + margin || inner[i] > mid - margin) continue;
-          float pr[kMaxProfileTaps];
-          for (int m = 0; m < taps; ++m) at(static_cast<float>(px[i]), static_cast<float>(py[i]), m, &pr[m]);
+          const float *pr = profiles[i];
           int below = 0, below20 = 0, below80 = 0;
           for (int m = 0; m < taps; ++m) {
             below += pr[m] < mid;
@@ -530,26 +524,31 @@ struct SquareMap {
 
 // Centre of mass of the strongest positive gradient lobe of prof[from..to] (falling: the strongest
 // negative one); -1 if there is none.
-double LobeCentroid(const double *prof, int from, int to, bool falling) {
-  double g[64], best = 0;
+double LobeCentroid(const float *prof, int from, int to, bool falling) {
+  float p[64], g[64], best = 0;
   int bj = -1;
-  for (int j = from; j <= to; ++j) {
-    g[j] = falling ? prof[j - 1] - prof[j + 1] : prof[j + 1] - prof[j - 1];
-    if (g[j] > best) {
-      best = g[j];
-      bj = j;
-    }
-  }
+  const int taps = to - from + 3;
+  const float sign = falling ? -1.0f : 1.0f;
+  for (int j = 0; j < taps; ++j) p[j] = sign * prof[from - 1 + j];
+  geom::GradientPeak(p, taps, g, &best, &bj);
   if (bj < 0) return -1;
   int jl = bj, jr = bj;
-  while (jl > from && g[jl - 1] > 0.05 * best) jl--;
-  while (jr < to && g[jr + 1] > 0.05 * best) jr++;
+  while (jl > 1 && g[jl - 1] > kLobeCut * best) jl--;
+  while (jr < taps - 2 && g[jr + 1] > kLobeCut * best) jr++;
   double sg = 0, sj = 0;
   for (int j = jl; j <= jr; ++j) {
     sg += g[j];
-    sj += g[j] * j;
+    sj += static_cast<double>(g[j]) * j;
   }
-  return sj / sg;
+  return from - 1 + sj / sg;
+}
+
+// n evenly spaced samples from (x0, y0) to (x1, y1), and their spacing in pixels; false outside the image.
+bool SampleSegment(const Image *im, double x0, double y0, double x1, double y1, int n, float *prof, double *step) {
+  const double length = std::hypot(x1 - x0, y1 - y0);
+  *step = length / (n - 1);
+  return length > 0 && geom::SampleLine(im, static_cast<float>(x0), static_cast<float>(y0), 0.0f, static_cast<float>(*step),
+                                        static_cast<float>((x1 - x0) / length), static_cast<float>((y1 - y0) / length), n, prof);
 }
 
 // The distance in pixels by which the edges between the payload's black and white cells have moved into the
@@ -560,27 +559,39 @@ bool PayloadShrink(const Quad *q, int width_cells, const Image *im, double mid, 
   constexpr int kN = 17;
   const SquareMap map(q);
   const double cells = width_cells;
+  // The payload's cell centres, their positions and their samples, shared by both directions.
+  constexpr int kMaxCells = 16;
+  if (width_cells > kMaxCells) return false;
+  double xs[kMaxCells][kMaxCells], ys[kMaxCells][kMaxCells];
+  bool inside[kMaxCells][kMaxCells], light[kMaxCells][kMaxCells];
+  for (int r = 1; r < width_cells - 1; ++r) {
+    for (int c = 1; c < width_cells - 1; ++c) map.Apply((c + 0.5) / cells, (r + 0.5) / cells, &xs[r][c], &ys[r][c]);
+    for (int c = 1; c < width_cells - 1; ++c) {
+      double sample = 0;
+      inside[r][c] = geom::SampleEdge<float>(im, xs[r][c], ys[r][c], &sample);
+      light[r][c] = inside[r][c] && sample >= mid;
+    }
+  }
   double spp = 0, spk = 0, skk = 0, sps = 0, sks = 0;
   int rising = 0, falling = 0;
   for (int axis = 0; axis < 2; ++axis) {
-    const auto at = [&](double along, double across, double *x, double *y, double *out) {
-      map.Apply((axis == 0 ? along : across) / cells, (axis == 0 ? across : along) / cells, x, y);
-      return geom::SampleEdge<float>(im, *x, *y, out);
-    };
     for (int row = 1; row < width_cells - 1; ++row) {
-      bool have = false, white = false;
-      for (int col = 1; col < width_cells - 1; ++col) {
-        double x, y, sample;
-        const bool ok = at(col + 0.5, row + 0.5, &x, &y, &sample);
-        const bool now = ok && sample >= mid;
-        if (have && ok && now != white) {
-          double prof[kN], px[kN], py[kN];
-          bool inside = true;
-          for (int j = 0; j < kN && inside; ++j) inside = at(col - 0.5 + j / double(kN - 1), row + 0.5, &px[j], &py[j], &prof[j]);
-          const double j = inside ? LobeCentroid(prof, 1, kN - 2, white) : -1;
+      for (int col = 2; col < width_cells - 1; ++col) {
+        // The cells before and after the line `col` across this axis.
+        const int r0 = axis == 0 ? row : col - 1, c0 = axis == 0 ? col - 1 : row;
+        const int r1 = axis == 0 ? row : col, c1 = axis == 0 ? col : row;
+        const bool white = light[r0][c0];
+        if (inside[r0][c0] && inside[r1][c1] && light[r1][c1] != white) {
+          const double x0 = xs[r0][c0], y0 = ys[r0][c0];
+          float prof[kN];
+          double step;
+          const bool sampled = SampleSegment(im, x0, y0, xs[r1][c1], ys[r1][c1], kN, prof, &step);
+          const double j = sampled ? LobeCentroid(prof, 1, kN - 2, white) : -1;
           if (j >= 0) {
-            const double cell_px = std::hypot(px[kN - 1] - px[0], py[kN - 1] - py[0]);
-            const double shift = (j / (kN - 1) - 0.5) * cell_px;
+            const double along = col / cells, across = (row + 0.5) / cells;
+            double line_x, line_y;
+            map.Apply(axis == 0 ? along : across, axis == 0 ? across : along, &line_x, &line_y);
+            const double shift = j * step - std::hypot(line_x - x0, line_y - y0);
             const double polarity = white ? 1 : -1, line = col - 0.5 * cells;
             spp += 1;
             spk += polarity * line;
@@ -590,8 +601,6 @@ bool PayloadShrink(const Quad *q, int width_cells, const Image *im, double mid, 
             ++(white ? falling : rising);
           }
         }
-        have = ok;
-        white = now;
       }
     }
   }
@@ -642,31 +651,26 @@ double ClipBias(const Quad *q, int width_cells, const Image *im) {
         *u = side == 0 ? a : side == 1 ? 1 - tt : side == 2 ? a : tt;
         *v = side == 0 ? tt : side == 1 ? a : side == 2 ? 1 - tt : a;
       };
-      double u, v, sample;
-      uv(1.5, &u, &v);
-      if (!at(u, v, &sample) || sample < mid) continue;  // a dark payload cell
-      double prof[kN], px[kN], py[kN];
-      bool ok = true;
-      for (int j = 0; j < kN && ok; ++j) {
-        uv(-0.5 + 2.0 * j / (kN - 1), &u, &v);
-        map.Apply(u, v, &px[j], &py[j]);
-        ok = geom::SampleEdge<float>(im, px[j], py[j], &prof[j]);
-      }
-      if (!ok) continue;
+      auto place = [&](double t, double *x, double *y) {
+        double u, v;
+        uv(t, &u, &v);
+        map.Apply(u, v, x, y);
+      };
+      double x1, y1, sample;
+      place(1.5, &x1, &y1);
+      if (!geom::SampleEdge<float>(im, x1, y1, &sample) || sample < mid) continue;  // a dark payload cell
+      double x0, y0, step;
+      place(-0.5, &x0, &y0);
+      float prof[kN];
+      if (!SampleSegment(im, x0, y0, x1, y1, kN, prof, &step)) continue;
       const double jo = LobeCentroid(prof, 1, kN / 2 - 1, true);
       const double ji = LobeCentroid(prof, kN / 2 + 1, kN - 2, false);
       if (jo < 0 || ji < 0) continue;
-      auto along = [&](double j, double *x, double *y) {
-        const int j0 = static_cast<int>(j);
-        const double f = j - j0;
-        *x = px[j0] + (px[j0 + 1] - px[j0]) * f;
-        *y = py[j0] + (py[j0 + 1] - py[j0]) * f;
-      };
-      double ox, oy, ix, iy;
-      along(jo, &ox, &oy);
-      along(ji, &ix, &iy);
-      const double border_px = std::hypot(ix - ox, iy - oy);
-      const double cell_px = std::hypot(px[24] - px[8], py[24] - py[8]);  // depth 0 to depth 1
+      const double border_px = (ji - jo) * step;
+      double ax, ay, bx, by;
+      place(0.0, &ax, &ay);
+      place(1.0, &bx, &by);
+      const double cell_px = std::hypot(bx - ax, by - ay);
       const double d = (cell_px - border_px) / (2.0 * (1.0 - 1.0 / cells));
       sum += d;
       side_sum[side] += d;
@@ -729,6 +733,10 @@ bool PixelPass(float range, double cell, const Image *im, Quad *quad) {
     rows_total += std::max(std::fabs(a[0] - b[0]), std::fabs(a[1] - b[1]));
   }
   const int smooth = cell >= kSmoothCell ? 1 : 0;
+  const int minimum = static_cast<int>(kMinStep) * (smooth != 0 ? 4 : 1);
+#if defined(VKAPRILTAG_LOBE_SIMD)
+  int16_t columns[8][40] = {};
+#endif
 
   for (int edge = 0; edge < 4; ++edge) {
     const SideSampler side(quad, edge);
@@ -747,52 +755,80 @@ bool PixelPass(float range, double cell, const Image *im, Quad *quad) {
     const int step = 1 + std::max(0, t1 - t0) / kMaxPixelProfiles;
     double bxs[kMaxPixelProfiles], bys[kMaxPixelProfiles], ws[kMaxPixelProfiles];
     int used = 0;
-    for (int t = t0; t <= t1; t += step) {
-      const double tc = t + 0.5, ue = ua + (tc - ta) * slope;
-      if (!(ue - reach > 0 && ue + reach < u_end)) continue;
-      // Difference j lies on the pixel boundary first + j.
-      const int first = static_cast<int>(std::ceil(ue - reach));
-      const int n = static_cast<int>(std::floor(ue + reach)) - first + 1;
-      if (n < 2 || n > kMaxDifferences) continue;
-      const uint8_t *p = im->data + t * dt + (first - 1) * du;
-      int d[kMaxDifferences], best = 0, bj = -1;
-      auto differences = [&](auto pixel) {
-        int prev = pixel(p);
-        for (int j = 0; j < n; ++j) {
-          p += du;
-          const int v = pixel(p);
-          d[j] = (v - prev) * sign;
-          prev = v;
-          if (d[j] > best) {
-            best = d[j];
-            bj = j;
-          }
-        }
-      };
-      if (smooth != 0) {
-        differences([dt](const uint8_t *q) { return 2 * q[0] + q[-dt] + q[dt]; });
-      } else {
-        differences([](const uint8_t *q) { return static_cast<int>(q[0]); });
-      }
-      if (bj < 0 || best < (smooth != 0 ? 4 : 1) * kMinStep) continue;
-      const double cut = static_cast<double>(kLobeCut) * best;
-      int jl = bj, jr = bj;
-      while (jl > 0 && d[jl - 1] > cut) --jl;
-      while (jr < n - 1 && d[jr + 1] > cut) ++jr;
-      int sum = 0, moment = 0;
-      for (int j = jl; j <= jr; ++j) {
-        sum += d[j];
-        moment += d[j] * j;
-      }
-      if (jl == 0 || jr == n - 1) ++touching;
+    // The profile at t: difference j of its n lies on the pixel boundary first + j. False if it leaves the image.
+    auto window = [&](int t, int *first, int *n) {
+      const double ue = ua + (t + 0.5 - ta) * slope;
+      if (!(ue - reach > 0 && ue + reach < u_end)) return false;
+      *first = static_cast<int>(std::ceil(ue - reach));
+      *n = static_cast<int>(std::floor(ue + reach)) - *first + 1;
+      return *n >= 2 && *n <= kMaxDifferences;
+    };
+    // Adds the edge found at t; false once too many run into the window ends.
+    auto add = [&](int t, int first, int n, const lobe::Lobe &l) {
+      if (l.first == 0 || l.last == n - 1) ++touching;
       if (touching > kPixelTruncated * rows_total) return false;
-      width_sum += (jr - jl + 1) * scale;
+      width_sum += (l.last - l.first + 1) * scale;
       ++width_n;
-      const double pos = first + static_cast<double>(moment) / sum;
+      const double tc = t + 0.5, pos = first + static_cast<double>(l.moment) / l.sum;
       bxs[used] = (rows ? pos : tc) - side.xm;
       bys[used] = (rows ? tc : pos) - side.ym;
-      ws[used] = best;
+      ws[used] = l.best;
       ++used;
+      return true;
+    };
+    for (int t = t0; t <= t1;) {
+#if defined(VKAPRILTAG_LOBE_SIMD)
+      if (!rows && step == 1 && t + 7 <= t1) {
+        int firsts[8], ns[8], lo_u = INT32_MAX, hi_u = 0, n_max = 0;
+        for (int k = 0; k < 8; ++k) {
+          if (!window(t + k, &firsts[k], &ns[k])) {
+            ns[k] = 0;
+            continue;
+          }
+          lo_u = std::min(lo_u, firsts[k] - 1);
+          hi_u = std::max(hi_u, firsts[k] - 1 + ns[k]);
+          n_max = std::max(n_max, ns[k]);
+        }
+        if (n_max == 0) {
+          t += 8;
+          continue;
+        }
+        if (n_max <= lobe::kMaxSimdDifferences && hi_u - lo_u < lobe::kMaxColumnRows) {
+          lobe::ColumnValues(im->data + lo_u * du + t, im->stride, hi_u - lo_u + 1, smooth != 0, columns);
+          for (int k = 0; k < 8; ++k) {
+            if (ns[k] == 0) continue;
+            const int16_t *v = columns[k] + (firsts[k] - 1 - lo_u);
+            lobe::Lobe found;
+            if (lobe::Find(lobe::Load(v), lobe::Load(v + 8), ns[k], sign, minimum, &found) &&
+                !add(t + k, firsts[k], ns[k], found)) {
+              return false;
+            }
+          }
+          t += 8;
+          continue;
+        }
+      }
+#endif
+      const int at = t;
+      t += step;
+      int first, n;
+      if (!window(at, &first, &n)) continue;
+      const uint8_t *p = im->data + at * dt + (first - 1) * du;
+      lobe::Lobe found;
+      bool ok;
+#if defined(VKAPRILTAG_LOBE_SIMD)
+      if (rows && n <= lobe::kMaxSimdDifferences && first + 15 <= u_end) {
+        lobe::V16 a16, b16;
+        lobe::RowValues(p, im->stride, smooth != 0, &a16, &b16);
+        ok = lobe::Find(a16, b16, n, sign, minimum, &found);
+      } else
+#endif
+      if (smooth != 0) {
+        ok = lobe::FindScalar([&](int j) { const uint8_t *q = p + j * du; return 2 * q[0] + q[-dt] + q[dt]; }, n, sign, minimum, &found);
+      } else {
+        ok = lobe::FindScalar([&](int j) { return static_cast<int>(p[j * du]); }, n, sign, minimum, &found);
+      }
+      if (ok && !add(at, first, n, found)) return false;
     }
     if (used < 3) {
       side.KeepLine(lines[edge]);

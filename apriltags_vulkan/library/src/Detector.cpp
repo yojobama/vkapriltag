@@ -175,6 +175,8 @@ struct Detector::Impl {
       if (!multi) {
         gpu = std::make_unique<GpuDetector>(ctx, *lane_ptr, config);
         quad = std::make_unique<QuadDecode>(config, pool);
+        // A pipeline runs its stages at once, so there the pool is not free while a frame is decimated.
+        if (options.mode != Mode::kPipelined) gpu->SetDecimationPool(pool);
         if (options.mode == Mode::kPipelined) {
           if (options.pipeline_depth == 2) {
             // A lane is used by one thread at a time, so the second detector gets its own lane on the same queue.

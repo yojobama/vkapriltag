@@ -266,6 +266,9 @@ bits of `APRILTAG_VK_PROFILE_FEATURES` (default 63, read once per process): bit 
 (narrower windows, up to three), bit 4 halfway-crossing placement for ramps wider than 0.6 cell, bit 8 clip bias
 (`ClipBias`, `GrowQuad`; only when the payload's own edges have moved too, `PayloadShrink`), bit 16 the level pass (`LevelPass`) which, when more than 25% of the first-pass profiles touch a
 window end (a blurred quad), refits each side from half a cell outside to half a cell inside at the mid grey level.
+The inner loops are vector code (SSE2 or NEON, both baseline, with a scalar form as reference): `LobeKernels.h` for `PixelPass` and
+`TapKernels.h` (`SampleLine`, `GradientPeak`) for everything sampled between pixels.
+
 `PROFILE_FEATURES=31` leaves out `PixelPass`; `15` reproduces the output before the level pass.
 
 ### 6.4 PolishFit (opt-in)

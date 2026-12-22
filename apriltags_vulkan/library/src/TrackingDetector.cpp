@@ -85,6 +85,7 @@ TrackingDetector::TrackingDetector(vk::Context &ctx, const TagDecoderConfig &dec
   gpu_ = std::make_unique<GpuDetector>(ctx, lane != nullptr ? *lane : ctx.default_lane(), config_);
   pool_ = MakeWorkerPool(config_);
   quad_decode_ = std::make_unique<QuadDecode>(config_, pool_);
+  if (!tracking_.async) gpu_->SetDecimationPool(pool_);
   full_decoder_ = std::make_unique<TagDecoder>(decoder_config_, config_.decimation, config_.cpu_threads, RefineEdgesMethod::kProfile,
                                               config_.probe_margin, config_.PoolOptions(), false, config_.small_tag_rescue, pool_);
 }
@@ -120,6 +121,7 @@ void TrackingDetector::SetEnabled(bool enabled) {
 
 void TrackingDetector::SetAsync(bool async) {
   tracking_.async = async;
+  gpu_->SetDecimationPool(async ? nullptr : pool_);
   Reset();
 }
 

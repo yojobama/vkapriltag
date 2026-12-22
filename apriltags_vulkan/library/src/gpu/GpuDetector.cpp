@@ -23,6 +23,9 @@ namespace apriltag_vulkan {
 
 namespace {
 
+// Frames of at least this many bytes are decimated by several threads.
+constexpr uint64_t kParallelDecimationBytes = uint64_t{1} << 20;
+
 using Clock = std::chrono::steady_clock;
 
 double MsSince(Clock::time_point a, Clock::time_point b) {
@@ -1127,8 +1130,21 @@ void GpuDetector::DropPendingWait() noexcept {
 }
 
 void GpuDetector::UploadDecimated(const uint8_t *gray_frame) {
-  CpuDecimate(gray_frame, config_.width, config_.height, config_.decimation, plan_.box_decimate, !plan_.u8,
-              decimated_buf_.mapped());
+  const uint32_t d = config_.decimation, rows = config_.height / d;
+  const size_t row_bytes = static_cast<size_t>(config_.width / d) * (plan_.u8 ? 1 : 4);
+  auto band = [&](uint32_t first, uint32_t last) {
+    CpuDecimate(gray_frame + size_t(first) * d * config_.width, config_.width, (last - first) * d, d, plan_.box_decimate,
+                !plan_.u8, static_cast<uint8_t *>(decimated_buf_.mapped()) + first * row_bytes);
+  };
+  const uint64_t bytes = uint64_t(config_.width) * config_.height;
+  if (!decimation_pool_ || decimation_pool_->threads() == 1 || bytes < kParallelDecimationBytes) {
+    band(0, rows);
+    return;
+  }
+  const uint64_t bands = 2 * decimation_pool_->threads();
+  decimation_pool_->ParallelFor(bands, [&](size_t k, unsigned) {
+    band(static_cast<uint32_t>(rows * k / bands), static_cast<uint32_t>(rows * (k + 1) / bands));
+  });
 }
 
 void GpuDetector::DetectFrame(const uint8_t *gray_frame) {

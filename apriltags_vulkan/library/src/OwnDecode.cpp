@@ -273,24 +273,34 @@ float SampleFamily(const FamilyTables &f, double sharpening, const Image *im, co
   // The border samples projected in one pass over the table, which vectorises.
   double border_x[kMaxBorder], border_y[kMaxBorder];
   for (int k = 0; k < f.nborder; ++k) Project(h, f.bx[k], f.by[k], &border_x[k], &border_y[k]);
-  int n = 0;
-  for (int p = 0; p < 8; ++p) {
-    const int m = p & 1;
-    for (int i = 0; i < w; ++i, ++n) {
-      const double tagx = f.bx[n], tagy = f.by[n];
-      const double px = border_x[n], py = border_y[n];
-      const int ix = px;
-      const int iy = py;
-      if (ix < 0 || iy < 0 || ix >= im->width || iy >= im->height) {
-        read[n] = 0;
-        all[m] = false;
-        continue;
+  double value[kMaxBorder];
+  for (int k = 0; k < f.nborder; ++k) {
+    const int ix = border_x[k], iy = border_y[k];
+    read[k] = ix >= 0 && iy >= 0 && ix < im->width && iy < im->height;
+    value[k] = read[k] ? im->data[iy * im->stride + ix] : 0;
+    if (!read[k]) all[(k / w) & 1] = false;
+  }
+  if (all[0] && all[1]) {
+    // A white and a black run side by side: their sums do not wait for each other.
+    for (int p = 0; p < 8; p += 2) {
+      for (int i = 0; i < w; ++i) {
+        const int k0 = p * w + i, k1 = k0 + w;
+        const double v0 = value[k0], v1 = value[k1];
+        B[0][0] += f.bx[k0] * v0;
+        B[1][0] += f.bx[k1] * v1;
+        B[0][1] += f.by[k0] * v0;
+        B[1][1] += f.by[k1] * v1;
+        B[0][2] += v0;
+        B[1][2] += v1;
       }
-      read[n] = 1;
-      const double v = im->data[iy * im->stride + ix];
-      B[m][0] += tagx * v;
-      B[m][1] += tagy * v;
-      B[m][2] += v;
+    }
+  } else {
+    for (int k = 0; k < 8 * w; ++k) {
+      if (!read[k]) continue;
+      double *b = B[(k / w) & 1];
+      b[0] += f.bx[k] * value[k];
+      b[1] += f.by[k] * value[k];
+      b[2] += value[k];
     }
   }
   double C[2][3];

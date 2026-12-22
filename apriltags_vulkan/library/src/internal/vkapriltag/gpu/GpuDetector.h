@@ -155,6 +155,9 @@ class GpuDetector {
   // next frame, and SetAutoPrewarm(false) stops Detect() arming it.
   void NoteFrame();
   void ExpectGpuFrame();
+  // Threads that share the host's decimation of a large frame; without a pool Detect()'s caller does it alone.
+  // The pool must be free whenever Detect() runs. Call it before the first frame.
+  void SetDecimationPool(std::shared_ptr<WorkerPool> pool) { decimation_pool_ = std::move(pool); }
   void SetAutoPrewarm(bool enabled) { auto_prewarm_.store(enabled, std::memory_order_relaxed); }
 
   // Registers an external frame buffer so Detect(key) reads it in place, without the upload copy.
@@ -192,6 +195,7 @@ class GpuDetector {
   // semaphore so the next frame's copy can signal it again.
   void DetectFrame(const uint8_t *gray_frame);
   void UploadDecimated(const uint8_t *gray_frame);
+  std::shared_ptr<WorkerPool> decimation_pool_;
   void DropPendingWait() noexcept;
 
   // Grows the readback staging buffer if needed (never shrinks, so steady
