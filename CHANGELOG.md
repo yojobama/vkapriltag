@@ -27,6 +27,7 @@ changes (sections such as 8ac or 8bb cited below) are in
 - **Corners were up to 0.3 px too far out on clean, high-contrast tags whose border is not exactly one cell wide.** The correction for clipped
   exposure judged from the border alone. It now also needs the payload's edges to have moved. On a third of the ICRA 2020 images the median
   worst-corner error falls from 0.31 to 0.02 px (random) and from 0.26 to 0.02 px (rotation).
+- **Crash on Arm when a candidate quad lay far outside the image**: the bounds check of the corner refinement overflowed.
 - The barrier before the host reads the results also covers shader writes.
 
 ### Changed
@@ -38,6 +39,10 @@ changes (sections such as 8ac or 8bb cited below) are in
 - **New labelling on integrated GPUs**: connected components are found on runs held as bit masks, 16 pixels at a time, and so are the boundary
   points. Orange Pi 5 Plus, total per frame: 1 to 7% less at decimation 2 and 10 to 15% less at decimation 1. The detections are the same.
   `APRILTAG_VK_BIT_RUNS=0` restores the per-pixel labelling.
+- **Faster and more accurate corner refinement on sharp images**: edges are located on whole pixels, one profile per pixel row or column; blurred
+  tags keep the previous method. Orange Pi 5 Plus, total per frame: 3 to 11% less at decimation 2, 2% less at decimation 1 (720p). The p95 corner error
+  is about halved on most sharp scenarios of the corpus; the same tags are found. Corners move by hundredths of a pixel.
+  `APRILTAG_VK_PROFILE_FEATURES=31` restores the previous refinement.
 
 ### Added
 

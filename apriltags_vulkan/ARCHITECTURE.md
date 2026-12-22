@@ -253,14 +253,19 @@ exactly one family. A single border polarity per run (`reversed_border`) applies
 double precision and is also the fallback when the first profile pass fails (more than 96 taps, or a degenerate side fit). `APRILTAG_VK_REFINE=exact`
 selects it.
 
-The profile fit (`RefineEdgesProfile`, `ProfilePass`): along each side a profile of bilinear taps (0.25 px apart, from
+The profile fit (`RefineEdgesProfile`) first tries `PixelPass` (bit 32), which needs no interpolation: a profile per pixel row
+or column crossing the side (at most 512), up to 4 px or 0.45 cell either side; the edge is the centre of mass of the differences
+between neighbouring pixels. Cells of 6 px or more are smoothed over three rows. When more than 10% of the profiles touch a
+window end, or the mean ramp is wider than 0.6 cell, the quad is taken as blurred, is left as it was and gets the bilinear passes.
+
+The bilinear passes (`ProfilePass`): along each side a profile of bilinear taps (0.25 px apart, from
 `decimation + 1` px either side) is taken every 1.5 px; the edge is the centre of mass of the gradient lobe around the
 strongest step; a strength-weighted total-least-squares line is fitted through the points (`FitSide`). The refinements are
-bits of `APRILTAG_VK_PROFILE_FEATURES` (default 31, read once per process): bit 1 outlier drop, bit 2 coarse-to-fine passes
+bits of `APRILTAG_VK_PROFILE_FEATURES` (default 63, read once per process): bit 1 outlier drop, bit 2 coarse-to-fine passes
 (narrower windows, up to three), bit 4 halfway-crossing placement for ramps wider than 0.6 cell, bit 8 clip bias
 (`ClipBias`, `GrowQuad`; only when the payload's own edges have moved too, `PayloadShrink`), bit 16 the level pass (`LevelPass`) which, when more than 25% of the first-pass profiles touch a
 window end (a blurred quad), refits each side from half a cell outside to half a cell inside at the mid grey level.
-`PROFILE_FEATURES=15` reproduces the output before the level pass.
+`PROFILE_FEATURES=31` leaves out `PixelPass`; `15` reproduces the output before the level pass.
 
 ### 6.4 PolishFit (opt-in)
 

@@ -23,7 +23,7 @@ inline S BilinearAt(const Img *im, int xi, int yi, S fx, S fy) {
 // Whether the 2x2 pixel block at (xi, yi) lies inside the image.
 template <typename Img>
 inline bool BlockInside(const Img *im, int xi, int yi) {
-  return xi >= 0 && xi + 1 < im->width && yi >= 0 && yi + 1 < im->height;
+  return xi >= 0 && xi < im->width - 1 && yi >= 0 && yi < im->height - 1;
 }
 
 // Bilinear sample at pixel-edge coordinates (pixel i covers [i, i+1)), computed in S; false outside.

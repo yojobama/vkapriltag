@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "Geometry.h"
@@ -596,6 +597,29 @@ void TestClipBias() {
   CHECK(clipped < 0.15);
 }
 
+// Quads that are degenerate, outside the image or huge are refined without reading outside the image.
+void TestHostileQuads() {
+  for (const auto &size : {std::pair{64, 48}, std::pair{7, 5}, std::pair{1, 1}}) {
+    const int w = size.first, h = size.second;
+    std::vector<uint8_t> pix(size_t(w) * h);
+    uint32_t seed = 12345;
+    auto next = [&seed] { return seed = seed * 1664525u + 1013904223u, seed >> 8; };
+    for (auto &v : pix) v = uint8_t(next());
+    av::Image im = {pix.data(), w, h, w};
+    for (int i = 0; i < 20000; ++i) {
+      const float spread = i % 4 == 0 ? 1e10f : i % 4 == 1 ? 200.0f : 60.0f;
+      av::Quad q = {};
+      for (auto &corner : q.p) {
+        for (float &v : corner) v = (float(next() % 2001) / 1000.0f - 0.5f) * spread;
+      }
+      if (i % 5 == 0) q.p[1][0] = q.p[0][0], q.p[1][1] = q.p[0][1];
+      if (i % 7 == 0) q.p[2][0] = q.p[1][0];
+      q.reversed_border = i % 2 != 0;
+      av::RefineEdges(av::RefineEdgesMethod::kProfile, 1 + i % 2, 8, &im, &q);
+    }
+  }
+}
+
 void TestEdges() {
   // Bounds on the worst corner error (px) for each method, about 1.5x what the methods reach today;
   // the starting quad is about 1 px off. kExact drifts with blur, kProfile handles it by its level pass.
@@ -616,6 +640,7 @@ void TestEdges() {
     std::printf("  side %.0f angle %2.0f sigma %.1f: exact %.3f px, profile %.3f px\n", t.c.side, t.c.angle_deg, t.c.sigma, exact, prof);
   }
   TestClipBias();
+  TestHostileQuads();
 }
 
 // ---------------------------------------------------------------- quad fit on synthetic rings

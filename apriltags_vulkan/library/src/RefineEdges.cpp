@@ -199,13 +199,14 @@ constexpr double kProfileSpacing = 1.5;  // pixels between profiles along a side
 constexpr float kLobeCut = 0.05f;        // the lobe ends where the gradient falls below this fraction
 constexpr float kMinStep = 3.0f;         // weakest accepted step, in grey levels over two taps
 
-// Refinements of the profile fit, from APRILTAG_VK_PROFILE_FEATURES (a bit mask, read once; all five by default).
+// Refinements of the profile fit, from APRILTAG_VK_PROFILE_FEATURES (a bit mask, read once; all six by default).
 enum ProfileFeature : unsigned {
-  kDropOutliers = 1u, kCoarseToFine = 2u, kHalfwayCrossing = 4u, kClipBias = 8u, kWidenBlur = 16u
+  kDropOutliers = 1u, kCoarseToFine = 2u, kHalfwayCrossing = 4u, kClipBias = 8u, kWidenBlur = 16u,
+  kWholePixels = 32u
 };
 unsigned ProfileFeatures() {
   static const unsigned features = static_cast<unsigned>(
-      Options::FromEnvironment().ULong("APRILTAG_VK_PROFILE_FEATURES").value_or(31ul));
+      Options::FromEnvironment().ULong("APRILTAG_VK_PROFILE_FEATURES").value_or(63ul));
   return features;
 }
 
@@ -216,6 +217,11 @@ constexpr double kMinLevelContrast = 50.0;  // smallest white minus black, in gr
 constexpr double kLevelSpacing = 1.5;  // pixels between its profiles along a side
 constexpr int kMaxProfileTaps = 96;
 constexpr double kMinShrinkRatio = 1.0 / 3.0;  // least payload shrink, relative to the border's, taken as clipping
+constexpr double kPixelReach = 4.0;       // widest window of the whole-pixel pass, in pixels either side
+constexpr double kPixelTruncated = 0.1;   // its profiles touching a window end that mark a blurred quad
+constexpr double kSmoothCell = 6.0;       // cells at least this wide, in pixels, are smoothed along the side
+constexpr int kMaxPixelProfiles = 512;    // its profiles per side
+constexpr int kMaxDifferences = 32;       // its pixel differences per profile
 constexpr double kCrossingCells = 0.6;  // ramps wider than this many cells use the halfway crossing
 
 // Weighted total-least-squares line through the points (relative to the side's midpoint): its centre
@@ -699,6 +705,102 @@ void GrowQuad(Quad *q, double d) {
   }
 }
 
+// The first pass on whole pixels: each profile runs along the pixel row or column nearest the side's normal, one per
+// row or column; the edge is the centre of mass of the differences between neighbouring pixels.
+// Returns false, leaving the quad as it was, for wide ramps or ones that run into the window ends (a blurred quad).
+bool PixelPass(float range, double cell, const Image *im, Quad *quad) {
+  double lines[4][4], width_sum = 0, rows_total = 0;
+  int width_n = 0, touching = 0;
+  for (int k = 0; k < 4; ++k) {
+    const auto &a = quad->p[k], &b = quad->p[(k + 1) & 3];
+    rows_total += std::max(std::fabs(a[0] - b[0]), std::fabs(a[1] - b[1]));
+  }
+  const int smooth = cell >= kSmoothCell ? 1 : 0;
+
+  for (int edge = 0; edge < 4; ++edge) {
+    const SideSampler side(quad, edge);
+    const bool rows = std::fabs(side.nx) >= std::fabs(side.ny);
+    const double n_axis = rows ? side.nx : side.ny, scale = std::fabs(n_axis);
+    const int sign = n_axis > 0 ? 1 : -1;
+    const double reach = range / scale;
+    // t counts the rows (or columns) along the side, u the pixels across it.
+    const auto &a = quad->p[side.a], &b = quad->p[side.b];
+    const double ta = a[rows], tb = b[rows], ua = a[!rows], slope = (b[!rows] - ua) / (tb - ta);
+    const double lo = std::min(ta, tb), hi = std::max(ta, tb), margin = std::min(1.5, 0.1 * (hi - lo));
+    const int t_end = rows ? im->height : im->width, u_end = rows ? im->width : im->height;
+    const ptrdiff_t dt = rows ? im->stride : 1, du = rows ? 1 : im->stride;
+    const int t0 = static_cast<int>(std::ceil(std::min<double>(t_end, std::max<double>(smooth, lo + margin - 0.5))));
+    const int t1 = static_cast<int>(std::floor(std::max(-1.0, std::min<double>(t_end - 1 - smooth, hi - margin - 0.5))));
+    const int step = 1 + std::max(0, t1 - t0) / kMaxPixelProfiles;
+    double bxs[kMaxPixelProfiles], bys[kMaxPixelProfiles], ws[kMaxPixelProfiles];
+    int used = 0;
+    for (int t = t0; t <= t1; t += step) {
+      const double tc = t + 0.5, ue = ua + (tc - ta) * slope;
+      if (!(ue - reach > 0 && ue + reach < u_end)) continue;
+      // Difference j lies on the pixel boundary first + j.
+      const int first = static_cast<int>(std::ceil(ue - reach));
+      const int n = static_cast<int>(std::floor(ue + reach)) - first + 1;
+      if (n < 2 || n > kMaxDifferences) continue;
+      const uint8_t *p = im->data + t * dt + (first - 1) * du;
+      int d[kMaxDifferences], best = 0, bj = -1;
+      auto differences = [&](auto pixel) {
+        int prev = pixel(p);
+        for (int j = 0; j < n; ++j) {
+          p += du;
+          const int v = pixel(p);
+          d[j] = (v - prev) * sign;
+          prev = v;
+          if (d[j] > best) {
+            best = d[j];
+            bj = j;
+          }
+        }
+      };
+      if (smooth != 0) {
+        differences([dt](const uint8_t *q) { return 2 * q[0] + q[-dt] + q[dt]; });
+      } else {
+        differences([](const uint8_t *q) { return static_cast<int>(q[0]); });
+      }
+      if (bj < 0 || best < (smooth != 0 ? 4 : 1) * kMinStep) continue;
+      const double cut = static_cast<double>(kLobeCut) * best;
+      int jl = bj, jr = bj;
+      while (jl > 0 && d[jl - 1] > cut) --jl;
+      while (jr < n - 1 && d[jr + 1] > cut) ++jr;
+      int sum = 0, moment = 0;
+      for (int j = jl; j <= jr; ++j) {
+        sum += d[j];
+        moment += d[j] * j;
+      }
+      if (jl == 0 || jr == n - 1) ++touching;
+      if (touching > kPixelTruncated * rows_total) return false;
+      width_sum += (jr - jl + 1) * scale;
+      ++width_n;
+      const double pos = first + static_cast<double>(moment) / sum;
+      bxs[used] = (rows ? pos : tc) - side.xm;
+      bys[used] = (rows ? tc : pos) - side.ym;
+      ws[used] = best;
+      ++used;
+    }
+    if (used < 3) {
+      side.KeepLine(lines[edge]);
+      continue;
+    }
+    double mx = 0, my = 0, normal_theta = 0;
+    FitSide(bxs, bys, ws, used, range, &mx, &my, &normal_theta);
+    side.FittedLine(mx, my, normal_theta, lines[edge]);
+  }
+  if (width_n == 0 || touching > kPixelTruncated * width_n || width_sum > kCrossingCells * cell * width_n) return false;
+  IntersectLines(lines, quad);
+  return true;
+}
+
+// Moves the sides out where the clipped exposure of the tag shrank it.
+void CorrectClipBias(int width_at_border, const Image *im, Quad *quad) {
+  if ((ProfileFeatures() & kClipBias) == 0) return;
+  const double delta = ClipBias(quad, width_at_border, im);
+  if (delta != 0) GrowQuad(quad, delta);
+}
+
 void RefineEdgesProfile(int quad_decimate, int width_at_border, const Image *im, Quad *quad) {
   float reach = static_cast<float>(quad_decimate + 1);
   double edge_width = 0;
@@ -706,6 +808,13 @@ void RefineEdgesProfile(int quad_decimate, int width_at_border, const Image *im,
   double cell = 0;
   if (width_at_border > 0) cell = geom::MeanSide(quad->p) / width_at_border;
   double truncated = 0;
+  if ((ProfileFeatures() & kWholePixels) != 0 && cell > 0) {
+    const float window = std::max(reach, static_cast<float>(std::min(kPixelReach, 0.45 * cell)));
+    if (PixelPass(window, cell, im, quad)) {
+      CorrectClipBias(width_at_border, im, quad);
+      return;
+    }
+  }
   if (!ProfilePass(reach, cell, im, quad, &edge_width, &truncated)) {
     RefineEdgesT<double>(quad_decimate, im, quad);
     return;
@@ -741,10 +850,7 @@ void RefineEdgesProfile(int quad_decimate, int width_at_border, const Image *im,
       break;
     }
   }
-  if ((ProfileFeatures() & kClipBias) != 0) {
-    const double delta = ClipBias(quad, width_at_border, im);
-    if (delta != 0) GrowQuad(quad, delta);
-  }
+  CorrectClipBias(width_at_border, im, quad);
 }
 
 }  // namespace
