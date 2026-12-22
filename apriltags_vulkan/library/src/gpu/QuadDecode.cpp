@@ -63,6 +63,18 @@ inline void ArgMax(size_t begin, size_t end, F value, T &best, size_t &best_idx)
   best_idx = i;
 }
 
+// Unpacks the blob [begin, end) into the slot's arrays unless they hold it.
+void LoadBlob(std::span<const RawLineFitPoint> points, size_t begin, size_t end, QuadFitScratch &scratch) {
+  const size_t n = end - begin;
+  if (scratch.unpacked_begin == begin && scratch.unpacked_n == n) return;
+  scratch.px.resize(n + 8);
+  scratch.py.resize(n + 8);
+  scratch.pw.resize(n + 8);
+  quadf32::Unpack(points.data() + begin, n, scratch.px.data(), scratch.py.data(), scratch.pw.data());
+  scratch.unpacked_begin = begin;
+  scratch.unpacked_n = n;
+}
+
 // A blob's points unpacked into separate arrays.
 struct UnpackedPoints {
   const int32_t *x, *y, *w;
@@ -127,12 +139,7 @@ FitQuadResult FitQuadForBlob(const DetectorConfig &config, std::span<const RawLi
   const size_t n = end - begin;
   // A point's W is at most 1023 and sums are 32-bit: far more points than any tag border.
   if (n < 4 || n > INT32_MAX / 1023) return result;
-  scratch.px.resize(n + 8);
-  scratch.py.resize(n + 8);
-  scratch.pw.resize(n + 8);
-  quadf32::Unpack(points.data() + begin, n, scratch.px.data(), scratch.py.data(), scratch.pw.data());
-  scratch.unpacked_begin = begin;
-  scratch.unpacked_n = n;
+  LoadBlob(points, begin, end, scratch);
   const quadf32::Points pts{scratch.px.data(), scratch.py.data(), scratch.pw.data()};
   result.x0 = pts.x[0];
   result.y0 = pts.y[0];
@@ -153,30 +160,36 @@ FitQuadResult FitQuadForBlob(const DetectorConfig &config, std::span<const RawLi
 // Smallest bounding-box side, in half-pixel units, of a blob worth a hull fit.
 constexpr int32_t kMinHullExtent = 40;
 
-// Quad fit on the convex hull of a blob's boundary points: the four sides are the hull's long edges,
-// which skips a corner an occluder has covered, and each side is refitted on the points near its edge.
-FitQuadResult FitQuadHull(const DetectorConfig &config, std::span<const RawLineFitPoint> points,
-                          size_t begin, size_t end, QuadFitScratch &scratch) {
-  FitQuadResult result;
+// Whether a blob has enough points and a large and square enough bounding box for a hull fit. The slot holds its points.
+bool WorthHullFit(const DetectorConfig &config, size_t n, const QuadFitScratch &scratch) {
+  if (n < 600 / config.decimation || n > INT32_MAX / 1023) return false;
+  int32_t b[4];
+  quadf32::BoundsAndKeys({scratch.px.data(), scratch.py.data(), scratch.pw.data()}, n, b, nullptr);
+  const int32_t long_side = std::max(b[1] - b[0], b[3] - b[2]), short_side = std::min(b[1] - b[0], b[3] - b[2]);
+  return long_side >= kMinHullExtent && short_side * 5 >= long_side * 3;
+}
+
+// The hull fit of one blob: the four edges found first, then each side fitted on its own.
+struct HullJob {
+  size_t span = 0;
+  bool has_edges = false;
+  quadf32::HullEdge edge[4];
+  bool side_ok[4] = {};
+  FitQuadResult fit;
+};
+
+// Finds the four long edges of the convex hull of a blob that passes WorthHullFit, which skip a corner that an occluder
+// has covered. False when the hull has no four edges like a tag's.
+bool FindHullEdges(const DetectorConfig &config, std::span<const RawLineFitPoint> points, size_t begin, size_t end,
+                   QuadFitScratch &scratch, quadf32::HullEdge edges[4]) {
   const size_t n = end - begin;
-  if (n < 600 / config.decimation || n > INT32_MAX / 1023) return result;
   auto &pts = scratch.hull_points;
   auto &hull = scratch.hull;
   auto &g = scratch.geom;
-  scratch.px.resize(n + 8);
-  scratch.py.resize(n + 8);
-  scratch.pw.resize(n + 8);
-  quadf32::Unpack(points.data() + begin, n, scratch.px.data(), scratch.py.data(), scratch.pw.data());
-  scratch.unpacked_begin = begin;
-  scratch.unpacked_n = n;
+  LoadBlob(points, begin, end, scratch);
   const quadf32::Points up{scratch.px.data(), scratch.py.data(), scratch.pw.data()};
   int32_t bounds[4];
   quadf32::BoundsAndKeys(up, n, bounds, nullptr);
-  {
-    const int32_t long_side = std::max(bounds[1] - bounds[0], bounds[3] - bounds[2]),
-                  short_side = std::min(bounds[1] - bounds[0], bounds[3] - bounds[2]);
-    if (long_side < kMinHullExtent || short_side * 5 < long_side * 3) return result;
-  }
   // Only the lowest and highest point of each column can be a hull vertex.
   quadf32::ColumnCandidates(up, n, bounds[0], bounds[1], g, pts);
   if (pts.size() < 8) {
@@ -188,7 +201,7 @@ FitQuadResult FitQuadHull(const DetectorConfig &config, std::span<const RawLineF
     keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
     pts.clear();
     for (const uint32_t key : keys) pts.emplace_back(static_cast<int32_t>(key >> 14), static_cast<int32_t>(key & 0x3FFF));
-    if (pts.size() < 8) return result;
+    if (pts.size() < 8) return false;
   }
 
   // Andrew's monotone chain.
@@ -199,7 +212,7 @@ FitQuadResult FitQuadHull(const DetectorConfig &config, std::span<const RawLineF
   };
   if (hull.size() < 2 * pts.size()) hull.resize(2 * pts.size());
   const size_t m = geom::MonotoneChain(pts.data(), pts.size(), hull.data(), cross);
-  if (m < 4) return result;
+  if (m < 4) return false;
 
   // Simplify to a few vertices, anchored at the vertex farthest from the first.
   g.hx.resize(m + 1);
@@ -210,7 +223,7 @@ FitQuadResult FitQuadHull(const DetectorConfig &config, std::span<const RawLineF
   const size_t far = quadf32::FarVertex(g.hx.data(), g.hy.data(), m);
   const double far_d = std::hypot(static_cast<double>(g.hx[far] - g.hx[0]), static_cast<double>(g.hy[far] - g.hy[0]));
   const double min_side_x2 = std::max(3.0, config.tag_width / static_cast<double>(config.decimation));
-  if (far_d < min_side_x2) return result;
+  if (far_d < min_side_x2) return false;
   g.keep.assign(m, 0);
   g.keep[0] = 1;
   g.keep[far] = 1;
@@ -221,10 +234,10 @@ FitQuadResult FitQuadHull(const DetectorConfig &config, std::span<const RawLineF
   size_t k = 0;
   for (size_t i = 0; i < m; ++i) {
     if (!g.keep[i]) continue;
-    if (k == 10) return result;
+    if (k == 10) return false;
     v[k++] = {static_cast<double>(g.hx[i]), static_cast<double>(g.hy[i])};
   }
-  if (k < 4) return result;
+  if (k < 4) return false;
 
   std::array<double, 16> len, ux, uy;
   double perimeter = 0;
@@ -240,23 +253,24 @@ FitQuadResult FitQuadHull(const DetectorConfig &config, std::span<const RawLineF
   // whose intersections lie close to the edges' ends.
   size_t best[4] = {};
   const double best_len = quadf32::ChooseEdges(v.data(), k, len.data(), ux.data(), uy.data(), best);
-  if (best_len < 0.6 * perimeter) return result;
+  if (best_len < 0.6 * perimeter) return false;
 
-  result.x0 = points[begin].x2();
-  result.y0 = points[begin].y2();
-  constexpr double kBand = 3.0;  // 1.5 pixels
-  result.f32_sides.x0 = result.x0;
-  result.f32_sides.y0 = result.y0;
   for (int s = 0; s < 4; ++s) {
     const size_t e = best[s];
-    const quadf32::HullEdge edge{static_cast<int32_t>(v[e].first), static_cast<int32_t>(v[e].second), ux[e], uy[e], len[e],
-                                 std::max(10.0, 0.25 * len[e])};
-    quadf32::Centred &side = result.f32_sides.side[s];
-    if (!quadf32::FitHullSide(up, n, result.x0, result.y0, edge, kBand, scratch.f32.hull, &side)) return result;
-    if (quadf32::FitLine(side).mse > config.max_line_fit_mse) return result;
+    edges[s] = {static_cast<int32_t>(v[e].first), static_cast<int32_t>(v[e].second), ux[e], uy[e], len[e], std::max(10.0, 0.25 * len[e])};
   }
-  result.valid = true;
-  return result;
+  return true;
+}
+
+// Fits side s of a job on the blob's points near its edge.
+bool FitJobSide(const DetectorConfig &config, std::span<const RawLineFitPoint> points, size_t begin, size_t end,
+                QuadFitScratch &scratch, HullJob &job, int s) {
+  constexpr double kBand = 3.0;  // 1.5 pixels
+  LoadBlob(points, begin, end, scratch);
+  const quadf32::Points up{scratch.px.data(), scratch.py.data(), scratch.pw.data()};
+  quadf32::Centred &side = job.fit.f32_sides.side[s];
+  return quadf32::FitHullSide(up, end - begin, job.fit.x0, job.fit.y0, job.edge[s], kBand, scratch.f32.hull, &side) &&
+         quadf32::FitLine(side).mse <= config.max_line_fit_mse;
 }
 
 // Resolves quad_fit_method: APRILTAG_VK_QUADFIT (dp or peaks) overrides the configured value.
@@ -352,14 +366,7 @@ bool SameCorners(const DetectedQuad &a, const DetectedQuad &b, double tolerance)
 bool HasOutliers(std::span<const RawLineFitPoint> points, size_t begin, size_t end, const DetectedQuad &quad,
                  double decimation, double tolerance, double fraction, QuadFitScratch &scratch) {
   const size_t n = end - begin;
-  if (scratch.unpacked_begin != begin || scratch.unpacked_n != n) {
-    scratch.px.resize(n + 8);
-    scratch.py.resize(n + 8);
-    scratch.pw.resize(n + 8);
-    quadf32::Unpack(points.data() + begin, n, scratch.px.data(), scratch.py.data(), scratch.pw.data());
-    scratch.unpacked_begin = begin;
-    scratch.unpacked_n = n;
-  }
+  LoadBlob(points, begin, end, scratch);
   double c[4][2];
   for (int i = 0; i < 4; ++i) {
     c[i][0] = quad.p[i][0] * 2.0 / decimation;
@@ -458,6 +465,10 @@ std::vector<DetectedQuad> QuadDecode::Decode(
                                             kMinHullExtent * config_.decimation * 0.5;
       r.hull_candidate = large && (!r.has_quad || HasOutliers(line_fit_points, spans[s].begin, spans[s].end, r.quad, config_.decimation, 4.0,
                                                   kSuspectFraction, scratch_[slot]));
+      if (r.hull_candidate) {
+        LoadBlob(line_fit_points, spans[s].begin, spans[s].end, scratch_[slot]);
+        r.hull_candidate = WorthHullFit(config_, n_points, scratch_[slot]);
+      }
     }
   });
 
@@ -476,14 +487,28 @@ std::vector<DetectedQuad> QuadDecode::Decode(
                        });
       candidates.resize(kMaxHullAttempts);
     }
-    pool_->ParallelFor(candidates.size(), [&](size_t c, unsigned slot) {
-      const size_t s = candidates[c];
-      SpanResult &r = per_span[s];
-      const FitQuadResult hq =
-          FitQuadHull(config_, line_fit_points, spans[s].begin, spans[s].end, scratch_[slot]);
-      r.has_hull = hq.valid && UpdateFitQuad(config_, hq, &r.hull_quad);
-      if (r.has_hull && r.has_quad && SameCorners(r.quad, r.hull_quad, 2.0)) r.has_hull = false;
+    std::vector<HullJob> jobs(candidates.size());
+    pool_->ParallelFor(jobs.size(), [&](size_t c, unsigned slot) {
+      HullJob &job = jobs[c];
+      job.span = candidates[c];
+      const Span &span = spans[job.span];
+      job.has_edges = FindHullEdges(config_, line_fit_points, span.begin, span.end, scratch_[slot], job.edge);
+      job.fit.x0 = job.fit.f32_sides.x0 = line_fit_points[span.begin].x2();
+      job.fit.y0 = job.fit.f32_sides.y0 = line_fit_points[span.begin].y2();
     });
+    std::erase_if(jobs, [](const HullJob &job) { return !job.has_edges; });
+    // Few frames have more than one or two of these, so the sides are shared out rather than the blobs.
+    pool_->ParallelFor(4 * jobs.size(), [&](size_t t, unsigned slot) {
+      HullJob &job = jobs[t / 4];
+      const Span &span = spans[job.span];
+      job.side_ok[t % 4] = FitJobSide(config_, line_fit_points, span.begin, span.end, scratch_[slot], job, static_cast<int>(t % 4));
+    });
+    for (HullJob &job : jobs) {
+      SpanResult &r = per_span[job.span];
+      job.fit.valid = job.side_ok[0] && job.side_ok[1] && job.side_ok[2] && job.side_ok[3];
+      r.has_hull = job.fit.valid && UpdateFitQuad(config_, job.fit, &r.hull_quad);
+      if (r.has_hull && r.has_quad && SameCorners(r.quad, r.hull_quad, 2.0)) r.has_hull = false;
+    }
   }
 
   last_dp_stats_ = DpStats{};

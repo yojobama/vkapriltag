@@ -810,11 +810,13 @@ bool SameSet(const qf::Centred &c, const RefSet &r) {
 bool RefHullSide(const std::vector<int32_t> &x, const std::vector<int32_t> &y, const std::vector<int32_t> &w, size_t n,
                  const qf::HullEdge &e, double band, int32_t bx, int32_t by, RefSet *out, size_t *inside) {
   std::vector<std::array<float, 2>> near;
+  std::vector<size_t> near_index;
   for (size_t i = 0; i < n; ++i) {
     const double dx = x[i] - e.p0x, dy = y[i] - e.p0y;
     const double along = dx * e.ux + dy * e.uy, across = dx * e.uy - dy * e.ux;
     if (std::fabs(across) > e.window || along < -band || along > e.len + band) continue;
     near.push_back({static_cast<float>(dx), static_cast<float>(dy)});
+    near_index.push_back(i);
   }
   const size_t bins = static_cast<size_t>(e.window) + 2;
   double best_support = -1, best_cos = 1, best_sin = 0, best_offset = 0;
@@ -840,10 +842,9 @@ bool RefHullSide(const std::vector<int32_t> &x, const std::vector<int32_t> &y, c
   }
   const double nx = e.uy * best_cos + e.ux * best_sin, ny = -(e.ux * best_cos - e.uy * best_sin);
   std::vector<size_t> idx;
-  for (size_t i = 0; i < n; ++i) {
+  for (const size_t i : near_index) {
     const double dx = x[i] - e.p0x, dy = y[i] - e.p0y;
-    const double along = dx * e.ux + dy * e.uy;
-    if (std::fabs(dx * nx + dy * ny - best_offset) > band || along < -band || along > e.len + band) continue;
+    if (std::fabs(dx * nx + dy * ny - best_offset) > band) continue;
     idx.push_back(i);
   }
   *inside = idx.size();

@@ -48,8 +48,11 @@ changes (sections such as 8ac or 8bb cited below) are in
   is about halved on most sharp scenarios of the corpus; the same tags are found. Corners move by hundredths of a pixel.
   `APRILTAG_VK_PROFILE_FEATURES=31` restores the previous refinement.
 - **Fewer candidate blobs reach the sort and the quad fit**: blobs whose gradients or point count do not fit a closed outline are rejected on the
-  GPU. Orange Pi 5 Plus, total per frame: 0.5 to 3% less. The detections are the same on the test corpus. Not applied with `hull_quad` or
+  GPU. Orange Pi 5 Plus, total per frame: 0.5 to 3% less. The detections are the same on the test corpus. Not applied with
   `small_tag_rescue`.
+- **Cheaper `hull_quad`**: the sides are fitted in parallel, on the points beside them only, and hopeless line angles are skipped; the six attempts
+  per frame go only to blobs of a suitable size and shape. Orange Pi 5 Plus, added time per frame with four threads: 1 to 3% instead of 2 to 6% on
+  cluttered images, 10% instead of 16 to 22% on images of partly covered tags. The detections are the same.
 - **Faster `polish`**: the fit works on four pixels at a time and in small blocks. Orange Pi 5 Plus, added time per frame: 1.5 to 1.9 times less
   in most scenarios, 1.2 to 1.3 times on defocus blur and 1.1 times on a single large tag. The same tags are found and the corner errors are
   unchanged.
