@@ -48,6 +48,7 @@ changes (sections such as 8ac or 8bb cited below) are in
 - **Fewer candidate blobs reach the sort and the quad fit**: blobs whose gradients or point count do not fit a closed outline are rejected on the
   GPU. Orange Pi 5 Plus, total per frame: 0.5 to 3% less. The detections are the same on the test corpus. Not applied with `hull_quad` or
   `small_tag_rescue`.
+- **Faster corner refinement with clipped exposure**: Orange Pi 5 Plus, total per frame: 3 to 7% less on images with about a hundred clipped tags.
 
 ### Added
 
