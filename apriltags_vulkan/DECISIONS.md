@@ -17,6 +17,11 @@ existed). `O n` is `archive/OPTIMIZATION_NOTES.md` item n (or its line range). `
 `CL` is `CHANGELOG.md`. `RR` is `research/RESTRUCTURING-REPORT-2026-11.md`. The numbers are the source's: desktop is the RX 9060 XT,
 Pi is the Orange Pi 5 / 5 Plus (Mali-G610).
 
+**Provenance of the NAPA ideas.** NAPA (GPL-3.0) suggested the items of `P §8ac` (branches `napa/*`). The project's author states (2026-12-22)
+that NAPA's source code was not read during the session of 2026-11-02 in which they were written. Its source was compiled, unmodified, only as a
+separate comparison program (`tools/napa_corpus/napa_eval`), which is not part of the build or the packages. Later NAPA work is taken from its
+release notes, documentation and published results only.
+
 ## 1. GPU labelling and thresholding
 
 | Idea | Status | What | Key number | Recorded | Superseded by |
