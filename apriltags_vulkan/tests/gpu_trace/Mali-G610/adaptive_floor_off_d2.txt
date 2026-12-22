@@ -40,9 +40,6 @@ copy bytes=4 src_offset=0 dst_offset=12
 copy bytes=4 src_offset=0 dst_offset=8
 barrier indirect
 dispatch_indirect sort_points_local_u8 offset=12 push=20:3a9f1cb37d46e4f5
-dispatch_indirect sort_points_large_u8 offset=0 push=20:3a9f1cb37d46e4f5
-barrier compute
-dispatch_indirect sort_points_large_u8 offset=12 push=20:3a9f1cb37d46e4f5
 barrier compute+transfer
 copy bytes=4 src_offset=0 dst_offset=24
 barrier host_read

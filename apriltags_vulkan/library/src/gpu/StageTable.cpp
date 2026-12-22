@@ -9,6 +9,7 @@ namespace {
 using Ctx = StageContext;
 
 bool Always(const Ctx &) { return true; }
+bool SortsInRuns(const Ctx &c) { return !c.plan.sort_counting; }
 
 // The 8-bit-storage variant when the plan has it.
 std::string Pick(const Ctx &c, const char *base, const char *u8) { return c.plan.u8 ? u8 : base; }
@@ -24,13 +25,14 @@ std::string SortShader(const Ctx &c, uint32_t mode) {
 }
 std::vector<uint32_t> SortSpec(const Ctx &c, uint32_t mode) {
   return {c.plan.local_sort_split, kSortChunk, mode, kLargeSortCap,
-          mode == 0u ? c.plan.sort_rank_all : 0u, c.plan.sort_short_run, c.plan.sort_short_run_cap,
-          (c.plan.lean_tail & 2u) != 0 ? 0u : 1u, c.plan.sort_short_run_blobs};
+          mode == 0u ? c.plan.sort_rank_all : 0u, (c.plan.lean_tail & 2u) != 0 ? 0u : 1u,
+          c.plan.sort_counting ? kSortCountMin : UINT32_MAX};
 }
 
 const std::vector<Buf> kSortBindings = {Buf::kSelectedExtents,   Buf::kBlobPointOffsets,     Buf::kIndexPoints,
                                         Buf::kDecimatedView,     Buf::kLineFitPoints,        Buf::kOversizedSortCounter,
-                                        Buf::kSelectedCounter,   Buf::kLargeSort,            Buf::kSortScratch};
+                                        Buf::kSelectedCounter,   Buf::kLargeSort,            Buf::kSortScratch,
+                                        Buf::kSortBins};
 
 const std::array<StageDesc, kNumStages> &Table() {
   static const std::array<StageDesc, kNumStages> table = {{
@@ -130,9 +132,8 @@ const std::array<StageDesc, kNumStages> &Table() {
         Buf::kBlobPointOffsets, Buf::kPointsTotal, Buf::kBlobArgs, Buf::kLargeSort},
        44, Wg1d,
        [](const Ctx &c) {
-         return std::vector<uint32_t>{(c.plan.lean_tail & 2u) != 0 ? 1u : 0u, c.plan.local_sort_split, c.plan.sort_short_run,
-                                      c.plan.sort_short_run_cap, kLargeSortCap, c.plan.local_sort_cap,
-                                      c.plan.sort_short_run_blobs};
+         return std::vector<uint32_t>{(c.plan.lean_tail & 2u) != 0 ? 1u : 0u, c.plan.local_sort_split,
+                                      c.plan.sort_counting ? 0u : kLargeSortCap, c.plan.local_sort_cap};
        }},
       {Stage::kScanBlobCounts, "scan_blob_counts", Always, [](const Ctx &) -> std::string { return "scan_blob_counts"; },
        {Buf::kSelectedExtents, Buf::kSelectedCounter, Buf::kBlobPointOffsets, Buf::kBlobArgs}, 8,
@@ -144,10 +145,10 @@ const std::array<StageDesc, kNumStages> &Table() {
       {Stage::kSortLocal, "sort_points_local", Always, [](const Ctx &c) { return SortShader(c, 0); }, kSortBindings, 20,
        [](const Ctx &c) { return vk::WorkgroupSize{c.plan.local_sort_cap, 1, 1}; },
        [](const Ctx &c) { return SortSpec(c, 0); }},
-      {Stage::kSortLargeRuns, "sort_points_large_runs", Always, [](const Ctx &c) { return SortShader(c, 1); }, kSortBindings, 20,
+      {Stage::kSortLargeRuns, "sort_points_large_runs", SortsInRuns, [](const Ctx &c) { return SortShader(c, 1); }, kSortBindings, 20,
        [](const Ctx &c) { return vk::WorkgroupSize{c.plan.local_sort_cap, 1, 1}; },
        [](const Ctx &c) { return SortSpec(c, 1); }},
-      {Stage::kSortLargeMerge, "sort_points_large_merge", Always, [](const Ctx &c) { return SortShader(c, 2); }, kSortBindings, 20,
+      {Stage::kSortLargeMerge, "sort_points_large_merge", SortsInRuns, [](const Ctx &c) { return SortShader(c, 2); }, kSortBindings, 20,
        [](const Ctx &c) { return vk::WorkgroupSize{c.plan.local_sort_cap, 1, 1}; },
        [](const Ctx &c) { return SortSpec(c, 2); }},
   }};

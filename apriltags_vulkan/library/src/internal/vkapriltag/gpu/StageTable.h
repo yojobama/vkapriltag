@@ -76,6 +76,7 @@ enum class Buf : uint8_t {
   kOversizedSortCounter,
   kLargeSort,
   kSortScratch,
+  kSortBins,
   kIndirectArgs,
   kBlobArgs,
   kCount,
@@ -86,6 +87,8 @@ constexpr uint32_t kThresholdRun = 4;
 constexpr uint32_t kUfInitRun = 4;
 constexpr uint32_t kSortChunk = 16;
 constexpr uint32_t kLargeSortCap = 65536;
+// The counting sort takes the blobs of more than this many points; a power of two.
+constexpr uint32_t kSortCountMin = 256;
 
 struct StageContext {
   const PipelinePlan &plan;

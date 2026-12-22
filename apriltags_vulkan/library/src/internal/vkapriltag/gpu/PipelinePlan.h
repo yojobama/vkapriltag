@@ -21,11 +21,8 @@ struct PipelinePlan {
   uint32_t local_sort_cap = 0;
   uint32_t local_sort_split = 0;
   uint32_t sort_rank_all = 256u;
-  // The first sort_short_run_blobs selected blobs of up to sort_short_run_cap points sort in runs of
-  // sort_short_run points, the others in runs of local_sort_split.
-  uint32_t sort_short_run = 0;
-  uint32_t sort_short_run_cap = 0;
-  uint32_t sort_short_run_blobs = 0;
+  // Blobs of more than kSortCountMin points are sorted by counting, whole, in one workgroup each.
+  bool sort_counting = false;
 
   // Shader family and decimation.
   bool u8 = false;

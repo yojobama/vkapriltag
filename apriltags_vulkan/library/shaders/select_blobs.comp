@@ -23,11 +23,9 @@ layout(std430, binding = 6) buffer PointsTotal { uint points_total; };
 layout(std430, binding = 7) buffer BlobArgs { uint blob_args[]; };
 // The sort's constants (sort_points_local_body.glsl) and its workgroup size.
 layout(constant_id = 4) const uint kLocalCap = 1024;
-layout(constant_id = 5) const uint kShortRun = 1024;
-layout(constant_id = 6) const uint kShortRunCap = 0;
-layout(constant_id = 7) const uint kLargeCap = 1024;
-layout(constant_id = 8) const uint kSortThreads = 256;
-layout(constant_id = 9) const uint kShortRunBlobs = 0;
+// Largest blob listed; 0 lists none.
+layout(constant_id = 5) const uint kLargeCap = 1024;
+layout(constant_id = 6) const uint kSortThreads = 256;
 #include "sort_runs.glsl"
 // As in sort_points_local_body.glsl; written with kAtomicOffsets.
 layout(std430, binding = 8) buffer LargeBlobs {
@@ -120,11 +118,10 @@ void SelectBlob(uint i) {
     blob_point_offsets[pos] = atomicAdd(points_total, e.count) + e.count;
     // The sort's arguments, slot 1: one workgroup per selected blob.
     atomicMax(blob_args[3], pos + 1u);
-    uint run_length = RunLength(pos, e.count);
-    if (e.count > run_length && e.count <= kLargeCap) {
+    if (e.count > kLocalCap && e.count <= kLargeCap) {
       LargeBlob l;
       l.blob = pos;
-      l.first_run_group = atomicAdd(large_args[0], (e.count + run_length - 1u) / run_length);
+      l.first_run_group = atomicAdd(large_args[0], (e.count + kLocalCap - 1u) / kLocalCap);
       l.first_merge_group = atomicAdd(large_args[3], (e.count + kSortThreads - 1u) / kSortThreads);
       large_blobs[atomicAdd(large_args[6], 1u)] = l;
       large_args[1] = 1u;

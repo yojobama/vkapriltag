@@ -70,7 +70,7 @@ throws otherwise); a 4x4 block grid on the decimated frame; one pixel of the dec
 | 9 | Select | `select_blobs` | Keeps pairs whose size, bounding-box aspect (`aspect_max` 8), fill ratio (0.5 to 2.5) and border polarity fit a tag; at most `max_blobs` survive |
 | 10 | Offsets | `scan_blob_counts` (not run with the lean tail's bit 2: `select_blobs` writes the offsets) | Prefix sum of the selected blobs' point counts, and the sort's indirect arguments |
 | 11 | Scatter | `scatter_index_points` | Each surviving point goes to the next free slot of its blob's contiguous range |
-| 12 | Sort | `sort_points_local` (blobs up to `local_sort_split_` = 1024 points, whole, in shared memory; up to 256 points ranked in one pass), `sort_points_large` runs then merge (larger blobs, and on integrated GPUs those above 256 points among the first 64, see `sort_runs.glsl`; up to `kLargeSortCap` = 65,536 points) | Order each blob's points by angle around its centre and write the 8-byte `RawLineFitPoint` records (x2, y2 in doubled decimated coordinates, gradient weight W, blob index); a blob over the cap is written unsorted and counted in `DetectProfile::oversized_sort_blobs` |
+| 12 | Sort | `sort_points_local`: up to 256 points ranked in one pass. Integrated GPUs sort larger blobs in the same dispatch by counting: one workgroup per blob counts points per angle bin (a power of two of bins, at most the point count), places them, then ranks each within its bin. Other GPUs sort blobs up to `local_sort_split` = 1024 points whole in shared memory and larger ones with `sort_points_large`, runs then merge. Both up to `kLargeSortCap` = 65,536 points | Order each blob's points by angle around its centre and write the 8-byte `RawLineFitPoint` records (x2, y2 in doubled decimated coordinates, gradient weight W, blob index); a blob over the cap is written unsorted and counted in `DetectProfile::oversized_sort_blobs` |
 | 13 | Host read | none | `HostReadBarrier`; the host reads `last_line_fit_points` and `last_selected_extents` from host-cached memory |
 
 `uf_final` (a separate blob-size pass) exists but the default frame does not run it: blob sizes are counted inside stage 5
@@ -85,10 +85,10 @@ Counted from `RecordFrameHead` and `RecordFusedTail` for the default configurati
 | Device class | Dispatches | Composition |
 | --- | --- | --- |
 | Discrete (RX 9060 XT) | 19 | threshold 4 (decimate, block min/max, noise floor, threshold), labelling 4 (`uf_init_scan`, `uf_merge` twice for the banded merge, `uf_compress_count`), argument builders 2 (`build_indirect_args` twice), then boundary, hash, extents, select, scan, scatter and three sorts (9) |
-| Integrated (Mali-G610) | 15 | threshold 4, labelling 3 (`uf_runs_init`, `uf_runs_merge`, `uf_runs_count`), then boundary, hash, extents, select, scatter and three sorts (8; the lean tail drops both argument builders and the scan) |
+| Integrated (Mali-G610) | 13 | threshold 4, labelling 3 (`uf_runs_init`, `uf_runs_merge`, `uf_runs_count`), then boundary, hash, extents, select, scatter and one sort (6; the counting sort needs no runs or merge, and the lean tail drops both argument builders and the scan) |
 
-At decimation 1 with 8-bit storage the decimate dispatch disappears (18 and 14). The three sort dispatches always
-exist; the large-blob ones are indirect and run zero groups when no blob needs more than one run.
+At decimation 1 with 8-bit storage the decimate dispatch disappears (18 and 12). The large-blob sort
+dispatches of discrete GPUs are always recorded; they are indirect and run zero groups when no blob needs more than one run.
 
 ### 3.3 Submit structure
 
@@ -152,7 +152,7 @@ reached through the `APRILTAG_VK_FORCE_NO_*` switches and are covered by the gol
 | Merge | banded: 8-row bands, then across them (2 dispatches) | 4 pixels per thread (`uf_merge_x4_u8`), one pass | `MERGE_BAND`; `MERGE_X4` (needs `_u8` and width divisible by 4); the convergence flag uses a read-guarded global `atomicOr` on unified memory (`merge_flag_mode`) |
 | Extents reduction | subgroup variant | `atomic64_x4` if 64-bit atomics, else `x4` (32-bit) | subgroup ballot, arithmetic and shuffle, not integrated; `FORCE_NO_SUBGROUP`, `FORCE_NO_INT64_ATOMIC` |
 | Lean tail | 0 | 3 | bit 1: fixed-grid kernels instead of `build_indirect_args` (needs fused flow and the x4 reduction); bit 2: `select_blobs` writes the offsets, no `scan_blob_counts`; `LEAN_TAIL` |
-| Sort workgroup | up to 1024 | 256 | `SORT_WG`; split size 1024, rank-all 256 (`SORT_SPLIT`, `SORT_RANK_ALL`) |
+| Sort workgroup | up to 1024 | 256 | `SORT_WG`; split size 1024, rank-all 256 (`SORT_SPLIT`, `SORT_RANK_ALL`); counting sort above 256 points on integrated (`SORT_COUNTING`) |
 | Fused submits, pre-recording | on | on | both readbacks host-visible and cached; `FUSE_SUBMITS`, `PRERECORD` |
 | Completion flag | on (AMD), a word | on (Arm), an event | device-coherent host memory or an Arm GPU; `FLAG_POLL` |
 | Keep-alive | off | 6 ms | `keepalive_ms` negative selects 6 on integrated, 0 elsewhere (`KEEPALIVE_MS`) |

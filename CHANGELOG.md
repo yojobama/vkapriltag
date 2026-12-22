@@ -35,7 +35,9 @@ changes (sections such as 8ac or 8bb cited below) are in
 - **Faster on Arm Mali GPUs**: the end of a frame is detected by polling a Vulkan event. Orange Pi 5 Plus, total per frame: 3 to 4% less back to
   back, 9% less at camera rate. The calling thread is busy while it waits; `APRILTAG_VK_FLAG_POLL=0` restores the blocking wait.
 - **Faster sort and labelling on integrated GPUs**: a further 4 to 6% less per frame at decimation 2 and 3 to 8% at decimation 1 on the same board;
-  frames with hundreds of candidate blobs are unchanged. The detections are the same. `APRILTAG_VK_SORT_SPLIT=1024` restores the long sort runs.
+  frames with hundreds of candidate blobs are unchanged. The detections are the same.
+- **Counting sort on integrated GPUs**: blobs of more than 256 points are sorted by counting points per angle bin, in one dispatch instead of
+  three. Orange Pi 5 Plus, total per frame: 3 to 5% less. The detections are the same. `APRILTAG_VK_SORT_COUNTING=0` restores runs and merges.
 - **New labelling on integrated GPUs**: connected components are found on runs held as bit masks, 16 pixels at a time, and so are the boundary
   points. Orange Pi 5 Plus, total per frame: 1 to 7% less at decimation 2 and 10 to 15% less at decimation 1. The detections are the same.
   `APRILTAG_VK_BIT_RUNS=0` restores the per-pixel labelling.
