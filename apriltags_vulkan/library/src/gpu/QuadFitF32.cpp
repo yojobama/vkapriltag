@@ -14,6 +14,12 @@
 #else
 #define VKA_HAVE_SSE2 0
 #endif
+#if defined(__aarch64__) || defined(_M_ARM64)
+#define VKA_HAVE_NEON 1
+#include <arm_neon.h>
+#else
+#define VKA_HAVE_NEON 0
+#endif
 
 #if defined(_MSC_VER)
 #define VKA_RESTRICT __restrict
@@ -662,12 +668,25 @@ bool FitHullSide(const Points &p, size_t n, int32_t blob_x0, int32_t blob_y0, co
   const float ux = static_cast<float>(e.ux), uy = static_cast<float>(e.uy);
   const float len = static_cast<float>(e.len), window = static_cast<float>(e.window), fband = static_cast<float>(band);
   const float lo = -fband, hi = len + fband;
-  h.mask.resize(n);
-  h.nx.resize(n + 1);
-  h.ny.resize(n + 1);
-  h.idx.resize(n + 1);
+  h.nx.resize(n + 4);
+  h.ny.resize(n + 4);
+  h.idx.resize(n + 4);
+  h.px.resize(n + 8);
+  h.py.resize(n + 8);
+  h.pw.resize(n + 8);
   h.wm.resize(n + 8);
-  int32_t *VKA_RESTRICT mask = h.mask.data();
+  // The points beside the edge, which are all that the rest of the fit reads.
+  float *VKA_RESTRICT nearx = h.nx.data(), *VKA_RESTRICT neary = h.ny.data();
+  int32_t *VKA_RESTRICT px = h.px.data(), *VKA_RESTRICT py = h.py.data(), *VKA_RESTRICT pw = h.pw.data();
+  size_t count = 0;
+  const auto take = [&](size_t i, int keep) {
+    nearx[count] = static_cast<float>(p.x[i] - e.p0x);
+    neary[count] = static_cast<float>(p.y[i] - e.p0y);
+    px[count] = p.x[i];
+    py[count] = p.y[i];
+    pw[count] = p.w[i];
+    count += static_cast<size_t>(keep);
+  };
   {
     size_t i = 0;
 #if VKA_HAVE_SSE2
@@ -679,49 +698,57 @@ bool FitHullSide(const Points &p, size_t n, int32_t blob_x0, int32_t blob_y0, co
         const __m128 dx = LoadF(p.x + i, opx), dy = LoadF(p.y + i, opy);
         const __m128 along = _mm_add_ps(_mm_mul_ps(dx, vux), _mm_mul_ps(dy, vuy));
         const __m128 across = _mm_sub_ps(_mm_mul_ps(dx, vuy), _mm_mul_ps(dy, vux));
-        const __m128 keep = _mm_and_ps(_mm_and_ps(_mm_cmple_ps(_mm_and_ps(across, vabs), vwin), _mm_cmpge_ps(along, vlo)),
-                                       _mm_cmple_ps(along, vhi));
-        _mm_storeu_si128(reinterpret_cast<__m128i *>(mask + i), _mm_srli_epi32(_mm_castps_si128(keep), 31));
+        const int keep = _mm_movemask_ps(_mm_and_ps(
+            _mm_and_ps(_mm_cmple_ps(_mm_and_ps(across, vabs), vwin), _mm_cmpge_ps(along, vlo)), _mm_cmple_ps(along, vhi)));
+        if (keep == 0) continue;
+        for (int l = 0; l < 4; ++l) take(i + static_cast<size_t>(l), (keep >> l) & 1);
+      }
+    }
+#elif VKA_HAVE_NEON
+    if (simd) {
+      const int32x4_t opx = vdupq_n_s32(e.p0x), opy = vdupq_n_s32(e.p0y);
+      const float32x4_t vwin = vdupq_n_f32(window), vlo = vdupq_n_f32(lo), vhi = vdupq_n_f32(hi);
+      for (; i + 4 <= n; i += 4) {
+        const float32x4_t dx = vcvtq_f32_s32(vsubq_s32(vld1q_s32(p.x + i), opx)), dy = vcvtq_f32_s32(vsubq_s32(vld1q_s32(p.y + i), opy));
+        const float32x4_t along = vaddq_f32(vmulq_n_f32(dx, ux), vmulq_n_f32(dy, uy));
+        const float32x4_t across = vsubq_f32(vmulq_n_f32(dx, uy), vmulq_n_f32(dy, ux));
+        const uint32x4_t keep = vandq_u32(vandq_u32(vcleq_f32(vabsq_f32(across), vwin), vcgeq_f32(along, vlo)), vcleq_f32(along, vhi));
+        const uint64_t bits = vget_lane_u64(vreinterpret_u64_u16(vmovn_u32(keep)), 0);
+        if (bits == 0) continue;
+        for (int l = 0; l < 4; ++l) take(i + static_cast<size_t>(l), static_cast<int>((bits >> (16 * l)) & 1));
       }
     }
 #endif
     for (; i < n; ++i) {
       const float dx = static_cast<float>(p.x[i] - e.p0x), dy = static_cast<float>(p.y[i] - e.p0y);
       const float along = dx * ux + dy * uy, across = dx * uy - dy * ux;
-      mask[i] = static_cast<int32_t>(std::fabs(across) <= window) & static_cast<int32_t>(along >= lo) &
-                static_cast<int32_t>(along <= hi);
+      take(i, static_cast<int>(std::fabs(across) <= window) & static_cast<int>(along >= lo) & static_cast<int>(along <= hi));
     }
   }
-  float *VKA_RESTRICT nearx = h.nx.data(), *VKA_RESTRICT neary = h.ny.data();
-  size_t count = 0;
-  for (size_t i = 0; i < n; ++i) {
-    nearx[count] = static_cast<float>(p.x[i] - e.p0x);
-    neary[count] = static_cast<float>(p.y[i] - e.p0y);
-    count += static_cast<size_t>(mask[i]);
-  }
 
-  // The line of greatest support within 10 degrees of the edge: four histograms, so that neighbouring
-  // increments of one bin do not wait for each other.
+  // The line of greatest support within 10 degrees of the edge, in steps of one degree; ties go to the smaller angle.
   const size_t bins = static_cast<size_t>(e.window) + 2;
   const unsigned ubins = static_cast<unsigned>(bins);
   const size_t stride = bins + 1;
   h.hist.resize(4 * stride);
   int32_t *VKA_RESTRICT idx = h.idx.data();
-  int best_support = -1;
-  double best_cos = 1, best_sin = 0, best_offset = 0;
+  int32_t *VKA_RESTRICT h0 = h.hist.data();
+  int best_support = -1, best_deg = 0;
+  double best_offset = 0;
   const float shift = static_cast<float>(e.window * 0.5);
-  for (int step = 0; step < 21; ++step) {
-    const int deg = (step + 1) / 2 * ((step & 1) ? 1 : -1);
-    const double a = deg * 0.017453292519943295, ca = std::cos(a), sa = std::sin(a);
-    const double nx = e.uy * ca + e.ux * sa, ny = -(e.ux * ca - e.uy * sa);
-    const float fnx = static_cast<float>(nx * 0.5), fny = static_cast<float>(ny * 0.5);
+  constexpr double kDegree = 0.017453292519943295;
+  // Leaves the points per 2-unit bin of distance from the edge, turned by deg, in h0[0..bins).
+  const auto vote = [&](int deg) {
+    const double ca = std::cos(deg * kDegree), sa = std::sin(deg * kDegree);
+    const float fnx = static_cast<float>((e.uy * ca + e.ux * sa) * 0.5), fny = static_cast<float>(-(e.ux * ca - e.uy * sa) * 0.5);
     for (int j = 0; j < static_cast<int>(count); ++j) {
       const int b = static_cast<int>(nearx[j] * fnx + neary[j] * fny + shift);
       const int in_range = static_cast<int>(static_cast<unsigned>(b) < ubins);
       idx[j] = (b & -in_range) | (static_cast<int>(bins) & ~-in_range);
     }
+    // Four histograms, so that neighbouring increments of one bin do not wait for each other.
     std::fill(h.hist.begin(), h.hist.end(), 0);
-    int32_t *h0 = h.hist.data(), *h1 = h0 + stride, *h2 = h1 + stride, *h3 = h2 + stride;
+    int32_t *h1 = h0 + stride, *h2 = h1 + stride, *h3 = h2 + stride;
     size_t j = 0;
     for (; j + 4 <= count; j += 4) {
       ++h0[idx[j]];
@@ -730,16 +757,38 @@ bool FitHullSide(const Points &p, size_t n, int32_t blob_x0, int32_t blob_y0, co
       ++h3[idx[j + 3]];
     }
     for (; j < count; ++j) ++h0[idx[j]];
+    for (size_t b = 0; b <= bins; ++b) h0[b] += h1[b] + h2[b] + h3[b];
     for (size_t b = 0; b + 1 < bins; ++b) {
-      const int support = (h0[b] + h1[b] + h2[b] + h3[b]) + (h0[b + 1] + h1[b + 1] + h2[b + 1] + h3[b + 1]);
-      if (support > best_support) {
-        best_support = support;
-        best_cos = ca;
-        best_sin = sa;
-        best_offset = static_cast<double>(b) * 2.0 - e.window + 2.0;
-      }
+      const int support = h0[b] + h0[b + 1];
+      if (support < best_support) continue;
+      const bool earlier = std::abs(deg) != std::abs(best_deg) ? std::abs(deg) < std::abs(best_deg) : deg > best_deg;
+      if (support == best_support && !earlier) continue;
+      best_support = support;
+      best_deg = deg;
+      best_offset = static_cast<double>(b) * 2.0 - e.window + 2.0;
     }
+  };
+  // A turn by one degree moves a point by at most `reach` bins, so two bins then hold no more than the points now in
+  // 2 + 2 * reach bins, or fewer with those that left the histogram.
+  const size_t reach = static_cast<size_t>(std::ceil((e.len + band + 0.2 * e.window) * kDegree * 0.5)) + 1;
+  const auto neighbour_limit = [&] {
+    const size_t span = std::min(2 + 2 * reach, bins);
+    int sum = 0, most = 0;
+    for (size_t b = 0; b < bins; ++b) {
+      sum += h0[b] - (b >= span ? h0[b - span] : 0);
+      most = std::max(most, sum);
+    }
+    return most + h0[bins];
+  };
+  for (const int deg : {0, 1, -1}) vote(deg);
+  // The other angles in groups of three: the middle one tells whether the two beside it can win.
+  for (const int middle : {3, -3, 6, -6, 9, -9}) {
+    vote(middle);
+    if (neighbour_limit() < best_support) continue;
+    vote(middle - 1);
+    vote(middle + 1);
   }
+  const double best_cos = std::cos(best_deg * kDegree), best_sin = std::sin(best_deg * kDegree);
 
   // The points within the band of the winning line, as a weight array for the masked moments.
   const float nxf = static_cast<float>(e.uy * best_cos + e.ux * best_sin);
@@ -747,43 +796,15 @@ bool FitHullSide(const Points &p, size_t n, int32_t blob_x0, int32_t blob_y0, co
   const float offf = static_cast<float>(best_offset);
   int32_t *VKA_RESTRICT wm = h.wm.data();
   int32_t inside = 0;
-  {
-    size_t i = 0;
-#if VKA_HAVE_SSE2
-    if (simd) {
-      const __m128i opx = _mm_set1_epi32(e.p0x), opy = _mm_set1_epi32(e.p0y);
-      const __m128 vux = _mm_set1_ps(ux), vuy = _mm_set1_ps(uy), vnx = _mm_set1_ps(nxf), vny = _mm_set1_ps(nyf),
-                   voff = _mm_set1_ps(offf), vband = _mm_set1_ps(fband), vlo = _mm_set1_ps(lo), vhi = _mm_set1_ps(hi),
-                   vabs = _mm_castsi128_ps(_mm_set1_epi32(0x7FFFFFFF));
-      __m128i vin = _mm_setzero_si128();
-      for (; i + 4 <= n; i += 4) {
-        const __m128 dx = LoadF(p.x + i, opx), dy = LoadF(p.y + i, opy);
-        const __m128 along = _mm_add_ps(_mm_mul_ps(dx, vux), _mm_mul_ps(dy, vuy));
-        const __m128 dist = _mm_sub_ps(_mm_add_ps(_mm_mul_ps(dx, vnx), _mm_mul_ps(dy, vny)), voff);
-        const __m128i keep = _mm_castps_si128(_mm_and_ps(
-            _mm_and_ps(_mm_cmple_ps(_mm_and_ps(dist, vabs), vband), _mm_cmpge_ps(along, vlo)), _mm_cmple_ps(along, vhi)));
-        _mm_storeu_si128(reinterpret_cast<__m128i *>(wm + i),
-                         _mm_and_si128(_mm_loadu_si128(reinterpret_cast<const __m128i *>(p.w + i)), keep));
-        vin = _mm_sub_epi32(vin, keep);
-      }
-      int32_t t[4];
-      _mm_storeu_si128(reinterpret_cast<__m128i *>(t), vin);
-      inside = t[0] + t[1] + t[2] + t[3];
-    }
-#endif
-    for (; i < n; ++i) {
-      const float dx = static_cast<float>(p.x[i] - e.p0x), dy = static_cast<float>(p.y[i] - e.p0y);
-      const float along = dx * ux + dy * uy;
-      const int32_t keep = static_cast<int32_t>(std::fabs(dx * nxf + dy * nyf - offf) <= fband) &
-                           static_cast<int32_t>(along >= lo) & static_cast<int32_t>(along <= hi);
-      wm[i] = p.w[i] & -keep;
-      inside += keep;
-    }
+  for (int i = 0; i < static_cast<int>(count); ++i) {
+    const int32_t keep = static_cast<int32_t>(std::fabs(nearx[i] * nxf + neary[i] * nyf - offf) <= fband);
+    wm[i] = pw[i] & -keep;
+    inside += keep;
   }
   if (inside < 6) return false;
-  const Points masked{p.x, p.y, wm};
-  *out = simd ? SegmentMomentsAbout(masked, 0, n, 0, 0, e.p0x, e.p0y, blob_x0, blob_y0)
-              : SegmentMomentsAboutScalar(masked, 0, n, 0, 0, e.p0x, e.p0y, blob_x0, blob_y0);
+  const Points masked{px, py, wm};
+  *out = simd ? SegmentMomentsAbout(masked, 0, count, 0, 0, e.p0x, e.p0y, blob_x0, blob_y0)
+              : SegmentMomentsAboutScalar(masked, 0, count, 0, 0, e.p0x, e.p0y, blob_x0, blob_y0);
   out->N = static_cast<float>(inside);
   return true;
 }
@@ -831,6 +852,25 @@ bool HasOutliers(const Points &p, size_t n, const double corners[4][2], double t
         }
         block += 4 - Popcount4(_mm_movemask_ps(hit));
       }
+    }
+#elif VKA_HAVE_NEON
+    if (simd) {
+      const float32x4_t vlimit = vdupq_n_f32(limit), one = vdupq_n_f32(1.0f), half = vdupq_n_f32(0.5f);
+      uint32x4_t hits = vdupq_n_u32(0);
+      const size_t first = i;
+      for (; i + 4 <= stop; i += 4) {
+        const float32x4_t x = vcvtq_f32_s32(vld1q_s32(p.x + i)), y = vcvtq_f32_s32(vld1q_s32(p.y + i));
+        uint32x4_t hit = vdupq_n_u32(0);
+        for (int s = 0; s < 4; ++s) {
+          const float32x4_t ex = vsubq_f32(x, vdupq_n_f32(cx[s])), ey = vsubq_f32(y, vdupq_n_f32(cy[s]));
+          const float32x4_t raw = vmulq_n_f32(vaddq_f32(vmulq_n_f32(ex, dx[s]), vmulq_n_f32(ey, dy[s])), il[s]);
+          const float32x4_t t = vmulq_f32(half, vaddq_f32(vsubq_f32(vabsq_f32(raw), vabsq_f32(vsubq_f32(raw, one))), one));
+          const float32x4_t rx = vsubq_f32(ex, vmulq_n_f32(t, dx[s])), ry = vsubq_f32(ey, vmulq_n_f32(t, dy[s]));
+          hit = vorrq_u32(hit, vcleq_f32(vaddq_f32(vmulq_f32(rx, rx), vmulq_f32(ry, ry)), vlimit));
+        }
+        hits = vsubq_u32(hits, hit);
+      }
+      block += static_cast<int>(i - first) - static_cast<int>(vaddvq_u32(hits));
     }
 #endif
     {

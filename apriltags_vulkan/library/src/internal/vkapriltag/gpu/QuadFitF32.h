@@ -59,7 +59,7 @@ struct HullEdge {
 
 // Buffers of the hull side fit.
 struct HullScratch {
-  std::vector<int32_t> mask, wm, idx, hist;
+  std::vector<int32_t> px, py, pw, wm, idx, hist;
   std::vector<float> nx, ny;
 };
 

@@ -67,7 +67,7 @@ throws otherwise); a 4x4 block grid on the decimated frame; one pixel of the dec
 | 6 | Boundary points | `blob_diff(_u8)`; `blob_diff_runs` with the bit masks | Up to 4 boundary points per interior pixel (E, SE, S, SW) between a black and a white pixel whose blobs are at least `min_cluster_pixels` large, appended to one compacted buffer with an atomic counter; each point carries the two region roots (rep0, rep1) |
 | 7 | Group | `hash_group` | An open-addressing hash table on the (rep0, rep1) pair gives each distinct pair a dense id |
 | 8 | Extents | `reduce_extents_hash_subgroup` (discrete with subgroup ballot, arithmetic and shuffle) or `reduce_extents_hash_atomic64_x4` or `reduce_extents_hash_x4` | Per pair: bounding box, point count, gradient moments |
-| 9 | Select | `select_blobs` | Keeps pairs whose size, bounding-box aspect (`aspect_max` 8), fill ratio (0.5 to 2.5) and border polarity fit a tag, and whose sums fit a closed outline (`OutlineTest`; off with `hull_quad` and `small_tag_rescue`); at most `max_blobs` survive |
+| 9 | Select | `select_blobs` | Keeps pairs whose size, bounding-box aspect (`aspect_max` 8), fill ratio (0.5 to 2.5) and border polarity fit a tag, and whose sums fit a closed outline (`OutlineTest`; off with `small_tag_rescue`); at most `max_blobs` survive |
 | 10 | Offsets | `scan_blob_counts` (not run with the lean tail's bit 2: `select_blobs` writes the offsets) | Prefix sum of the selected blobs' point counts, and the sort's indirect arguments |
 | 11 | Scatter | `scatter_index_points` | Each surviving point goes to the next free slot of its blob's contiguous range |
 | 12 | Sort | `sort_points_local`: up to 256 points ranked in one pass. Integrated GPUs sort larger blobs in the same dispatch by counting: one workgroup per blob counts points per angle bin (a power of two of bins, at most the point count), places them, then ranks each within its bin. Other GPUs sort blobs up to `local_sort_split` = 1024 points whole in shared memory and larger ones with `sort_points_large`, runs then merge. Both up to `kLargeSortCap` = 65,536 points | Order each blob's points by angle around its centre and write the 8-byte `RawLineFitPoint` records (x2, y2 in doubled decimated coordinates, gradient weight W, blob index); a blob over the cap is written unsorted and counted in `DetectProfile::oversized_sort_blobs` |
@@ -214,9 +214,10 @@ scheduling.
   (at least `0.95 * max(3, tag_width / decimation)^2`), convexity and winding (`cos_critical_rad` 0.98), and scales the corners
   to full resolution.
 - **Hull quad (opt-in `hull_quad` / `HULL_QUAD`).** For a blob with no valid quad, or whose quad leaves more than 2% of its
-  points farther than 2 decimated pixels from every side, and of at least 20 decimated pixels, `FitQuadHull` runs: convex hull,
-  Douglas-Peucker, the four long edges, then per side the line of greatest support. At most 6 such fits run per frame
-  (`kMaxHullAttempts`, the largest blobs first, in a second parallel pass). It exists for tags with a partly covered border.
+  points farther than 2 decimated pixels from every side, and that passes `WorthHullFit` (points, extent of at least 20 decimated
+  pixels, aspect), `FindHullEdges` takes the convex hull, Douglas-Peucker and the four long edges; then `FitJobSide` finds per side
+  the line of greatest support. At most 6 blobs are tried per frame (`kMaxHullAttempts`, the largest first); the edges are found in
+  one parallel pass over the blobs and the lines in another over all their sides. It exists for tags with a partly covered border.
 - **Small-tag rescue (opt-in `small_tag_rescue` / `SMALL_RESCUE`, decimation above 1).** The GPU lowers `min_cluster_pixels`
   to 8 and the contrast floor to at least 8; `QuadDecode` turns blobs with no quad, a mean gradient of at least 60 and a
   box up to 40 px into `DetectedQuad::coarse` boxes (merged within 8 px, at most 64, dropped if inside a fitted quad), scores
