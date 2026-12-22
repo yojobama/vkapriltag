@@ -50,6 +50,9 @@ changes (sections such as 8ac or 8bb cited below) are in
 - **Fewer candidate blobs reach the sort and the quad fit**: blobs whose gradients or point count do not fit a closed outline are rejected on the
   GPU. Orange Pi 5 Plus, total per frame: 0.5 to 3% less. The detections are the same on the test corpus. Not applied with `hull_quad` or
   `small_tag_rescue`.
+- **Faster `polish`**: the fit works on four pixels at a time and in small blocks. Orange Pi 5 Plus, added time per frame: 1.5 to 1.9 times less
+  in most scenarios, 1.2 to 1.3 times on defocus blur and 1.1 times on a single large tag. The same tags are found and the corner errors are
+  unchanged.
 - **Faster corner refinement with clipped exposure**: Orange Pi 5 Plus, total per frame: 3 to 7% less on images with about a hundred clipped tags.
 
 ### Added

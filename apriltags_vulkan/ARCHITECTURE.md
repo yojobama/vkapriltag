@@ -274,6 +274,11 @@ axis, fitted black, white and outside levels, clipping, optional motion blur seg
 system, in float. The working set is capped (`POLISH_N`, 8000 pixels); a larger tag keeps its profile fit unless it is
 blurred or clipped. It runs after decode on decoded tags only. Knobs: the `APRILTAG_VK_POLISH_*` variables.
 
+The inner loops use a four-lane vector type `V4` (SSE2, AArch64 NEON or plain C++). `BuildFit` clips each image row to the tag and
+puts first the "plain" pixels, whose window holds at most one cell boundary per axis; `PlainModel` evaluates those four at a time.
+`ModelPass` handles larger windows and motion blur (four taps at a time). `Evaluate` works in blocks of 128 pixels, so that the
+model, the weights and the normal equations of a block stay in the L1 cache.
+
 ### 6.5 Decode, families and reconcile (`OwnDecode.cpp`, `Family.cpp`)
 
 `own::Decoder` samples a quad against every family of its border polarity: a homography solved by Gaussian elimination, a
