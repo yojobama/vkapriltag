@@ -5,6 +5,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -19,7 +22,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -38,6 +42,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 1
 box_decimate 0
@@ -52,7 +59,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -71,6 +79,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -85,7 +96,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -104,6 +116,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -118,7 +133,8 @@ predicated_compress 0
 uf_init_scan 0
 count_runs 0
 sparse 0
-merge_flag_mode 1
+init_one_subgroup 0
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -137,6 +153,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -151,7 +170,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -170,6 +190,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -184,7 +207,8 @@ predicated_compress 0
 uf_init_scan 0
 count_runs 0
 sparse 0
-merge_flag_mode 1
+init_one_subgroup 0
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -203,6 +227,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 0
 alias_decimated 0
 box_decimate 1
@@ -217,7 +244,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 0
-merge_flag_mode 1
+init_one_subgroup 0
+merge_flag_mode 2
 merge_x4 0
 merge_band 0
 subgroup 0
@@ -236,6 +264,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -250,7 +281,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -269,6 +301,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 0
@@ -283,7 +318,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -302,6 +338,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -316,7 +355,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -335,6 +375,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -349,7 +392,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -368,6 +412,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -382,7 +429,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 0
-merge_flag_mode 1
+init_one_subgroup 0
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -401,6 +449,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -415,7 +466,8 @@ predicated_compress 0
 uf_init_scan 0
 count_runs 0
 sparse 0
-merge_flag_mode 1
+init_one_subgroup 0
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -434,6 +486,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -448,6 +503,7 @@ predicated_compress 0
 uf_init_scan 0
 count_runs 0
 sparse 0
+init_one_subgroup 0
 merge_flag_mode 1
 merge_x4 1
 merge_band 0
@@ -467,6 +523,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -481,7 +540,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 0
-merge_flag_mode 1
+init_one_subgroup 0
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -500,6 +560,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -514,7 +577,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -533,6 +597,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -547,7 +614,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 16
 subgroup 0
@@ -566,6 +634,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -580,7 +651,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -599,6 +671,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -613,7 +688,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -632,6 +708,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -646,7 +725,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -665,6 +745,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -679,7 +762,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -698,6 +782,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -712,7 +799,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -731,6 +819,9 @@ scan_wg 1024
 local_sort_cap 128
 local_sort_split 512
 sort_rank_all 256
+sort_short_run 512
+sort_short_run_cap 0
+sort_short_run_blobs 0
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -745,7 +836,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0
@@ -764,6 +856,9 @@ scan_wg 1024
 local_sort_cap 256
 local_sort_split 1024
 sort_rank_all 256
+sort_short_run 256
+sort_short_run_cap 4096
+sort_short_run_blobs 64
 u8 1
 alias_decimated 0
 box_decimate 1
@@ -778,7 +873,8 @@ predicated_compress 0
 uf_init_scan 1
 count_runs 1
 sparse 1
-merge_flag_mode 1
+init_one_subgroup 1
+merge_flag_mode 2
 merge_x4 1
 merge_band 0
 subgroup 0

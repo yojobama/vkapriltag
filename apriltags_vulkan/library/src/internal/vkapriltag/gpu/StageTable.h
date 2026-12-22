@@ -19,7 +19,6 @@ enum class Stage : uint8_t {
   kBlockMinmaxDecimate,
   kThresholdBlock,
   kNoiseFloor,
-  kCellArgs,
   kUfInit,
   kUfInitScan,
   kUfCountRuns,

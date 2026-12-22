@@ -69,6 +69,7 @@ bool doUnion(uint a, uint b) {
 // How the per-pixel "merged" result becomes the global changed_flag write.
 //   0 = shared-memory aggregation: one atomicOr per workgroup.
 //   1 = read-guarded global atomicOr per pixel, with no shared memory or barriers.
+//   2 = not written, for frames that never read the flag.
 // Set by GpuDetector::CreatePipelines from ctx_.caps().unified_memory.
 layout(constant_id = 3) const uint kMergeFlagMode = 0u;
 // Non-zero: workgroups are dispatched over the listed cells, four (one per row) of 64 pixels each
@@ -153,7 +154,7 @@ void main() {
     if (gl_LocalInvocationID.x == 0u && wg_changed != 0u) {
       atomicOr(changed_flag, 1u);
     }
-  } else if (merged && changed_flag == 0u) {
+  } else if (kMergeFlagMode == 1u && merged && changed_flag == 0u) {
     atomicOr(changed_flag, 1u);
   }
 }

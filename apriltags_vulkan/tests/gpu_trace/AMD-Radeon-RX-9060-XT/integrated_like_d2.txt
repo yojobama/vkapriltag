@@ -4,7 +4,7 @@ fill offset=0 bytes=4
 fill offset=12 bytes=4
 fill offset=0 bytes=4
 fill offset=0 bytes=1200
-fill offset=0 bytes=4
+fill offset=0 bytes=12
 fill offset=0 bytes=262144
 fill offset=0 bytes=8192
 fill offset=0 bytes=4
@@ -17,8 +17,6 @@ barrier compute
 dispatch noise_floor grid=1,1,1 push=12:a57e898b0a7b6fc8
 barrier compute
 dispatch threshold_block_u8 grid=5,4,1 push=20:3c54843bb719ca21
-barrier compute
-dispatch cell_args grid=1,1,1 push=0:14650fb0739d0383
 barrier compute
 barrier indirect
 dispatch_indirect uf_init_scan_u8 offset=0 push=12:76bf58ff807e9fa0
@@ -48,8 +46,6 @@ copy bytes=4 src_offset=0 dst_offset=12
 copy bytes=4 src_offset=0 dst_offset=8
 barrier indirect
 dispatch_indirect sort_points_local_u8 offset=12 push=20:3a9f1cb37d46e4f5
-barrier compute
-barrier indirect
 dispatch_indirect sort_points_large_u8 offset=0 push=20:3a9f1cb37d46e4f5
 barrier compute
 dispatch_indirect sort_points_large_u8 offset=12 push=20:3a9f1cb37d46e4f5

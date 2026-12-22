@@ -21,6 +21,11 @@ struct PipelinePlan {
   uint32_t local_sort_cap = 0;
   uint32_t local_sort_split = 0;
   uint32_t sort_rank_all = 256u;
+  // The first sort_short_run_blobs selected blobs of up to sort_short_run_cap points sort in runs of
+  // sort_short_run points, the others in runs of local_sort_split.
+  uint32_t sort_short_run = 0;
+  uint32_t sort_short_run_cap = 0;
+  uint32_t sort_short_run_blobs = 0;
 
   // Shader family and decimation.
   bool u8 = false;
@@ -39,6 +44,7 @@ struct PipelinePlan {
   bool uf_init_scan = false;
   bool count_runs = false;
   bool sparse = false;
+  bool init_one_subgroup = false;  // uf_init_scan's workgroup is one subgroup: no shared memory or barrier
   uint32_t merge_flag_mode = 0;
   bool merge_x4 = false;
   uint32_t merge_band = 0;

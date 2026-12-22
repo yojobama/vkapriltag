@@ -79,6 +79,7 @@ int main(int argc, char **argv) {
   config.height = static_cast<uint32_t>(frame.height);
   config.decimation = decimation;
 
+  config.keepalive_ms = 0;  // its thread submits at any time, which the trace would record
   apriltag_vulkan::GpuDetector detector(ctx, config);
   apriltag_vulkan::vk::DispatchTrace::Start();
   detector.Detect(frame.grey.data());

@@ -15,6 +15,8 @@ layout(constant_id = 3) const uint kPieceLengths = 0u;
 // Non-zero: workgroups are dispatched over the listed cells, four (one per row) of 16 threads each
 // (cell_list.glsl), so the segment is the cell's 64 pixels.
 layout(constant_id = 4) const uint kSparse = 0u;
+// Non-zero: a workgroup is expected to be one subgroup, so the scan needs no shared memory or barrier.
+layout(constant_id = 5) const uint kOneSubgroup = 0u;
 
 layout(std430, binding = 0) writeonly buffer Parent { uint parent[]; };
 // Binding 0 viewed as 4-pixel groups, for rows whose start is a multiple of 4.
@@ -75,11 +77,20 @@ void main() {
 
   // Every invocation reaches the scan and the barrier.
   uint before = subgroupExclusiveMax(last);
-  uint incl = subgroupInclusiveMax(last);
-  if (gl_SubgroupInvocationID == gl_SubgroupSize - 1u) sg_last[gl_SubgroupID] = incl;
-  memoryBarrierShared();
-  barrier();
-  for (uint s = 0u; s < gl_SubgroupID; ++s) before = max(before, sg_last[s]);
+  if (kOneSubgroup == 0u) {
+    uint incl = subgroupInclusiveMax(last);
+    if (gl_SubgroupInvocationID == gl_SubgroupSize - 1u) sg_last[gl_SubgroupID] = incl;
+    memoryBarrierShared();
+    barrier();
+    for (uint s = 0u; s < gl_SubgroupID; ++s) before = max(before, sg_last[s]);
+  } else if (gl_NumSubgroups > 1u && in_row) {
+    // The driver split the workgroup: finds the last run start before this thread by walking left.
+    before = 0u;
+    for (uint x = x0; x > seg_first && before == 0u; --x) {
+      uint c = uint(THRESHOLDED_AT(row + x - 1u));
+      if (c == 127u || x == 1u || uint(THRESHOLDED_AT(row + x - 2u)) != c) before = x;
+    }
+  }
   if (!in_row) return;
 
   // Pixel 0 of a row always starts a run, so seg_left is used only for segments after the first.

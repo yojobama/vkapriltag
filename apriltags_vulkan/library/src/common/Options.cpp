@@ -96,7 +96,7 @@ const OptionDescriptor kTable[] = {
      "Labelling iterations issued per convergence check; must be positive."},
     {"APRILTAG_VK_SORT_WG", T::kInt, "device maximum (256 integrated, 1024 other)", C::kTuning, P::kEnvOnly, "",
      "Workgroup size of the point sort."},
-    {"APRILTAG_VK_SORT_SPLIT", T::kInt, "1024 (bounded by shared memory)", C::kTuning, P::kEnvOnly, "",
+    {"APRILTAG_VK_SORT_SPLIT", T::kInt, "1024 (bounded by shared memory); integrated also 256 for the first 64 blobs of up to 4096 points", C::kTuning, P::kEnvOnly, "",
      "Blobs above this many points are sorted in runs of this length (power of two)."},
     {"APRILTAG_VK_SORT_RANK_ALL", T::kInt, "256", C::kTuning, P::kEnvOnly, "",
      "Blobs of at most this many points are sorted by ranking every key; 0 disables."},

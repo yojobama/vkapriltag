@@ -62,7 +62,7 @@ throws otherwise); a 4x4 block grid on the decimated frame; one pixel of the dec
 | 1 | Decimate | `decimate_box(_dot)_u8` (default, decimation above 1), `decimate_u8` (copy a block's top-left pixel, `box_decimate` off), none at decimation 1 with 8-bit storage (the grey buffer is read in place: `alias_decimated_`) | Reduce the frame by the decimation; box decimation averages each block (the dot variant sums a row with one integer dot product on devices that have it) |
 | 2 | Block min and max | `block_minmax_u8` (or `block_minmax_decimate_u8`, which also decimates, when box decimation is off) | Min and max of each 4x4 block of the decimated frame |
 | 3 | Noise floor | `noise_floor` (one workgroup) | Median block range times `adaptive_floor_scale` (2.0) gives the frame's contrast floor, at least `min_white_black_diff` (5) |
-| 4 | Threshold | `threshold_block_u8` (fused block filter plus threshold), or `block_filter` and `threshold` without 8-bit storage | 3x3 min/max over blocks, then each pixel becomes 0, 255 or 127 (ambiguous); with sparse labelling it also lists the 64 x 4 pixel cells that hold contrast; `cell_args` then writes the indirect arguments |
+| 4 | Threshold | `threshold_block_u8` (fused block filter plus threshold), or `block_filter` and `threshold` without 8-bit storage | 3x3 min/max over blocks, then each pixel becomes 0, 255 or 127 (ambiguous); with sparse labelling it also lists the 64 x 4 pixel cells that hold contrast and adds up the indirect arguments of the passes over them |
 | 5 | Labelling | `uf_init_scan` (each pixel points at its run start), `uf_merge` (one pass; `uf_merge_x4_u8` on integrated GPUs), then `uf_count_runs` (integrated) or `uf_compress_count` (discrete) | Union-find over the thresholded image; blob sizes are counted here, capped at `min_cluster_pixels` |
 | 6 | Boundary points | `blob_diff(_u8)` | Up to 4 boundary points per interior pixel (E, SE, S, SW) between a black and a white pixel whose blobs are at least `min_cluster_pixels` large, appended to one compacted buffer with an atomic counter; each point carries the two region roots (rep0, rep1) |
 | 7 | Group | `hash_group` | An open-addressing hash table on the (rep0, rep1) pair gives each distinct pair a dense id |
@@ -70,7 +70,7 @@ throws otherwise); a 4x4 block grid on the decimated frame; one pixel of the dec
 | 9 | Select | `select_blobs` | Keeps pairs whose size, bounding-box aspect (`aspect_max` 8), fill ratio (0.5 to 2.5) and border polarity fit a tag; at most `max_blobs` survive |
 | 10 | Offsets | `scan_blob_counts` (not run with the lean tail's bit 2: `select_blobs` writes the offsets) | Prefix sum of the selected blobs' point counts, and the sort's indirect arguments |
 | 11 | Scatter | `scatter_index_points` | Each surviving point goes to the next free slot of its blob's contiguous range |
-| 12 | Sort | `sort_points_local` (blobs up to `local_sort_split_` = 1024 points, whole, in shared memory; up to 256 points ranked in one pass), `sort_points_large` runs then merge (larger blobs, up to `kLargeSortCap` = 65,536 points) | Order each blob's points by angle around its centre and write the 8-byte `RawLineFitPoint` records (x2, y2 in doubled decimated coordinates, gradient weight W, blob index); a blob over the cap is written unsorted and counted in `DetectProfile::oversized_sort_blobs` |
+| 12 | Sort | `sort_points_local` (blobs up to `local_sort_split_` = 1024 points, whole, in shared memory; up to 256 points ranked in one pass), `sort_points_large` runs then merge (larger blobs, and on integrated GPUs those above 256 points among the first 64, see `sort_runs.glsl`; up to `kLargeSortCap` = 65,536 points) | Order each blob's points by angle around its centre and write the 8-byte `RawLineFitPoint` records (x2, y2 in doubled decimated coordinates, gradient weight W, blob index); a blob over the cap is written unsorted and counted in `DetectProfile::oversized_sort_blobs` |
 | 13 | Host read | none | `HostReadBarrier`; the host reads `last_line_fit_points` and `last_selected_extents` from host-cached memory |
 
 `uf_final` (a separate blob-size pass) exists but the default frame does not run it: blob sizes are counted inside stage 5
@@ -85,10 +85,10 @@ Counted from `RecordFrameHead` and `RecordFusedTail` for the default configurati
 | Device class | Dispatches | Composition |
 | --- | --- | --- |
 | Discrete (RX 9060 XT) | 19 | threshold 4 (decimate, block min/max, noise floor, threshold), labelling 4 (`uf_init_scan`, `uf_merge` twice for the banded merge, `uf_compress_count`), argument builders 2 (`build_indirect_args` twice), then boundary, hash, extents, select, scan, scatter and three sorts (9) |
-| Integrated (Mali-G610) | 16 | threshold 5 (adds `cell_args`), labelling 3 (`uf_init_scan`, one indirect `uf_merge`, `uf_count_runs`), then boundary, hash, extents, select, scatter and three sorts (8; the lean tail drops both argument builders and the scan) |
+| Integrated (Mali-G610) | 15 | threshold 4, labelling 3 (`uf_init_scan`, one indirect `uf_merge`, `uf_count_runs`), then boundary, hash, extents, select, scatter and three sorts (8; the lean tail drops both argument builders and the scan) |
 
-At decimation 1 with 8-bit storage the decimate dispatch disappears (18 and 15). The three sort dispatches always
-exist; the large-blob ones are indirect and run zero groups when no blob exceeds 1024 points.
+At decimation 1 with 8-bit storage the decimate dispatch disappears (18 and 14). The three sort dispatches always
+exist; the large-blob ones are indirect and run zero groups when no blob needs more than one run.
 
 ### 3.3 Submit structure
 

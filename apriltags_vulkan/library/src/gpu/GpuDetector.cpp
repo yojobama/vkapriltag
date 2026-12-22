@@ -213,7 +213,8 @@ GpuDetector::GpuDetector(vk::Context &ctx, vk::Lane &lane, vk::Lane *transfer_la
       static_cast<uint32_t>(std::min<uint64_t>(config_.max_raw_blobs, max_groups * plan_.wg1d.x));
   // The large-blob sort launches up to one workgroup per run or per workgroup of points, plus one
   // per listed blob for the remainders; half the limit each.
-  const uint64_t sort_points_per_group = std::min(plan_.local_sort_split, plan_.local_sort_cap);
+  const uint64_t sort_points_per_group =
+      std::min({plan_.local_sort_split, plan_.sort_short_run, plan_.local_sort_cap});
   qbp_capacity_ = static_cast<uint32_t>(
       std::min<uint64_t>(qbp_capacity_, (max_groups / 2) * sort_points_per_group));
   ipoint_capacity_ = qbp_capacity_;
@@ -310,7 +311,7 @@ void GpuDetector::CreateBuffers() {
   minmax_filtered_buf_ = ssbo(VkDeviceSize(block_width_) * block_height_ * 4);
   contrast_floor_buf_ = ssbo(16);
   active_cells_buf_ = ssbo(VkDeviceSize((block_width_ + 15u) / 16u) * block_height_ * 4);
-  cell_list_buf_ = ssbo(VkDeviceSize(1 + (block_width_ + 15u) / 16u * block_height_) * 4);
+  cell_list_buf_ = ssbo(VkDeviceSize((block_width_ + 15u) / 16u * block_height_) * 4);
   thresholded_buf_ =
       ssbo(VkDeviceSize(decimated_width_) * decimated_height_ * decimated_bytes_per_pixel);
 
@@ -397,7 +398,7 @@ void GpuDetector::CreateBuffers() {
     blob_args_buf_ = std::move(b);
   }
   {
-    // The labelling passes' arguments over the listed cells (cell_args.comp).
+    // The labelling passes' arguments over the listed cells (threshold_block_u8.comp).
     vk::Buffer b(ctx_, 12, kSsboUsage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, vk::MemoryKind::DeviceLocal);
     device_bytes_ += b.size();
     cell_args_buf_ = std::move(b);
@@ -662,10 +663,7 @@ void GpuDetector::RecordThreshold(VkCommandBuffer cmd, const ImportedFrame *impo
       Pl(Stage::kNoiseFloor).DispatchRaw(cmd, 1, 1, 1, &floor_pc);
     }
     Pl(Stage::kThresholdBlock).Dispatch2D(cmd, block_width_, block_height_, &thresh_pc);
-    if (plan_.sparse) {
-      Pl(Stage::kCellArgs).DispatchRaw(cmd, 1, 1, 1, nullptr);
-      vk::ComputePipeline::IndirectDispatchBarrier(cmd);
-    }
+    if (plan_.sparse) vk::ComputePipeline::IndirectDispatchBarrier(cmd);
     return;
   }
   struct { uint32_t bw, bh; } blockdims_pc{block_width_, block_height_};
@@ -697,7 +695,7 @@ void GpuDetector::RecordFrameHead(VkCommandBuffer cmd, const ImportedFrame *impo
   uf_changed_buf_.FillZero(cmd);
   if (plan_.sparse) {
     active_cells_buf_.FillZero(cmd);
-    cell_list_buf_.FillZeroRange(cmd, 0, 4);
+    cell_args_buf_.FillZero(cmd);
   }
   // uf_init_scan writes every run piece's entry for uf_count_runs, so the fill is needed only without
   // it.
@@ -933,21 +931,24 @@ struct SortPc {
 
 }  // namespace
 
-// Sorts each blob's points by angle (sort_points_local_body.glsl); blobs above plan_.local_sort_split
-// points are sorted in runs by several workgroups, then merged in rounds of one thread per point.
+// Sorts each blob's points by angle (sort_points_local_body.glsl); large blobs
+// (sort_runs.glsl) are sorted in runs by several workgroups, then each point is placed by one thread.
 void GpuDetector::RecordSort(VkCommandBuffer cmd, uint32_t num_selected_blobs,
                              bool count_from_buffer) {
   using vk::BarrierKind;
   const SortPc pc{num_selected_blobs, count_from_buffer ? 1u : 0u, config_.max_blobs,
                   static_cast<int32_t>(decimated_width_), static_cast<int32_t>(decimated_height_)};
+  // With the lean offsets select_blobs has listed the blobs of more than one run, so their runs sort
+  // alongside the other blobs; otherwise the first pass lists them.
+  const bool listed = (plan_.lean_tail & 2u) != 0;
+  const BarrierKind local_barrier = listed ? BarrierKind::None : BarrierKind::Compute;
   if (count_from_buffer) {
-    Pl(Stage::kSortLocal).DispatchIndirect(cmd, blob_args_buf_.get(), 12, &pc,
-                                           BarrierKind::Compute);
+    Pl(Stage::kSortLocal).DispatchIndirect(cmd, blob_args_buf_.get(), 12, &pc, local_barrier);
   } else {
-    Pl(Stage::kSortLocal).DispatchRaw(cmd, num_selected_blobs, 1, 1, &pc, BarrierKind::Compute);
+    Pl(Stage::kSortLocal).DispatchRaw(cmd, num_selected_blobs, 1, 1, &pc, local_barrier);
   }
-  // Blobs above plan_.local_sort_split points: their runs, then one pass placing every point.
-  vk::ComputePipeline::IndirectDispatchBarrier(cmd);
+  if (!listed) vk::ComputePipeline::IndirectDispatchBarrier(cmd);
+  // Blobs of more than one run: their runs, then one pass placing every point.
   Pl(Stage::kSortLargeRuns).DispatchIndirect(cmd, large_sort_buf_.get(), 0, &pc, BarrierKind::Compute);
   Pl(Stage::kSortLargeMerge).DispatchIndirect(cmd, large_sort_buf_.get(), 12, &pc,
                                         BarrierKind::ComputeAndTransfer);
@@ -983,6 +984,7 @@ void GpuDetector::RecordTailRerun(VkCommandBuffer cmd) {
   raw_blob_counter_buf_.FillZero(cmd);
   hash_drop_counter_buf_.FillZero(cmd);
   oversized_sort_counter_buf_.FillZero(cmd);
+  large_sort_buf_.FillZeroRange(cmd, 0, 32);
   vk::ComputePipeline::Barrier(cmd, vk::BarrierKind::ComputeAndTransfer);
   RecordFusedTail(cmd, /*speculative=*/false);
 }
@@ -1390,7 +1392,7 @@ void GpuDetector::DetectUnfused(const uint8_t *gray_frame) {
   uf_changed_buf_.FillZero(cmd);
   if (plan_.sparse) {
     active_cells_buf_.FillZero(cmd);
-    cell_list_buf_.FillZeroRange(cmd, 0, 4);
+    cell_args_buf_.FillZero(cmd);
   }
   if (!plan_.count_runs) blob_size_buf_.FillZero(cmd);
   hash_owner_buf_.FillZero(cmd);

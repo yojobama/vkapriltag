@@ -59,6 +59,15 @@ PipelinePlan ResolvePlan(const vk::DeviceCaps &caps, const DetectorConfig &confi
     p.sort_rank_all = std::min(p.sort_rank_all, p.local_sort_split) & ~3u;
   }
 
+  // Short runs spread a large blob's sort over more workgroups. Not for very large blobs, whose merge visits
+  // every run, nor past the first blobs of a crowded frame, which fills the device anyway.
+  p.sort_short_run = p.local_sort_split;
+  if (integrated && !env.Has("APRILTAG_VK_SORT_SPLIT") && p.local_sort_split > 256u) {
+    p.sort_short_run = 256u;
+    p.sort_short_run_cap = 4096u;
+    p.sort_short_run_blobs = 64u;
+  }
+
   p.uf_verify = env.Bool("APRILTAG_VK_UF_VERIFY", false);
   p.predicated_compress = caps.has_conditional_rendering;
 
@@ -104,8 +113,12 @@ PipelinePlan ResolvePlan(const vk::DeviceCaps &caps, const DetectorConfig &confi
   const bool want_sparse = env.Bool("APRILTAG_VK_SPARSE", config.sparse_labelling);
   p.sparse = p.threshold_block && p.uf_init_scan && p.count_runs && want_sparse;
 
-  // Convergence-flag write mode: a read-guarded global atomic on unified memory, else shared-memory aggregation.
-  p.merge_flag_mode = caps.unified_memory ? 1u : 0u;
+  // 16 threads per sparse workgroup.
+  p.init_one_subgroup = p.sparse && caps.subgroup_size >= 16u;
+
+  // Convergence-flag write mode: none where no frame reads it, a read-guarded global atomic on unified memory,
+  // else shared-memory aggregation.
+  p.merge_flag_mode = integrated && !p.uf_verify ? 2u : caps.unified_memory ? 1u : 0u;
   // Four pixels per thread on integrated GPUs, with 8-bit storage and a width that is a multiple of 4.
   const bool merge_x4_possible = p.u8 && decimated_width % 4u == 0u;
   p.merge_x4 = merge_x4_possible && integrated;
@@ -164,6 +177,9 @@ std::string PipelinePlan::Describe() const {
   line("local_sort_cap", local_sort_cap);
   line("local_sort_split", local_sort_split);
   line("sort_rank_all", sort_rank_all);
+  line("sort_short_run", sort_short_run);
+  line("sort_short_run_cap", sort_short_run_cap);
+  line("sort_short_run_blobs", sort_short_run_blobs);
   line("u8", u8);
   line("alias_decimated", alias_decimated);
   line("box_decimate", box_decimate);
@@ -178,6 +194,7 @@ std::string PipelinePlan::Describe() const {
   line("uf_init_scan", uf_init_scan);
   line("count_runs", count_runs);
   line("sparse", sparse);
+  line("init_one_subgroup", init_one_subgroup);
   line("merge_flag_mode", merge_flag_mode);
   line("merge_x4", merge_x4);
   line("merge_band", merge_band);

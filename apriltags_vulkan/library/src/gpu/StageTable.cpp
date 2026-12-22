@@ -23,7 +23,9 @@ std::string SortShader(const Ctx &c, uint32_t mode) {
   return mode == 0 ? Pick(c, "sort_points_local", "sort_points_local_u8") : Pick(c, "sort_points_large", "sort_points_large_u8");
 }
 std::vector<uint32_t> SortSpec(const Ctx &c, uint32_t mode) {
-  return {c.plan.local_sort_split, kSortChunk, mode, kLargeSortCap, mode == 0u ? c.plan.sort_rank_all : 0u};
+  return {c.plan.local_sort_split, kSortChunk, mode, kLargeSortCap,
+          mode == 0u ? c.plan.sort_rank_all : 0u, c.plan.sort_short_run, c.plan.sort_short_run_cap,
+          (c.plan.lean_tail & 2u) != 0 ? 0u : 1u, c.plan.sort_short_run_blobs};
 }
 
 const std::vector<Buf> kSortBindings = {Buf::kSelectedExtents,   Buf::kBlobPointOffsets,     Buf::kIndexPoints,
@@ -52,21 +54,20 @@ const std::array<StageDesc, kNumStages> &Table() {
        [](const Ctx &c) { return std::vector<uint32_t>{c.config.decimation}; }},
       {Stage::kThresholdBlock, "threshold_block", [](const Ctx &c) { return c.plan.threshold_block; },
        [](const Ctx &) -> std::string { return "threshold_block_u8"; },
-       {Buf::kDecimatedView, Buf::kMinMaxUnfiltered, Buf::kThresholded, Buf::kContrastFloor, Buf::kActiveCells, Buf::kCellList},
+       {Buf::kDecimatedView, Buf::kMinMaxUnfiltered, Buf::kThresholded, Buf::kContrastFloor, Buf::kActiveCells, Buf::kCellList,
+        Buf::kCellArgs},
        20, Wg2d,
        [](const Ctx &c) { return std::vector<uint32_t>{c.plan.adaptive_floor ? 1u : 0u, c.plan.sparse ? 1u : 0u}; }},
       {Stage::kNoiseFloor, "noise_floor", [](const Ctx &c) { return c.plan.threshold_block && c.plan.adaptive_floor; },
        [](const Ctx &) -> std::string { return "noise_floor"; }, {Buf::kMinMaxUnfiltered, Buf::kContrastFloor}, 12, Wg1d,
        NoSpec},
-      {Stage::kCellArgs, "cell_args", [](const Ctx &c) { return c.plan.threshold_block && c.plan.sparse; },
-       [](const Ctx &) -> std::string { return "cell_args"; }, {Buf::kCellList, Buf::kCellArgs}, 0, Single, NoSpec},
       {Stage::kUfInit, "uf_init", Always, [](const Ctx &c) { return Pick(c, "uf_init", "uf_init_u8"); },
        {Buf::kParent, Buf::kThresholded}, 8, Wg2d, [](const Ctx &) { return std::vector<uint32_t>{kUfInitRun}; }},
       {Stage::kUfInitScan, "uf_init_scan", [](const Ctx &c) { return c.plan.uf_init_scan; },
        [](const Ctx &c) { return Pick(c, "uf_init_scan", "uf_init_scan_u8"); },
        {Buf::kParent, Buf::kThresholded, Buf::kBlobSize, Buf::kCellList}, 12,
        [](const Ctx &c) { return vk::WorkgroupSize{c.plan.sparse ? 16u : c.plan.wg1d.x, 1, 1}; },
-       [](const Ctx &c) { return std::vector<uint32_t>{c.plan.count_runs ? 1u : 0u, c.plan.sparse ? 1u : 0u}; }},
+       [](const Ctx &c) { return std::vector<uint32_t>{c.plan.count_runs ? 1u : 0u, c.plan.sparse ? 1u : 0u, c.plan.init_one_subgroup ? 1u : 0u}; }},
       {Stage::kUfCountRuns, "uf_count_runs", [](const Ctx &c) { return c.plan.count_runs; },
        [](const Ctx &c) { return Pick(c, "uf_count_runs", "uf_count_runs_u8"); },
        {Buf::kParent, Buf::kThresholded, Buf::kBlobSize, Buf::kCellList}, 16,
@@ -108,8 +109,13 @@ const std::array<StageDesc, kNumStages> &Table() {
        {Buf::kQbpCompacted, Buf::kPointSlot, Buf::kSlotDense, Buf::kExtents, Buf::kExtents, Buf::kQbpCounter}, 12, Wg1d, NoSpec},
       {Stage::kSelectBlobs, "select_blobs", Always, [](const Ctx &) -> std::string { return "select_blobs"; },
        {Buf::kExtents, Buf::kSelectedExtents, Buf::kSelectedCounter, Buf::kRemap, Buf::kRawBlobCounter,
-        Buf::kBlobPointOffsets, Buf::kPointsTotal, Buf::kBlobArgs},
-       44, Wg1d, [](const Ctx &c) { return std::vector<uint32_t>{(c.plan.lean_tail & 2u) != 0 ? 1u : 0u}; }},
+        Buf::kBlobPointOffsets, Buf::kPointsTotal, Buf::kBlobArgs, Buf::kLargeSort},
+       44, Wg1d,
+       [](const Ctx &c) {
+         return std::vector<uint32_t>{(c.plan.lean_tail & 2u) != 0 ? 1u : 0u, c.plan.local_sort_split, c.plan.sort_short_run,
+                                      c.plan.sort_short_run_cap, kLargeSortCap, c.plan.local_sort_cap,
+                                      c.plan.sort_short_run_blobs};
+       }},
       {Stage::kScanBlobCounts, "scan_blob_counts", Always, [](const Ctx &) -> std::string { return "scan_blob_counts"; },
        {Buf::kSelectedExtents, Buf::kSelectedCounter, Buf::kBlobPointOffsets, Buf::kBlobArgs}, 8,
        [](const Ctx &c) { return vk::WorkgroupSize{c.plan.scan_wg, 1, 1}; }, NoSpec},
