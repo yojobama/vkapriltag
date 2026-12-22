@@ -1,8 +1,10 @@
 #pragma once
 
-// Bilinear blend of many taps at once (internal, not installed). The scalar loop is the reference; the
-// SSE2 and NEON kernels blend four taps per step in the same operation order.
+// Bilinear samples along a line, and the steepest step in them (internal, not installed). The scalar loops are
+// the reference; the SSE2 and NEON kernels take four samples per step and agree with them to rounding.
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
@@ -18,74 +20,86 @@
 
 namespace apriltag_vulkan::geom {
 
-// out[m] = BilinearAt(im, xis[m], yis[m], fxs[m], fys[m]) for m in [0, n); every tap's 2x2 block must lie
-// inside the image.
+// out[m] = the bilinear sample at distance u0 + step * m along (nx, ny) from (x0, y0), in pixel-edge
+// coordinates, for m in [0, n). Returns false, with `out` unset, if either end lies outside the image.
 template <typename Img>
-inline void BlendTaps(const Img *im, const int *xis, const int *yis, const float *fxs, const float *fys, int n,
-                      float *out) {
-  int m = 0;
-#if defined(VKAPRILTAG_TAP_SSE2) || defined(VKAPRILTAG_TAP_NEON)
-  const uint8_t *data = im->data;
-  const ptrdiff_t stride = im->stride;
-  [[maybe_unused]] auto pair = [&](int k) {
-    const uint8_t *row0 = data + yis[k] * stride + xis[k];
-    uint16_t a, b;
-    std::memcpy(&a, row0, 2);
-    std::memcpy(&b, row0 + stride, 2);
-    return static_cast<uint32_t>(a) | (static_cast<uint32_t>(b) << 16);
+inline bool SampleLine(const Img *im, float x0, float y0, float u0, float step, float nx, float ny, int n, float *out) {
+  auto locate = [&](int m, int *xi, int *yi, float *fx, float *fy) {
+    TapAlong<float, false>(x0, y0, u0 + step * static_cast<float>(m), nx, ny, xi, yi, fx, fy);
+    return BlockInside(im, *xi, *yi);
   };
-#endif
-#if defined(VKAPRILTAG_TAP_SSE2)
-  const __m128i low = _mm_set1_epi32(0xFF);
-  const __m128 one = _mm_set1_ps(1.0f);
-  for (; m + 4 <= n; m += 4) {
-    const __m128i v = _mm_set_epi32(static_cast<int>(pair(m + 3)), static_cast<int>(pair(m + 2)),
-                                    static_cast<int>(pair(m + 1)), static_cast<int>(pair(m)));
-    const __m128 p00 = _mm_cvtepi32_ps(_mm_and_si128(v, low));
-    const __m128 p01 = _mm_cvtepi32_ps(_mm_and_si128(_mm_srli_epi32(v, 8), low));
-    const __m128 p10 = _mm_cvtepi32_ps(_mm_and_si128(_mm_srli_epi32(v, 16), low));
-    const __m128 p11 = _mm_cvtepi32_ps(_mm_srli_epi32(v, 24));
-    const __m128 fx = _mm_loadu_ps(fxs + m), fy = _mm_loadu_ps(fys + m);
-    const __m128 gx = _mm_sub_ps(one, fx), gy = _mm_sub_ps(one, fy);
-    __m128 acc = _mm_mul_ps(_mm_mul_ps(gx, gy), p00);
-    acc = _mm_add_ps(acc, _mm_mul_ps(_mm_mul_ps(fx, gy), p01));
-    acc = _mm_add_ps(acc, _mm_mul_ps(_mm_mul_ps(gx, fy), p10));
-    acc = _mm_add_ps(acc, _mm_mul_ps(_mm_mul_ps(fx, fy), p11));
-    _mm_storeu_ps(out + m, acc);
-  }
-#elif defined(VKAPRILTAG_TAP_NEON)
-  const uint32x4_t low = vdupq_n_u32(0xFF);
-  const float32x4_t one = vdupq_n_f32(1.0f);
-  for (; m + 4 <= n; m += 4) {
-    int32_t off[4];
-    vst1q_s32(off, vmlaq_n_s32(vld1q_s32(xis + m), vld1q_s32(yis + m), im->stride));
-    uint32_t lanes[4];
-    for (int k = 0; k < 4; ++k) {
+  int xi, yi;
+  float fx, fy;
+  // The positions move along a line, so the first and last taps bound every tap's pixel.
+  if (!locate(0, &xi, &yi, &fx, &fy) || !locate(n - 1, &xi, &yi, &fx, &fy)) return false;
+#if defined(VKAPRILTAG_TAP_SSE2) || defined(VKAPRILTAG_TAP_NEON)
+  if (n >= 4) {
+    const uint8_t *data = im->data;
+    const ptrdiff_t stride = im->stride;
+    // The 2x2 block at offset `at`, its upper row in the low half.
+    auto block = [&](int32_t at) {
       uint16_t a, b;
-      std::memcpy(&a, data + off[k], 2);
-      std::memcpy(&b, data + off[k] + stride, 2);
-      lanes[k] = static_cast<uint32_t>(a) | (static_cast<uint32_t>(b) << 16);
+      std::memcpy(&a, data + at, 2);
+      std::memcpy(&b, data + at + stride, 2);
+      return static_cast<uint32_t>(a) | (static_cast<uint32_t>(b) << 16);
+    };
+    // Four taps per step; the last step starts at n - 4, as the taps do not depend on their neighbours.
+    for (int m = 0;; m = std::min(m + 4, n - 4)) {
+#if defined(VKAPRILTAG_TAP_SSE2)
+      const __m128 k = _mm_add_ps(_mm_set1_ps(static_cast<float>(m)), _mm_setr_ps(0.0f, 1.0f, 2.0f, 3.0f));
+      const __m128 u = _mm_add_ps(_mm_set1_ps(u0), _mm_mul_ps(_mm_set1_ps(step), k));
+      const __m128 half = _mm_set1_ps(0.5f);
+      const __m128 x = _mm_sub_ps(_mm_add_ps(_mm_set1_ps(x0), _mm_mul_ps(u, _mm_set1_ps(nx))), half);
+      const __m128 y = _mm_sub_ps(_mm_add_ps(_mm_set1_ps(y0), _mm_mul_ps(u, _mm_set1_ps(ny))), half);
+      __m128i xs = _mm_cvttps_epi32(x), ys = _mm_cvttps_epi32(y);
+      xs = _mm_add_epi32(xs, _mm_castps_si128(_mm_cmplt_ps(x, _mm_cvtepi32_ps(xs))));
+      ys = _mm_add_epi32(ys, _mm_castps_si128(_mm_cmplt_ps(y, _mm_cvtepi32_ps(ys))));
+      const __m128 wx = _mm_sub_ps(x, _mm_cvtepi32_ps(xs)), wy = _mm_sub_ps(y, _mm_cvtepi32_ps(ys));
+      int32_t xl[4], yl[4];
+      _mm_storeu_si128(reinterpret_cast<__m128i *>(xl), xs);
+      _mm_storeu_si128(reinterpret_cast<__m128i *>(yl), ys);
+      auto at = [&](int l) { return static_cast<int>(block(static_cast<int32_t>(yl[l] * stride + xl[l]))); };
+      const __m128i v = _mm_set_epi32(at(3), at(2), at(1), at(0)), low = _mm_set1_epi32(0xFF);
+      const __m128i p00 = _mm_and_si128(v, low), p01 = _mm_and_si128(_mm_srli_epi32(v, 8), low);
+      const __m128i p10 = _mm_and_si128(_mm_srli_epi32(v, 16), low), p11 = _mm_srli_epi32(v, 24);
+      const __m128 top = _mm_add_ps(_mm_cvtepi32_ps(p00), _mm_mul_ps(wx, _mm_cvtepi32_ps(_mm_sub_epi32(p01, p00))));
+      const __m128 bottom = _mm_add_ps(_mm_cvtepi32_ps(p10), _mm_mul_ps(wx, _mm_cvtepi32_ps(_mm_sub_epi32(p11, p10))));
+      _mm_storeu_ps(out + m, _mm_add_ps(top, _mm_mul_ps(wy, _mm_sub_ps(bottom, top))));
+#else
+      static constexpr float kLane[4] = {0.0f, 1.0f, 2.0f, 3.0f};
+      const float32x4_t k = vaddq_f32(vdupq_n_f32(static_cast<float>(m)), vld1q_f32(kLane));
+      const float32x4_t u = vfmaq_n_f32(vdupq_n_f32(u0), k, step);
+      const float32x4_t half = vdupq_n_f32(0.5f);
+      const float32x4_t x = vsubq_f32(vfmaq_n_f32(vdupq_n_f32(x0), u, nx), half);
+      const float32x4_t y = vsubq_f32(vfmaq_n_f32(vdupq_n_f32(y0), u, ny), half);
+      const float32x4_t xf = vrndmq_f32(x), yf = vrndmq_f32(y);
+      const float32x4_t wx = vsubq_f32(x, xf), wy = vsubq_f32(y, yf);
+      const uint64x2_t at = vreinterpretq_u64_s32(vmlaq_n_s32(vcvtq_s32_f32(xf), vcvtq_s32_f32(yf), static_cast<int32_t>(stride)));
+      const uint64_t a = vgetq_lane_u64(at, 0), b = vgetq_lane_u64(at, 1);
+      // Joined in general registers: a vector load of four separate stores would wait for them.
+      auto pair = [&](uint64_t o) {
+        return static_cast<uint64_t>(block(static_cast<int32_t>(o))) |
+               (static_cast<uint64_t>(block(static_cast<int32_t>(o >> 32))) << 32);
+      };
+      const uint32x4_t v = vreinterpretq_u32_u64(vcombine_u64(vcreate_u64(pair(a)), vcreate_u64(pair(b))));
+      const uint32x4_t low = vdupq_n_u32(0xFF);
+      const int32x4_t p00 = vreinterpretq_s32_u32(vandq_u32(v, low));
+      const int32x4_t p01 = vreinterpretq_s32_u32(vandq_u32(vshrq_n_u32(v, 8), low));
+      const int32x4_t p10 = vreinterpretq_s32_u32(vandq_u32(vshrq_n_u32(v, 16), low));
+      const int32x4_t p11 = vreinterpretq_s32_u32(vshrq_n_u32(v, 24));
+      const float32x4_t top = vfmaq_f32(vcvtq_f32_s32(p00), wx, vcvtq_f32_s32(vsubq_s32(p01, p00)));
+      const float32x4_t bottom = vfmaq_f32(vcvtq_f32_s32(p10), wx, vcvtq_f32_s32(vsubq_s32(p11, p10)));
+      vst1q_f32(out + m, vfmaq_f32(top, wy, vsubq_f32(bottom, top)));
+#endif
+      if (m + 4 >= n) return true;
     }
-    const uint32x4_t v = vld1q_u32(lanes);
-    const float32x4_t p00 = vcvtq_f32_u32(vandq_u32(v, low));
-    const float32x4_t p01 = vcvtq_f32_u32(vandq_u32(vshrq_n_u32(v, 8), low));
-    const float32x4_t p10 = vcvtq_f32_u32(vandq_u32(vshrq_n_u32(v, 16), low));
-    const float32x4_t p11 = vcvtq_f32_u32(vshrq_n_u32(v, 24));
-    const float32x4_t fx = vld1q_f32(fxs + m), fy = vld1q_f32(fys + m);
-    const float32x4_t gx = vsubq_f32(one, fx), gy = vsubq_f32(one, fy);
-    float32x4_t acc = vmulq_f32(vmulq_f32(gx, gy), p00);
-    acc = vfmaq_f32(acc, vmulq_f32(fx, gy), p01);
-    acc = vfmaq_f32(acc, vmulq_f32(gx, fy), p10);
-    acc = vfmaq_f32(acc, vmulq_f32(fx, fy), p11);
-    vst1q_f32(out + m, acc);
   }
 #endif
-  if (m < n && n >= 4 && m > 0) {
-    // The last four taps again: the tap values do not depend on their neighbours.
-    BlendTaps(im, xis + n - 4, yis + n - 4, fxs + n - 4, fys + n - 4, 4, out + n - 4);
-    return;
+  for (int m = 0; m < n; ++m) {
+    locate(m, &xi, &yi, &fx, &fy);
+    out[m] = BilinearAt<float>(im, xi, yi, fx, fy);
   }
-  for (; m < n; ++m) out[m] = BilinearAt<float>(im, xis[m], yis[m], fxs[m], fys[m]);
+  return true;
 }
 
 // g[j] = prof[j + 1] - prof[j - 1] for j in [1, taps - 2]; *best is the largest g above zero (0 if none) and

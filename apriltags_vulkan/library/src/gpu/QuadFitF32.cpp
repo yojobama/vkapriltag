@@ -58,8 +58,18 @@ inline __m128i LaneMask(int base, int rem) {
 inline int Popcount4(int m) { return (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1); }
 #endif
 
+#if VKA_HAVE_NEON
+inline float32x4_t LoadF(const int32_t *p, int32x4_t origin) { return vcvtq_f32_s32(vsubq_s32(vld1q_s32(p), origin)); }
+// The weights at p; lanes base.. below rem keep theirs, the others get zero.
+inline float32x4_t LoadW(const int32_t *p, int base, int rem) {
+  static constexpr int32_t kLane[4] = {0, 1, 2, 3};
+  const uint32x4_t keep = vcltq_s32(vld1q_s32(kLane), vdupq_n_s32(rem - base));
+  return vcvtq_f32_s32(vandq_s32(vld1q_s32(p), vreinterpretq_s32_u32(keep)));
+}
+#endif
+
 // First pass over the segments [s[0], s[1]) and [s[2], s[3]): weight and first moments about (ox, oy).
-// With kSimd the blocks of eight and the tail run in SSE2 (the arrays need 7 readable elements past the
+// With kSimd the blocks of eight and the tail run in SSE2 or NEON (the arrays need 7 readable elements past the
 // end), adding in the same lanes and order as the scalar loop.
 template <bool kSimd>
 void Pass1(const Points &p, const size_t s[4], int32_t ox, int32_t oy, float &W, float &sx, float &sy) {
@@ -86,8 +96,24 @@ void Pass1(const Points &p, const size_t s[4], int32_t ox, int32_t oy, float &W,
       _mm_storeu_ps(aw, w0), _mm_storeu_ps(aw + 4, w1), _mm_storeu_ps(ax, x0), _mm_storeu_ps(ax + 4, x1);
       _mm_storeu_ps(ay, y0), _mm_storeu_ps(ay + 4, y1);
     }
+#elif VKA_HAVE_NEON
+    if constexpr (kSimd) {
+      const int32x4_t vox = vdupq_n_s32(ox), voy = vdupq_n_s32(oy);
+      float32x4_t w[2], x[2], y[2];
+      for (int h = 0; h < 2; ++h) w[h] = vld1q_f32(aw + 4 * h), x[h] = vld1q_f32(ax + 4 * h), y[h] = vld1q_f32(ay + 4 * h);
+      for (; k < to; k += kLanes) {
+        const int rem = to - k < kLanes ? static_cast<int>(to - k) : kLanes;
+        for (int h = 0; h < 2; ++h) {
+          const float32x4_t fw = LoadW(p.w + k + 4 * h, 4 * h, rem);
+          w[h] = vaddq_f32(w[h], fw);
+          x[h] = vaddq_f32(x[h], vmulq_f32(fw, LoadF(p.x + k + 4 * h, vox)));
+          y[h] = vaddq_f32(y[h], vmulq_f32(fw, LoadF(p.y + k + 4 * h, voy)));
+        }
+      }
+      for (int h = 0; h < 2; ++h) vst1q_f32(aw + 4 * h, w[h]), vst1q_f32(ax + 4 * h, x[h]), vst1q_f32(ay + 4 * h, y[h]);
+    }
 #endif
-    if constexpr (!kSimd || !VKA_HAVE_SSE2) {
+    if constexpr (!kSimd || !(VKA_HAVE_SSE2 || VKA_HAVE_NEON)) {
       for (; k + kLanes <= to; k += kLanes) {
         for (int l = 0; l < kLanes; ++l) {
           const float w = static_cast<float>(p.w[k + l]);
@@ -146,8 +172,30 @@ void Pass2(const Points &p, const size_t s[4], int32_t ox, int32_t oy, float mux
       _mm_storeu_ps(ayy, yy0), _mm_storeu_ps(ayy + 4, yy1), _mm_storeu_ps(arx, rx0), _mm_storeu_ps(arx + 4, rx1);
       _mm_storeu_ps(ary, ry0), _mm_storeu_ps(ary + 4, ry1);
     }
+#elif VKA_HAVE_NEON
+    if constexpr (kSimd) {
+      const int32x4_t vox = vdupq_n_s32(ox), voy = vdupq_n_s32(oy);
+      const float32x4_t vmx = vdupq_n_f32(mux), vmy = vdupq_n_f32(muy);
+      float *const sums[5] = {axx, axy, ayy, arx, ary};
+      float32x4_t acc[5][2];
+      for (int i = 0; i < 5; ++i) acc[i][0] = vld1q_f32(sums[i]), acc[i][1] = vld1q_f32(sums[i] + 4);
+      for (; k < to; k += kLanes) {
+        const int rem = to - k < kLanes ? static_cast<int>(to - k) : kLanes;
+        for (int h = 0; h < 2; ++h) {
+          const float32x4_t w = LoadW(p.w + k + 4 * h, 4 * h, rem);
+          const float32x4_t dx = vsubq_f32(LoadF(p.x + k + 4 * h, vox), vmx), dy = vsubq_f32(LoadF(p.y + k + 4 * h, voy), vmy);
+          const float32x4_t wx = vmulq_f32(w, dx), wy = vmulq_f32(w, dy);
+          acc[0][h] = vaddq_f32(acc[0][h], vmulq_f32(wx, dx));
+          acc[1][h] = vaddq_f32(acc[1][h], vmulq_f32(wx, dy));
+          acc[2][h] = vaddq_f32(acc[2][h], vmulq_f32(wy, dy));
+          acc[3][h] = vaddq_f32(acc[3][h], wx);
+          acc[4][h] = vaddq_f32(acc[4][h], wy);
+        }
+      }
+      for (int i = 0; i < 5; ++i) vst1q_f32(sums[i], acc[i][0]), vst1q_f32(sums[i] + 4, acc[i][1]);
+    }
 #endif
-    if constexpr (!kSimd || !VKA_HAVE_SSE2) {
+    if constexpr (!kSimd || !(VKA_HAVE_SSE2 || VKA_HAVE_NEON)) {
       for (; k + kLanes <= to; k += kLanes) {
         for (int l = 0; l < kLanes; ++l) {
           const float w = static_cast<float>(p.w[k + l]);
@@ -261,6 +309,14 @@ void Unpack(const RawLineFitPoint *pts, size_t n, int32_t *x, int32_t *y, int32_
     _mm_storeu_si128(reinterpret_cast<__m128i *>(x + k), _mm_and_si128(xy, m14));
     _mm_storeu_si128(reinterpret_cast<__m128i *>(y + k), _mm_and_si128(_mm_srli_epi32(xy, 14), m14));
     _mm_storeu_si128(reinterpret_cast<__m128i *>(w + k), _mm_and_si128(wb, m10));
+  }
+#elif VKA_HAVE_NEON
+  const uint32x4_t m14 = vdupq_n_u32(0x3FFF), m10 = vdupq_n_u32(0x3FF);
+  for (; k + 4 <= n; k += 4) {
+    const uint32x4x2_t v = vld2q_u32(reinterpret_cast<const uint32_t *>(pts + k));
+    vst1q_s32(x + k, vreinterpretq_s32_u32(vandq_u32(v.val[0], m14)));
+    vst1q_s32(y + k, vreinterpretq_s32_u32(vandq_u32(vshrq_n_u32(v.val[0], 14), m14)));
+    vst1q_s32(w + k, vreinterpretq_s32_u32(vandq_u32(v.val[1], m10)));
   }
 #endif
   for (; k < n; ++k) {

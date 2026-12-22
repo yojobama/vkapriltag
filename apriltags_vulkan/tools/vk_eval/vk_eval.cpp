@@ -185,6 +185,7 @@ int main(int argc, char **argv) {
           } else {
             detector = std::make_unique<apriltag_vulkan::GpuDetector>(ctx, config);
             quad_decode = std::make_unique<apriltag_vulkan::QuadDecode>(config, pool);
+            detector->SetDecimationPool(pool);
           }
           tag_decoder = std::make_unique<apriltag_vulkan::TagDecoder>(
               decoder_config, decimation, threads, apriltag_vulkan::RefineEdgesMethod::kProfile, 0.0f,

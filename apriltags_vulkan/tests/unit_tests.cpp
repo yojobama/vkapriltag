@@ -20,6 +20,8 @@
 #include <vector>
 
 #include "Geometry.h"
+#include "LobeKernels.h"
+#include "TapKernels.h"
 #include "TestHooks.h"
 #include "test_check.h"
 #include "vkapriltag/RefineEdges.h"
@@ -1761,6 +1763,71 @@ void TestDecimate() {
   }
 }
 
+// The vector kernels of the refinement against their scalar forms.
+void TestKernels() {
+  std::mt19937 rng(20261223);
+  constexpr int kW = 64, kH = 48, kStride = 70;
+  std::vector<uint8_t> pixels(size_t(kStride) * kH);
+  const av::Image im{pixels.data(), kW, kH, kStride};
+  for (int round = 0; round < 400; ++round) {
+    // Noise, few levels (ties) and steps of black and white.
+    for (size_t i = 0; i < pixels.size(); ++i) {
+      pixels[i] = round % 3 == 0 ? uint8_t(rng()) : round % 3 == 1 ? uint8_t(rng() % 3) : uint8_t(rng() % 5 ? 255 : 0);
+    }
+    const int n = 1 + int(rng() % 60);
+    const double angle = double(rng() % 6283) / 1000.0, step = 0.01 * double(rng() % 100);
+    const double nx = std::cos(angle), ny = std::sin(angle), x0 = double(rng() % 6400) / 100.0, y0 = double(rng() % 4800) / 100.0;
+    const double u0 = -0.5 * step * n;
+    std::vector<float> line(n);
+    double value = 0;
+    const auto at = [&](int m, double *out) {
+      const double u = u0 + step * m;
+      return av::geom::SampleEdge<double>(&im, x0 + u * nx, y0 + u * ny, out);
+    };
+    const double clear = 0.01;  // ends this close to the image's edge may round either way
+    const auto within = [&](int m, double by) {
+      const double u = u0 + step * m, x = x0 + u * nx, y = y0 + u * ny;
+      return x >= 0.5 + by && x < kW - 0.5 - by && y >= 0.5 + by && y < kH - 0.5 - by;
+    };
+    const bool ok = av::geom::SampleLine(&im, float(x0), float(y0), float(u0), float(step), float(nx), float(ny), n, line.data());
+    CHECK(!ok || (within(0, -clear) && within(n - 1, -clear)));
+    CHECK(ok || !(within(0, clear) && within(n - 1, clear)));
+    if (ok) {
+      for (int m = 0; m < n; ++m) {
+        if (at(m, &value)) CHECK(std::fabs(value - double(line[m])) < 0.05);
+      }
+    }
+#if defined(VKAPRILTAG_LOBE_SIMD)
+    for (int count = 2; count <= av::lobe::kMaxSimdDifferences; ++count) {
+      const bool smooth = rng() % 2 != 0;
+      const int sign = rng() % 2 ? 1 : -1, minimum = smooth ? 12 : 3;
+      const int x = 1 + int(rng() % (kW - 17)), y = 1 + int(rng() % (kH - 26));
+      const auto same = [&](bool a, const av::lobe::Lobe &p, bool b, const av::lobe::Lobe &q) {
+        return a == b && (!a || (p.best == q.best && p.first == q.first && p.last == q.last && p.sum == q.sum && p.moment == q.moment));
+      };
+      const uint8_t *p = pixels.data() + y * kStride + x;
+      av::lobe::V16 a, b;
+      av::lobe::RowValues(p, kStride, smooth, &a, &b);
+      av::lobe::Lobe want, got;
+      const auto row = [&](int j) { return smooth ? 2 * p[j] + p[j - kStride] + p[j + kStride] : int(p[j]); };
+      const bool row_want = av::lobe::FindScalar(row, count, sign, minimum, &want);
+      CHECK(same(row_want, want, av::lobe::Find(a, b, count, sign, minimum, &got), got));
+      int16_t columns[8][40] = {};
+      const int rows = count + 1 + int(rng() % 8);
+      av::lobe::ColumnValues(p, kStride, rows, smooth, columns);
+      for (int k = 0; k < 8; ++k) {
+        const int skip = rows - count - 1;
+        const uint8_t *q = p + skip * kStride + k;
+        const auto column = [&](int j) { const uint8_t *c = q + j * kStride; return smooth ? 2 * c[0] + c[-1] + c[1] : int(c[0]); };
+        const bool column_want = av::lobe::FindScalar(column, count, sign, minimum, &want);
+        const bool column_got = av::lobe::Find(av::lobe::Load(columns[k] + skip), av::lobe::Load(columns[k] + skip + 8), count, sign, minimum, &got);
+        CHECK(same(column_want, want, column_got, got));
+      }
+    }
+#endif
+  }
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -1777,6 +1844,7 @@ int main(int argc, char **argv) {
   if (all || !std::strcmp(which, "steps")) TestSteps(), ran = true;
   if (all || !std::strcmp(which, "pool")) TestPool(), ran = true;
   if (all || !std::strcmp(which, "decimate")) TestDecimate(), ran = true;
+  if (all || !std::strcmp(which, "kernels")) TestKernels(), ran = true;
   if (!std::strcmp(which, "plan")) TestPlan(argc > 2 ? argv[2] : "tests/plan"), ran = true;
   if (!ran) {
     std::printf("unknown test group %s\n", which);

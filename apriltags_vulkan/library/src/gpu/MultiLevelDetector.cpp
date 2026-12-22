@@ -42,6 +42,7 @@ MultiLevelDetector::MultiLevelDetector(vk::Context &ctx, const DetectorConfig &b
     Level level;
     level.spec = spec;
     level.detector = std::make_unique<GpuDetector>(ctx, lane != nullptr ? *lane : ctx.default_lane(), config);
+    level.detector->SetDecimationPool(pool_);
     level.quad_decode = std::make_unique<QuadDecode>(config, pool_);
     levels_.push_back(std::move(level));
   }

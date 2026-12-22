@@ -405,13 +405,20 @@ std::vector<DetectedQuad> QuadDecode::Decode(
   };
   std::vector<Span> spans;
   {
-    size_t i = 0;
-    while (i < line_fit_points.size()) {
+    const size_t n = line_fit_points.size();
+    for (size_t i = 0; i < n;) {
       const uint32_t blob_index = line_fit_points[i].blob_index();
-      size_t j = i;
-      while (j < line_fit_points.size() && line_fit_points[j].blob_index() == blob_index) ++j;
-      spans.push_back({i, j});
-      i = j;
+      // The indices ascend: doubling steps to past the blob, then a binary search for its end.
+      size_t step = 16;
+      while (i + step < n && line_fit_points[i + step].blob_index() == blob_index) step *= 2;
+      size_t lo = i + step / 2, hi = std::min(i + step, n);
+      if (step == 16) lo = i;
+      while (hi - lo > 1) {
+        const size_t mid = lo + (hi - lo) / 2;
+        (line_fit_points[mid].blob_index() == blob_index ? lo : hi) = mid;
+      }
+      spans.push_back({i, hi});
+      i = hi;
     }
   }
 
