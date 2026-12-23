@@ -1,5 +1,7 @@
 #include "vkapriltag/gpu/GpuDetector.h"
 
+#include "vkapriltag/gpu/GpuRefiner.h"
+
 #include "vkapriltag/common/Errors.h"
 #include "vkapriltag/common/Profiler.h"
 #include "vkapriltag/gpu/CpuDecimate.h"
@@ -1089,8 +1091,9 @@ void GpuDetector::SubmitTimed(const Submission &s) {
   if (prof::Enabled() && frame_first_submit_ns_ == 0) frame_first_submit_ns_ = ToNs(t0);
   const VkSemaphore wait = std::exchange(pending_wait_, VK_NULL_HANDLE);
   if (s.persistent) {
+    const std::function<void()> upload = [&] { refiner_->Upload(std::exchange(refiner_frame_, nullptr)); };
     lane_.SubmitPersistentAndWait(s.cmd, wait, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                  s.flagged ? completion_flag_.get() : nullptr);
+                                  s.flagged ? completion_flag_.get() : nullptr, refiner_frame_ != nullptr ? &upload : nullptr);
   } else {
     lane_.SubmitAndWait(s.cmd, wait, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
   }
@@ -1099,6 +1102,7 @@ void GpuDetector::SubmitTimed(const Submission &s) {
 
 void GpuDetector::Detect(const uint8_t *gray_frame) {
   if (keepalive_) keepalive_->Touch(auto_prewarm_.load(std::memory_order_relaxed));
+  refiner_frame_ = refiner_ != nullptr ? gray_frame : nullptr;
   try {
     DetectFrame(gray_frame);
   } catch (...) {

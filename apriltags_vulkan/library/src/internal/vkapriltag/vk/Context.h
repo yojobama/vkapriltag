@@ -3,6 +3,7 @@
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -310,9 +311,13 @@ class Lane {
   void FreePersistentCommands(VkCommandBuffer cmd);
   // With `flag`, the submission's last command sets it and the call returns as soon as the host sees
   // it; the fence is then waited on at the next submission, WaitIdle or destruction.
+  // `meanwhile` is called on this thread once the work is submitted.
   void SubmitPersistentAndWait(VkCommandBuffer cmd, VkSemaphore wait = VK_NULL_HANDLE,
                                VkPipelineStageFlags wait_stage = 0,
-                               CompletionFlag *flag = nullptr);
+                               CompletionFlag *flag = nullptr, const std::function<void()> *meanwhile = nullptr);
+
+  // Ends and submits without waiting; WaitIdle() waits, and BeginCommands() for its own slot.
+  void Submit(VkCommandBuffer cmd);
 
   // Queue submissions since construction.
   uint64_t submit_count = 0;
