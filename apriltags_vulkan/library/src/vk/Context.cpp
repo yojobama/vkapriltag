@@ -69,19 +69,27 @@ bool DeviceHasExtension(VkPhysicalDevice physical_device, const char *extension_
   return false;
 }
 
-// Whether the device exposes VK_KHR_8bit_storage (or core 1.2) with storageBuffer8BitAccess.
+// Whether the device exposes VK_KHR_8bit_storage with storageBuffer8BitAccess and VK_KHR_shader_float16_int8 with
+// shaderInt8; the _u8 shaders use both.
 bool Supports8BitStorage(VkPhysicalDevice physical_device) {
-  if (!DeviceHasExtension(physical_device, "VK_KHR_8bit_storage")) return false;
+  if (!DeviceHasExtension(physical_device, "VK_KHR_8bit_storage") ||
+      !DeviceHasExtension(physical_device, "VK_KHR_shader_float16_int8")) {
+    return false;
+  }
+
+  VkPhysicalDeviceShaderFloat16Int8FeaturesKHR int8{};
+  int8.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR;
 
   VkPhysicalDevice8BitStorageFeaturesKHR storage8bit{};
   storage8bit.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES_KHR;
+  storage8bit.pNext = &int8;
 
   VkPhysicalDeviceFeatures2 features2{};
   features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
   features2.pNext = &storage8bit;
 
   vkGetPhysicalDeviceFeatures2(physical_device, &features2);
-  return storage8bit.storageBuffer8BitAccess == VK_TRUE;
+  return storage8bit.storageBuffer8BitAccess == VK_TRUE && int8.shaderInt8 == VK_TRUE;
 }
 
 // Whether the device supports 64-bit atomics on storage buffers: the extension,
@@ -479,8 +487,13 @@ void Context::CreateLogicalDevice(const ContextOptions &options) {
   supports_dma_buf_ = DeviceHasExtension(physical_device_, "VK_EXT_external_memory_dma_buf") &&
                       DeviceHasExtension(physical_device_, "VK_KHR_external_memory_fd");
 
+  VkPhysicalDeviceShaderFloat16Int8FeaturesKHR int8{};
+  int8.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR;
+  int8.shaderInt8 = VK_TRUE;
+
   VkPhysicalDevice8BitStorageFeaturesKHR storage8bit{};
   storage8bit.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES_KHR;
+  storage8bit.pNext = &int8;
   storage8bit.storageBuffer8BitAccess = VK_TRUE;
 
   VkPhysicalDeviceShaderAtomicInt64FeaturesKHR atomic64{};
@@ -541,6 +554,7 @@ void Context::CreateLogicalDevice(const ContextOptions &options) {
   if (supports_integer_dot_product_) enabled_extensions.push_back("VK_KHR_shader_integer_dot_product");
   if (supports_8bit_storage_) {
     enabled_extensions.push_back("VK_KHR_8bit_storage");
+    enabled_extensions.push_back("VK_KHR_shader_float16_int8");
     // VK_KHR_8bit_storage depends on VK_KHR_storage_buffer_storage_class, which must be named
     // explicitly before Vulkan 1.2.
     if (DeviceHasExtension(physical_device_, "VK_KHR_storage_buffer_storage_class")) {

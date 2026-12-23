@@ -44,7 +44,7 @@ std::vector<std::string> Lines(const std::string &text) {
 
 }  // namespace
 
-int main(int argc, char **argv) {
+int Run(int argc, char **argv) {
   std::string image, golden_root, profile = "default";
   unsigned decimation = 2;
   bool update = std::getenv("GPU_TRACE_UPDATE") != nullptr;
@@ -114,4 +114,13 @@ int main(int argc, char **argv) {
   }
   std::cout << "trace matches (" << got.size() << " lines)\n";
   return 0;
+}
+
+int main(int argc, char **argv) {
+  try {
+    return Run(argc, argv);
+  } catch (const std::exception &e) {
+    std::cerr << "FAIL: unexpected exception: " << e.what() << "\n";
+    return 1;
+  }
 }

@@ -72,7 +72,7 @@ void TestSync() {
   const av::Result &r = detector.Detect(frames[0].grey.data());
   CHECK(r.ready);
   CHECK(Ids(r) == std::multiset<int>({316}));
-  CHECK(r.detections[0].family != nullptr && std::string(r.detections[0].family->name) == "tag36h11");
+  CHECK(!r.detections.empty() && r.detections[0].family != nullptr && std::string(r.detections[0].family->name) == "tag36h11");
   CHECK(r.timing.total_ms > 0.0 && r.timing.gpu_ms > 0.0 && r.timing.candidates >= 1);
   CHECK(!detector.Describe().empty());
 }
@@ -300,7 +300,7 @@ void TestPose() {
   av::Detector detector(o);
   const av::Result &r = detector.Detect(frames[0].grey.data());
   CHECK(r.detections.size() == 1 && r.poses.size() == 1);
-  CHECK(r.poses[0].valid && r.poses[0].t[2] > 0.0);
+  CHECK(!r.poses.empty() && r.poses[0].valid && r.poses[0].t[2] > 0.0);
 }
 
 void TestStride() {
