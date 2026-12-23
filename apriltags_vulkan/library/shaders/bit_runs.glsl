@@ -1,5 +1,5 @@
 // Bit masks: a byte per 4 pixels of a row, white bits in the low half, black in the high half, none if ambiguous.
-// The union-find nodes are the first pixels of the runs within each word of 16 pixels.
+// The union-find nodes are the runs within each word of 16 pixels, numbered 16 * word + their position in it.
 
 // Needs pc.width, pc.height, MASK_BINDING and CELL_LIST_BINDING. A workgroup takes a listed cell of 4 by 4 words,
 // with 1 thread per word for each 16 threads in it.
@@ -31,8 +31,29 @@ bool ThreadWord(out uint x0, out uint y) {
   return x0 < pc.width && y < pc.height;
 }
 
-// The first pixel of the run of `plane` (16 bits) that holds pixel `bit`.
-uint RunStart(uint plane, uint bit) { return uint(findMSB(~plane & ((1u << bit) - 1u)) + 1); }
-
 // The pixels of each half of `planes` whose left neighbour in the word is not in the same half.
 uint Starts(uint planes) { return planes & ~((planes & 0x7FFF7FFFu) << 1u); }
+
+// Mali's shifts and bitwise operations cost four times an addition or a comparison, hence the carries below.
+
+uint LowestBit(uint v) { return v & (~v + 1u); }
+
+// The pixels of a run from its pixel `bit` on, as `plane` holds it.
+uint RunFrom(uint plane, uint bit) { return plane & ~(plane + bit); }
+
+// A pixel of either half as a pixel of the word.
+uint Pixel(uint bit) { return bit > 0xFFFFu ? bit >> 16u : bit; }
+
+// Where the runs of either colour start in a word with these planes.
+uint RunStarts(uint planes) {
+  uint starts = Starts(planes);
+  return (starts | (starts >> 16u)) & 0xFFFFu;
+}
+
+// The position among the runs of its word of the run that holds the labelled pixel `bit`.
+uint Position(uint run_starts, uint bit) { return uint(bitCount(run_starts & (bit + bit - 1u))) - 1u; }
+
+// parent[] and blob_size[] hold the first runs of all words, then the second ones, and so on: the entries in use lie
+// together. Nodes keep the order of the pixels.
+uint Entry(uint word, uint position) { return word + position * (MaskWords() * pc.height); }
+uint Slot(uint node) { return Entry(node >> 4u, node & 15u); }

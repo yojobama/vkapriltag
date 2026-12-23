@@ -1,6 +1,6 @@
 #version 450
 // Points every node at its root and adds its length to the root's count while that is below min_blob_pixels.
-// A pixel's root is then parent[its node].
+// A pixel's root is then the parent of its node.
 #extension GL_GOOGLE_include_directive : require
 
 layout(std430, binding = 0) buffer Parent { uint parent[]; };
@@ -18,19 +18,23 @@ layout(push_constant) uniform PushConstants {
 void main() {
   uint x0, y;
   if (!ThreadWord(x0, y)) return;
-  uint planes = Planes(masks[y * MaskWords() + x0 / 16u]);
-  uint base = y * pc.width + x0;
+  uint word = y * MaskWords() + x0 / 16u;
+  uint planes = Planes(masks[word]);
+  uint run_starts = RunStarts(planes);
   for (uint todo = Starts(planes) & Share(); todo != 0u; todo &= todo - 1u) {
-    uint i = base + (uint(findLSB(todo)) & 15u);
+    uint position = Position(run_starts, Pixel(LowestBit(todo)));
+    uint node = word * 16u + position;
+    uint i = Entry(word, position);
     uint n = parent[i];
-    if (n == i) continue;
-    uint p = parent[n];
+    if (n == node) continue;
+    uint p = parent[Slot(n)];
     while (p != n) {
       n = p;
-      p = parent[n];
+      p = parent[Slot(n)];
     }
     parent[i] = n;
     // i is not a root, so no other invocation writes its entry.
-    if (blob_size[n] < pc.min_blob_pixels) atomicAdd(blob_size[n], blob_size[i]);
+    uint root = Slot(n);
+    if (blob_size[root] < pc.min_blob_pixels) atomicAdd(blob_size[root], blob_size[i]);
   }
 }

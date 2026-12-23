@@ -21,44 +21,43 @@ layout(push_constant) uniform PushConstants {
 #define CELL_LIST_BINDING 7
 #include "bit_runs.glsl"
 
-// Three neighbouring words of a row, and their pixels -1 to 16 relative to this thread's word at bits 0 to 17.
+// The pixels -1 to 16 of a row relative to this thread's word, at bits 0 to 17.
 struct Row {
-  uint left, mid, right;  // planes
   uint white, black;
+  uint starts;      // where the runs of the word start
+  uint word;
+  uint left_entry;  // of pixel -1
 };
 
 Row LoadRow(uint word, bool has_left, bool has_right) {
   Row r;
-  r.left = has_left ? Planes(masks[word - 1u]) : 0u;
-  r.mid = Planes(masks[word]);
-  r.right = has_right ? Planes(masks[word + 1u]) : 0u;
-  r.white = ((r.left >> 15u) & 1u) | ((r.mid & 0xFFFFu) << 1u) | ((r.right & 1u) << 17u);
-  r.black = (r.left >> 31u) | ((r.mid >> 16u) << 1u) | (((r.right >> 16u) & 1u) << 17u);
+  uint left = has_left ? Planes(masks[word - 1u]) : 0u;
+  uint mid = Planes(masks[word]);
+  uint right = has_right ? Planes(masks[word + 1u]) : 0u;
+  r.white = ((left >> 15u) & 1u) | ((mid & 0xFFFFu) << 1u) | ((right & 1u) << 17u);
+  r.black = (left >> 31u) | ((mid >> 16u) << 1u) | (((right >> 16u) & 1u) << 17u);
+  r.starts = RunStarts(mid) << 1u;
+  r.word = word;
+  r.left_entry = has_left ? Entry(word - 1u, Position(RunStarts(left), 0x8000u)) : 0u;
   return r;
 }
 
-// The node of the pixel at bit `b` (0 to 17) of `r`, of the given colour; `base` is the index of the row's pixel at
-// bit 1.
-uint NodeAt(Row r, uint base, uint b, bool white) {
-  uint half_shift = white ? 0u : 16u;
-  if (b == 0u) return base - 16u + RunStart((r.left >> half_shift) & 0xFFFFu, 15u);
-  if (b == 17u) return base + 16u;
-  return base + RunStart((r.mid >> half_shift) & 0xFFFFu, b - 1u);
+// The root of the blob of the labelled pixel `bit` of `r`.
+uint Root(Row r, uint bit) {
+  uint entry = Entry(r.word, Position(r.starts, bit));
+  if (bit == 1u) entry = r.left_entry;
+  if (bit == 0x20000u) entry = r.word + 1u;
+  return parent[entry];
 }
 
-// The root of that pixel's blob.
-uint Root(Row r, uint base, uint b, bool white) { return parent[NodeAt(r, base, b, white)]; }
-
 // The pixels of `need` whose blob is large enough to matter, with one lookup per run; may hold others of those runs.
-uint Usable(Row r, uint base, uint need) {
+uint Usable(Row r, uint need) {
   uint usable = 0u;
   need &= r.white | r.black;
   while (need != 0u) {
-    uint b = uint(findLSB(need));
-    bool white = ((r.white >> b) & 1u) != 0u;
-    uint plane = (white ? r.white : r.black) >> b;
-    uint run = ((1u << uint(findLSB(~plane))) - 1u) << b;
-    if (blob_size[Root(r, base, b, white)] >= pc.min_blob_pixels) usable |= run;
+    uint bit = LowestBit(need);
+    uint run = RunFrom((r.white & bit) != 0u ? r.white : r.black, bit);
+    if (blob_size[Slot(Root(r, bit))] >= pc.min_blob_pixels) usable |= run;
     need &= ~run;
   }
   return usable;
@@ -101,10 +100,8 @@ void main() {
   south_west &= own & ~covered;
   if ((east | south_east | south | south_west) == 0u) return;
 
-  uint base = y * pc.width + x0;
-  uint base_down = base + pc.width;
-  uint here = Usable(t, base, east | (east << 1u) | south_east | south | south_west);
-  uint down = Usable(d, base_down, south | (south_east << 1u) | (south_west >> 1u));
+  uint here = Usable(t, east | (east << 1u) | south_east | south | south_west);
+  uint down = Usable(d, south | (south_east << 1u) | (south_west >> 1u));
   east &= here & (here >> 1u);
   south_east &= here & (down >> 1u);
   south &= here & down;
@@ -115,14 +112,13 @@ void main() {
   // One block of the list for the thread keeps the points along an edge together, which the later passes merge.
   uint pos = atomicAdd(counter, count);
   for (uint todo = east | south_east | south | south_west; todo != 0u; todo &= todo - 1u) {
-    uint b = uint(findLSB(todo));
-    bool white = ((t.white >> b) & 1u) != 0u;
-    uint x = x0 + b - 1u;
-    int g = white ? -1 : 1;
-    uint rep0 = Root(t, base, b, white);
-    if (((east >> b) & 1u) != 0u) put(pos++, rep0, Root(t, base, b + 1u, !white), x * 2u + 1u, y * 2u, g, 0);
-    if (((south_east >> b) & 1u) != 0u) put(pos++, rep0, Root(d, base_down, b + 1u, !white), x * 2u + 1u, y * 2u + 1u, g, g);
-    if (((south >> b) & 1u) != 0u) put(pos++, rep0, Root(d, base_down, b, !white), x * 2u, y * 2u + 1u, 0, g);
-    if (((south_west >> b) & 1u) != 0u) put(pos++, rep0, Root(d, base_down, b - 1u, !white), x * 2u - 1u, y * 2u + 1u, -g, g);
+    uint bit = LowestBit(todo);
+    uint x = x0 + uint(findMSB(bit)) - 1u;
+    int g = (t.white & bit) != 0u ? -1 : 1;
+    uint rep0 = Root(t, bit);
+    if ((east & bit) != 0u) put(pos++, rep0, Root(t, bit + bit), x * 2u + 1u, y * 2u, g, 0);
+    if ((south_east & bit) != 0u) put(pos++, rep0, Root(d, bit + bit), x * 2u + 1u, y * 2u + 1u, g, g);
+    if ((south & bit) != 0u) put(pos++, rep0, Root(d, bit), x * 2u, y * 2u + 1u, 0, g);
+    if ((south_west & bit) != 0u) put(pos++, rep0, Root(d, bit >> 1u), x * 2u - 1u, y * 2u + 1u, -g, g);
   }
 }

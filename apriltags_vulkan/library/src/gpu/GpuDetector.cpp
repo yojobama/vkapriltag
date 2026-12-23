@@ -319,8 +319,10 @@ void GpuDetector::CreateBuffers() {
   thresholded_buf_ =
       ssbo(VkDeviceSize(decimated_width_) * decimated_height_ * decimated_bytes_per_pixel);
 
-  parent_buf_ = ssbo(VkDeviceSize(decimated_width_) * decimated_height_ * 4);
-  blob_size_buf_ = ssbo(VkDeviceSize(decimated_width_) * decimated_height_ * 4);
+  // bit_runs.glsl numbers its nodes by whole words of 16 pixels.
+  const VkDeviceSize nodes_x = plan_.bit_runs ? (decimated_width_ + 15u) / 16u * 16u : decimated_width_;
+  parent_buf_ = ssbo(nodes_x * decimated_height_ * 4);
+  blob_size_buf_ = ssbo(nodes_x * decimated_height_ * 4);
   // Also the conditional-rendering predicate for uf_compress (see plan_.predicated_compress).
   {
     const VkBufferUsageFlags usage =

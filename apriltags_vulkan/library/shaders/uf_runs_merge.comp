@@ -10,6 +10,7 @@ layout(push_constant) uniform PushConstants {
 #define MASK_BINDING 1
 #define CELL_LIST_BINDING 3
 #include "bit_runs.glsl"
+#define SLOT(n) Slot(n)
 #include "union_find.glsl"
 
 void main() {
@@ -22,26 +23,24 @@ void main() {
   if ((top & bottom) == 0u) return;
   top = Planes(top);
   bottom = Planes(bottom);
-  uint todo = Starts(top & bottom) & Share();
+  uint overlap = top & bottom;
+  uint todo = Starts(overlap) & Share();
+  uint starts = Starts(bottom);
   // An overlap that continues from the word to the left was joined there.
-  uint bottom_left = 0u;
   if (x0 > 0u) {
-    bottom_left = Planes(masks[word + row - 1u]);
+    uint bottom_left = Planes(masks[word + row - 1u]);
     uint left = Planes(masks[word - 1u] & masks[word + row - 1u]);
     todo &= ~((left >> 15u) & 0x00010001u);
+    starts &= ~((bottom_left >> 15u) & 0x00010001u);
   }
-  uint base = y * pc.width + x0;
+  // Linked by uf_runs_init.comp: the first overlap of a piece that starts in this word. Added to the pixels without
+  // an overlap, its start carries on to there.
+  if (((y + 1u) & 3u) != 0u) todo &= ~((bottom & ~overlap & 0x7FFF7FFFu) + starts);
+  if (todo == 0u) return;
+  uint top_starts = RunStarts(top);
+  uint bottom_starts = RunStarts(bottom);
   for (; todo != 0u; todo &= todo - 1u) {
-    uint b = uint(findLSB(todo));
-    uint half_shift = b & 16u;
-    uint s = b & 15u;
-    uint top_plane = (top >> half_shift) & 0xFFFFu;
-    uint start = RunStart((bottom >> half_shift) & 0xFFFFu, s);
-    if (((y + 1u) & 3u) != 0u) {
-      // Linked by uf_runs_init.comp: the first overlap of a piece that starts in this word.
-      bool starts_here = start > 0u || ((bottom_left >> (half_shift + 15u)) & 1u) == 0u;
-      if (starts_here && (top_plane & ((1u << s) - 1u) & ~((1u << start) - 1u)) == 0u) continue;
-    }
-    doUnion(base + RunStart(top_plane, s), base + pc.width + start);
+    uint bit = Pixel(LowestBit(todo));
+    doUnion(word * 16u + Position(top_starts, bit), (word + row) * 16u + Position(bottom_starts, bit));
   }
 }
