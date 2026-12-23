@@ -315,9 +315,17 @@ void GpuDetector::CreateBuffers() {
   minmax_filtered_buf_ = ssbo(VkDeviceSize(block_width_) * block_height_ * 4);
   contrast_floor_buf_ = ssbo(16);
   active_cells_buf_ = ssbo(VkDeviceSize((block_width_ + 15u) / 16u) * block_height_ * 4);
-  cell_list_buf_ = ssbo(VkDeviceSize((block_width_ + 15u) / 16u * block_height_) * 4);
-  thresholded_buf_ =
-      ssbo(VkDeviceSize(decimated_width_) * decimated_height_ * decimated_bytes_per_pixel);
+  // The host writes these three with plan_.want_cpu_threshold.
+  const auto thresholding = [&](VkDeviceSize bytes, VkBufferUsageFlags extra) {
+    vk::Buffer b(ctx_, bytes, kSsboUsage | extra,
+                 plan_.want_cpu_threshold ? vk::MemoryKind::DeviceLocalMapped : vk::MemoryKind::DeviceLocal);
+    device_bytes_ += b.size();
+    return b;
+  };
+  cell_list_buf_ = thresholding(VkDeviceSize((block_width_ + 15u) / 16u * block_height_) * 4, 0);
+  thresholded_buf_ = thresholding(VkDeviceSize(decimated_width_) * decimated_height_ * decimated_bytes_per_pixel, 0);
+  // The labelling passes' arguments over the listed cells (threshold_block_u8.comp).
+  cell_args_buf_ = thresholding(12, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
 
   // bit_runs.glsl numbers its nodes by whole cells of 64 by 4 pixels.
   const VkDeviceSize nodes = plan_.bit_runs ? VkDeviceSize((decimated_width_ + 63u) / 64u * 64u) * ((decimated_height_ + 3u) / 4u * 4u)
@@ -369,7 +377,14 @@ void GpuDetector::CreateBuffers() {
 
   FinalisePlan(plan_, ctx_.caps(), env_, transfer_lane_ != nullptr,
                BufferOutcome{plan_.gray_direct_write, plan_.linefit_direct_read, plan_.extents_direct_read,
-                             decimated_buf_.host_visible() && decimated_buf_.coherent()});
+                             decimated_buf_.host_visible() && decimated_buf_.coherent(),
+                             cell_list_buf_.host_visible() && cell_list_buf_.coherent() && thresholded_buf_.host_visible() &&
+                                 thresholded_buf_.coherent() && cell_args_buf_.host_visible() && cell_args_buf_.coherent()});
+  if (plan_.cpu_threshold) {
+    cpu_threshold_ = std::make_unique<CpuThreshold>(
+        CpuThreshold::Settings{config_.width, config_.height, config_.decimation, plan_.box_decimate,
+                               config_.min_white_black_diff, plan_.adaptive_floor ? plan_.floor_scale_tenths : 0u});
+  }
 
   // Open-addressing table for the (rep0, rep1) grouping, sized to max_raw_blobs; hash_group.comp
   // drops points beyond its probe cap.
@@ -404,12 +419,6 @@ void GpuDetector::CreateBuffers() {
                  vk::MemoryKind::DeviceLocal);
     device_bytes_ += b.size();
     blob_args_buf_ = std::move(b);
-  }
-  {
-    // The labelling passes' arguments over the listed cells (threshold_block_u8.comp).
-    vk::Buffer b(ctx_, 12, kSsboUsage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, vk::MemoryKind::DeviceLocal);
-    device_bytes_ += b.size();
-    cell_args_buf_ = std::move(b);
   }
 
   // Readback staging starts at a fixed size and grows on demand.
@@ -647,6 +656,7 @@ void GpuDetector::RecordUfChunk(VkCommandBuffer c, uint32_t iterations, bool tra
 }
 
 void GpuDetector::RecordThreshold(VkCommandBuffer cmd, const ImportedFrame *imported) {
+  if (plan_.cpu_threshold && imported == nullptr) return;
   // decimate takes the decimated dimensions directly; decimation is a specialisation constant.
   struct { uint32_t dw, dh; } dims_pc{decimated_width_, decimated_height_};
   struct { uint32_t dw, dh, bw, bh; } minmax_pc{decimated_width_, decimated_height_, block_width_,
@@ -703,7 +713,7 @@ void GpuDetector::RecordFrameHead(VkCommandBuffer cmd, const ImportedFrame *impo
   selected_counter_buf_.FillZero(cmd);
   RecordLeanOffsetsClear(cmd);
   uf_changed_buf_.FillZero(cmd);
-  if (plan_.sparse) {
+  if (plan_.sparse && !(plan_.cpu_threshold && imported == nullptr)) {
     active_cells_buf_.FillZero(cmd);
     cell_args_buf_.FillZero(cmd);
   }
@@ -1132,6 +1142,15 @@ void GpuDetector::DropPendingWait() noexcept {
   }
 }
 
+void GpuDetector::UploadThresholded(const uint8_t *gray_frame) {
+  const uint64_t bytes = uint64_t(config_.width) * config_.height;
+  const bool shared = decimation_pool_ && decimation_pool_->threads() > 1 && bytes >= kParallelDecimationBytes;
+  cpu_threshold_->Run(gray_frame,
+                      {static_cast<uint8_t *>(decimated_buf_.mapped()), static_cast<uint8_t *>(thresholded_buf_.mapped()),
+                       static_cast<uint32_t *>(cell_list_buf_.mapped()), static_cast<uint32_t *>(cell_args_buf_.mapped())},
+                      shared ? decimation_pool_.get() : nullptr, shared ? 2 * decimation_pool_->threads() : 1);
+}
+
 void GpuDetector::UploadDecimated(const uint8_t *gray_frame) {
   const uint32_t d = config_.decimation, rows = config_.height / d;
   const size_t row_bytes = static_cast<size_t>(config_.width / d) * (plan_.u8 ? 1 : 4);
@@ -1172,6 +1191,8 @@ void GpuDetector::DetectFrame(const uint8_t *gray_frame) {
   }
   if (frame.imported != nullptr) {
     // Imported: the GPU reads the caller's buffer directly.
+  } else if (plan_.cpu_threshold) {
+    UploadThresholded(gray_frame);
   } else if (plan_.cpu_decimate) {
     UploadDecimated(gray_frame);
   } else if (plan_.gray_direct_write) {
@@ -1381,6 +1402,8 @@ void GpuDetector::DetectUnfused(const uint8_t *gray_frame) {
     if (f.key == gray_frame) imported = &f;
   }
   if (imported != nullptr) {
+  } else if (plan_.cpu_threshold) {
+    UploadThresholded(gray_frame);
   } else if (plan_.cpu_decimate) {
     UploadDecimated(gray_frame);
   } else if (plan_.gray_direct_write) {
@@ -1416,7 +1439,7 @@ void GpuDetector::DetectUnfused(const uint8_t *gray_frame) {
   qbp_counter_buf_.FillZero(cmd);
   selected_counter_buf_.FillZero(cmd);
   uf_changed_buf_.FillZero(cmd);
-  if (plan_.sparse) {
+  if (plan_.sparse && !(plan_.cpu_threshold && imported == nullptr)) {
     active_cells_buf_.FillZero(cmd);
     cell_args_buf_.FillZero(cmd);
   }

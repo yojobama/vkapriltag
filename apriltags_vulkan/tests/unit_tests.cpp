@@ -29,6 +29,7 @@
 #include "vkapriltag/common/Options.h"
 #include "vkapriltag/common/WorkerPool.h"
 #include "vkapriltag/gpu/CpuDecimate.h"
+#include "vkapriltag/gpu/CpuThreshold.h"
 #include "vkapriltag/gpu/PipelinePlan.h"
 #include "vkapriltag/gpu/QuadDecode.h"
 #include "vkapriltag/gpu/StageTable.h"
@@ -1667,6 +1668,7 @@ void TestPlan(const char *golden_dir) {
       {"no_conditional_rendering", 2, [](av::vk::DeviceCaps &c) { c.has_conditional_rendering = false; }, {}},
       {"box_decimate_off", 2, nullptr, {{"APRILTAG_VK_BOX_DECIMATE", "0"}}},
       {"cpu_decimate_off", 2, nullptr, {{"APRILTAG_VK_CPU_DECIMATE", "0"}}},
+      {"cpu_threshold_on", 2, nullptr, {{"APRILTAG_VK_CPU_THRESHOLD", "1"}}},
       {"adaptive_floor_off", 2, nullptr, {{"APRILTAG_VK_ADAPTIVE_FLOOR", "0"}}},
       {"fused_threshold_off", 2, nullptr, {{"APRILTAG_VK_FUSED_THRESHOLD", "0"}}},
       {"uf_init_scan_off", 2, nullptr, {{"APRILTAG_VK_UF_INIT_SCAN", "0"}}},
@@ -1704,7 +1706,7 @@ void TestPlan(const char *golden_dir) {
       config.height = 480;
       config.decimation = static_cast<uint32_t>(cs.decimation);
       av::PipelinePlan plan = av::ResolvePlan(caps, config, env);
-      av::FinalisePlan(plan, caps, env, false, av::BufferOutcome{true, cs.readback_direct, cs.readback_direct, true});
+      av::FinalisePlan(plan, caps, env, false, av::BufferOutcome{true, cs.readback_direct, cs.readback_direct, true, true});
       for (const auto &e : cs.env) SetEnv(e.first, nullptr);
       text += std::string("# ") + cs.name + "\n" + plan.Describe();
     }
@@ -1758,6 +1760,73 @@ void TestDecimate() {
         bool same = true;
         for (size_t i = 0; i < want.size(); ++i) same = same && wide[i] == want[i];
         CHECK(same);
+      }
+    }
+  }
+}
+
+// CpuThreshold against the shaders' steps written out pixel by pixel.
+void TestThreshold() {
+  std::mt19937 rng(11);
+  av::WorkerPool pool(3);
+  const uint32_t sizes[][3] = {{640, 480, 2}, {642, 474, 2}, {1280, 720, 2}, {132, 70, 2}, {1300, 508, 4}, {40, 24, 2}, {518, 262, 2}};
+  for (const auto &s : sizes) {
+    const uint32_t w = s[0], h = s[1], d = s[2], dw = w / d, dh = h / d, bw = (dw + 3) / 4, bh = (dh + 3) / 4;
+    for (int round = 0; round < 12; ++round) {
+      std::vector<uint8_t> src(size_t(w) * h);
+      for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+          const int noise = int(rng() % 7), edge = (x / 37 + y / 23) % 5 == 0 ? 90 : 0;
+          src[size_t(y) * w + x] = round % 4 == 0 ? uint8_t(rng()) : round % 4 == 1 ? uint8_t(100 + noise + edge) : round % 4 == 2 ? uint8_t(x > w / 2 ? 40 + edge + noise / 3 : 40) : 77;
+        }
+      }
+      const uint32_t scale = round % 3 == 0 ? 0 : round % 3 == 1 ? 20 : 35, diff = round % 2 ? 5 : 20;
+      std::vector<uint8_t> dec(size_t(dw) * dh), masks(size_t(dw + 15) / 16 * 4 * dh);
+      av::CpuDecimate(src.data(), w, h, d, true, false, dec.data());
+      std::vector<int> lo(size_t(bw) * bh, 255), hi(size_t(bw) * bh, 0), ranges;
+      for (uint32_t y = 0; y < bh * 4; ++y) {
+        for (uint32_t x = 0; x < bw * 4; ++x) {
+          const int v = dec[size_t(std::min(y, dh - 1)) * dw + std::min(x, dw - 1)];
+          const size_t b = size_t(y / 4) * bw + x / 4;
+          lo[b] = std::min(lo[b], v);
+          hi[b] = std::max(hi[b], v);
+        }
+      }
+      const uint32_t step = std::max(1u, bw * bh / 2048u);
+      for (size_t b = 0; b < lo.size(); b += step) ranges.push_back(hi[b] - lo[b]);
+      std::sort(ranges.begin(), ranges.end());
+      uint32_t floor = diff;
+      if (scale != 0) floor = std::min(255u, std::max(diff, (uint32_t(ranges[(ranges.size() + 1) / 2 - 1]) * scale + 9) / 10));
+      std::vector<uint32_t> cells;
+      for (uint32_t by = 0; by < bh; ++by) {
+        for (uint32_t bx = 0; bx < bw; ++bx) {
+          int mn = 255, mx = 0;
+          for (int j = std::max(0, int(by) - 1); j <= std::min(int(bh) - 1, int(by) + 1); ++j) {
+            for (int i = std::max(0, int(bx) - 1); i <= std::min(int(bw) - 1, int(bx) + 1); ++i) {
+              mn = std::min(mn, lo[size_t(j) * bw + i]);
+              mx = std::max(mx, hi[size_t(j) * bw + i]);
+            }
+          }
+          if (uint32_t(mx - mn) < floor) continue;
+          const uint32_t cell = by * ((bw + 15) / 16) + bx / 16;
+          if (cells.empty() || cells.back() != cell) cells.push_back(cell);
+          for (uint32_t y = by * 4; y < std::min(by * 4 + 4, dh); ++y) {
+            for (uint32_t x = bx * 4; x < std::min(bx * 4 + 4, dw); ++x) {
+              masks[size_t(y) * ((dw + 15) / 16 * 4) + bx] |= uint8_t((dec[size_t(y) * dw + x] > mn + (mx - mn) / 2 ? 1 : 16) << (x & 3));
+            }
+          }
+        }
+      }
+      av::CpuThreshold threshold({w, h, d, true, diff, scale});
+      for (uint32_t bands : {1u, 6u}) {
+        std::vector<uint8_t> got_dec(dec.size(), 0xAA), got_masks(masks.size(), 0xAA);
+        std::vector<uint32_t> list(size_t(bw + 15) / 16 * bh, 0), args(3, 9);
+        threshold.Run(src.data(), {got_dec.data(), got_masks.data(), list.data(), args.data()}, bands > 1 ? &pool : nullptr, bands);
+        CHECK(got_dec == dec);
+        CHECK(got_masks == masks);
+        CHECK(args[0] == cells.size() && args[1] == (cells.empty() ? 0u : 1u) && args[2] == args[1]);
+        list.resize(std::min<size_t>(args[0], list.size()));
+        CHECK(list == cells);
       }
     }
   }
@@ -1844,6 +1913,7 @@ int main(int argc, char **argv) {
   if (all || !std::strcmp(which, "steps")) TestSteps(), ran = true;
   if (all || !std::strcmp(which, "pool")) TestPool(), ran = true;
   if (all || !std::strcmp(which, "decimate")) TestDecimate(), ran = true;
+  if (all || !std::strcmp(which, "threshold")) TestThreshold(), ran = true;
   if (all || !std::strcmp(which, "kernels")) TestKernels(), ran = true;
   if (!std::strcmp(which, "plan")) TestPlan(argc > 2 ? argv[2] : "tests/plan"), ran = true;
   if (!ran) {

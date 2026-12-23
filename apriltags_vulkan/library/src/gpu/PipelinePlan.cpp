@@ -114,6 +114,7 @@ PipelinePlan ResolvePlan(const vk::DeviceCaps &caps, const DetectorConfig &confi
 
   // The masks take 4 bytes per 16 pixels in the thresholded buffer.
   p.bit_runs = p.sparse && decimated_width >= 4u && env.Bool("APRILTAG_VK_BIT_RUNS", integrated);
+  p.want_cpu_threshold = p.bit_runs && p.want_cpu_decimate && env.Bool("APRILTAG_VK_CPU_THRESHOLD", false);
   // A small frame has too few words to fill the device with one thread each.
   const uint64_t pixels = uint64_t(decimated_width) * (config.height / config.decimation);
   p.boundary_threads = pixels < 150000u ? 2u : 1u;
@@ -158,6 +159,8 @@ void FinalisePlan(PipelinePlan &plan, const vk::DeviceCaps &caps, const Options 
     plan.fused_submits = env.Bool("APRILTAG_VK_FUSE_SUBMITS", true) && plan.fused_submits;
   }
 
+  plan.cpu_threshold = plan.want_cpu_threshold && plan.cpu_decimate && plan.fused_submits && outcome.masks_direct_write;
+
   // Replays pre-recorded command buffers on the fused path; not used with the transfer-queue upload.
   plan.prerecord = plan.fused_submits && !has_transfer_lane;
   if (env.Has("APRILTAG_VK_PRERECORD")) {
@@ -189,6 +192,7 @@ std::string PipelinePlan::Describe() const {
   line("threshold_block", threshold_block);
   line("minmax_decimate", minmax_decimate);
   line("cpu_decimate", cpu_decimate);
+  line("cpu_threshold", cpu_threshold);
   line("adaptive_floor", adaptive_floor);
   line("floor_scale_tenths", floor_scale_tenths);
   line("uf_verify", uf_verify);

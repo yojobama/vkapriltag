@@ -69,6 +69,8 @@ changes (sections such as 8ac or 8bb cited below) are in
 
 ### Added
 
+- **Thresholding on the CPU** (`APRILTAG_VK_CPU_THRESHOLD=1`, off by default), together with the CPU decimation. Orange Pi 5 Plus at decimation 2
+  with four threads: VGA 9% and 1280x720 7% less time per frame, no gain at 2448x2048. The detections are the same.
 - `Detector::DetectCopy`: `Detect` for a buffer that changes or is freed as soon as the call returns.
 
 ## 2.0.0-pre2 (2026-11-19)

@@ -159,21 +159,22 @@ void CopyRow(const uint8_t *src, uint32_t d, uint32_t count, uint8_t *out) {
 }  // namespace
 
 void CpuDecimate(const uint8_t *src, uint32_t width, uint32_t height, uint32_t decimation, bool box, bool wide,
-                 void *dst) {
+                 void *dst, uint32_t dst_stride) {
   const uint32_t dw = width / decimation;
   const uint32_t dh = height / decimation;
+  if (dst_stride == 0) dst_stride = dw;
   std::vector<uint8_t> row(wide ? dw : 0);
   std::vector<uint16_t> cols(box ? width : 0);
   for (uint32_t dy = 0; dy < dh; ++dy) {
     const uint8_t *s = src + static_cast<size_t>(dy) * decimation * width;
-    uint8_t *out = wide ? row.data() : static_cast<uint8_t *>(dst) + static_cast<size_t>(dy) * dw;
+    uint8_t *out = wide ? row.data() : static_cast<uint8_t *>(dst) + static_cast<size_t>(dy) * dst_stride;
     if (box) {
       BoxRow(s, width, decimation, dw, out, cols.data());
     } else {
       CopyRow(s, decimation, dw, out);
     }
     if (wide) {
-      uint32_t *o = static_cast<uint32_t *>(dst) + static_cast<size_t>(dy) * dw;
+      uint32_t *o = static_cast<uint32_t *>(dst) + static_cast<size_t>(dy) * dst_stride;
       for (uint32_t i = 0; i < dw; ++i) o[i] = row[i];
     }
   }
