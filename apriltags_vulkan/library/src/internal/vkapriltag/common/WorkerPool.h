@@ -1,7 +1,6 @@
 #pragma once
 
 #include <atomic>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -64,19 +63,17 @@ class WorkerPool {
 
   std::mutex call_mutex_;  // held for a whole ParallelFor
   std::atomic<uint64_t> contended_{0};
-  std::mutex mutex_;
-  std::condition_variable batch_ready_;
-  std::condition_variable batch_done_;
-
   const std::function<void(size_t, unsigned)> *fn_ = nullptr;
   size_t count_ = 0;
-  std::atomic<size_t> next_{0};
-  std::atomic<size_t> outstanding_{0};  // workers still inside the current batch
-  std::atomic<int> tickets_{0};         // workers that may still join the current batch
-  std::atomic<uint64_t> generation_{0};
   std::atomic<bool> stop_{false};
+  // Written while a batch runs, so each has a cache line of its own, away from what the workers only read.
+  alignas(64) std::atomic<size_t> next_{0};
+  alignas(64) std::atomic<int32_t> outstanding_{0};  // workers still inside the current batch; the caller sleeps on it
+  alignas(64) std::atomic<int32_t> tickets_{0};      // workers that may still join the current batch
+  alignas(64) std::atomic<int32_t> generation_{0};   // counts batches; idle workers sleep on it
   WorkerPoolOptions options_;
   std::vector<int> big_cpus_;  // empty unless pinning applies
+  std::mutex error_mutex_;
   std::exception_ptr error_;  // the batch's first exception
 };
 
