@@ -1,5 +1,7 @@
 #include "vkapriltag/gpu/CpuDecimate.h"
 
+#include "Geometry.h"
+
 #include <algorithm>
 #include <vector>
 
@@ -33,17 +35,34 @@ void BoxRowSums(const uint8_t *src, uint32_t stride, uint32_t d, uint32_t count,
   }
 }
 
+#if VKA_DECIMATE_NEON
+constexpr size_t kPrefetchBytes = 512;  // how far ahead of the source rows BoxRow2 reads
+#endif
+
 uint32_t BoxRow2(const uint8_t *src, uint32_t stride, uint32_t count, uint8_t *out) {
   uint32_t i = 0;
 #if VKA_DECIMATE_NEON
-  for (; i + 16 <= count; i += 16) {
-    const uint8_t *p = src + i * 2;
-    uint16x8_t a0 = vpaddlq_u8(vld1q_u8(p));
-    uint16x8_t a1 = vpaddlq_u8(vld1q_u8(p + 16));
-    a0 = vpadalq_u8(a0, vld1q_u8(p + stride));
-    a1 = vpadalq_u8(a1, vld1q_u8(p + stride + 16));
-    vst1q_u8(out + i, vcombine_u8(vrshrn_n_u16(a0, 2), vrshrn_n_u16(a1, 2)));
+  auto mean = [&](uint32_t at) {
+    const uint8_t *p = src + at * 2;
+    const uint16x8_t a0 = vpadalq_u8(vpaddlq_u8(vld1q_u8(p)), vld1q_u8(p + stride));
+    const uint16x8_t a1 = vpadalq_u8(vpaddlq_u8(vld1q_u8(p + 16)), vld1q_u8(p + stride + 16));
+    return vcombine_u8(vrshrn_n_u16(a0, 2), vrshrn_n_u16(a1, 2));
+  };
+  if (count >= 128) {
+    // Whole cache lines of output at once: the destination is usually mapped, uncached memory. The stores
+    // before the first full line may overlap it.
+    const uint32_t head = static_cast<uint32_t>((64 - (reinterpret_cast<uintptr_t>(out) & 63)) & 63);
+    for (; i < head; i += 16) vst1q_u8(out + i, mean(i));
+    for (i = head; i + 64 <= count; i += 64) {
+      for (const size_t ahead : {kPrefetchBytes, kPrefetchBytes + 64}) {
+        geom::Prefetch(src, static_cast<ptrdiff_t>(i * 2 + ahead));
+        geom::Prefetch(src, static_cast<ptrdiff_t>(i * 2 + ahead + stride));
+      }
+      const uint8x16x4_t line = {{mean(i), mean(i + 16), mean(i + 32), mean(i + 48)}};
+      vst1q_u8_x4(out + i, line);
+    }
   }
+  for (; i + 16 <= count; i += 16) vst1q_u8(out + i, mean(i));
 #elif VKA_DECIMATE_SSE2
   const __m128i low = _mm_set1_epi16(0x00FF);
   const __m128i two = _mm_set1_epi16(2);

@@ -8,6 +8,10 @@
 #include <cstddef>
 #include <cstdint>
 
+#if defined(_M_X64)
+#include <xmmintrin.h>
+#endif
+
 namespace apriltag_vulkan::geom {
 
 // Four-tap bilinear blend of the pixels at (xi, yi) with fractions (fx, fy); the order is upstream's
@@ -18,6 +22,18 @@ inline S BilinearAt(const Img *im, int xi, int yi, S fx, S fy) {
   const uint8_t *row1 = row0 + im->stride;
   return (1 - fx) * (1 - fy) * row0[0] + fx * (1 - fy) * row0[1] + (1 - fx) * fy * row1[0] +
          fx * fy * row1[1];
+}
+
+// Asks for the cache line at `offset` bytes from `base`, which need not be a valid address.
+inline void Prefetch(const uint8_t *base, ptrdiff_t offset) {
+  const uintptr_t at = reinterpret_cast<uintptr_t>(base) + static_cast<uintptr_t>(offset);
+#if defined(__GNUC__) || defined(__clang__)
+  __builtin_prefetch(reinterpret_cast<const void *>(at));
+#elif defined(_M_X64)
+  _mm_prefetch(reinterpret_cast<const char *>(at), _MM_HINT_T0);
+#else
+  (void)at;
+#endif
 }
 
 // Whether the 2x2 pixel block at (xi, yi) lies inside the image.

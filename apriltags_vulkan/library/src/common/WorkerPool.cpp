@@ -113,12 +113,9 @@ WorkerPool::~WorkerPool() {
 }
 
 void WorkerPool::StopWorkers() {
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    stop_.store(true, std::memory_order_release);
-    generation_.fetch_add(1, std::memory_order_release);  // wake every worker so it can observe stop_
-  }
-  batch_ready_.notify_all();
+  stop_.store(true, std::memory_order_release);
+  generation_.fetch_add(1, std::memory_order_release);  // wake every worker so it can observe stop_
+  generation_.notify_all();
   for (auto &t : workers_) {
     if (t.joinable()) t.join();
   }
@@ -140,7 +137,7 @@ void WorkerPool::DrainBatch(unsigned slot) {
     try {
       (*fn)(i, slot);
     } catch (...) {
-      std::lock_guard<std::mutex> lock(mutex_);
+      std::lock_guard<std::mutex> lock(error_mutex_);
       if (!error_) error_ = std::current_exception();
       next_.store(count, std::memory_order_relaxed);  // skips the rest of the batch
     }
@@ -152,26 +149,18 @@ void WorkerPool::DrainBatch(unsigned slot) {
 void WorkerPool::WorkerMain(unsigned slot) {
   prof::SetThreadName((name_ + " " + std::to_string(slot)).c_str());
   PinThread(big_cpus_);
-  uint64_t seen = 0;
+  int32_t seen = 0;
   for (;;) {
-    {
-      std::unique_lock<std::mutex> lock(mutex_);
-      batch_ready_.wait(lock, [this, &seen] {
-        return stop_.load(std::memory_order_relaxed) || generation_.load(std::memory_order_relaxed) != seen;
-      });
-      if (stop_.load(std::memory_order_relaxed)) return;
-      seen = generation_.load(std::memory_order_relaxed);
-    }
+    generation_.wait(seen, std::memory_order_acquire);
+    seen = generation_.load(std::memory_order_acquire);
+    if (stop_.load(std::memory_order_acquire)) return;
 
     // A batch with few items admits only as many workers as it has items to spare; the rest go back to sleep.
     if (tickets_.fetch_sub(1, std::memory_order_acq_rel) <= 0) continue;
 
     DrainBatch(slot);
 
-    if (outstanding_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-      std::lock_guard<std::mutex> lock(mutex_);  // orders the notification after the caller's wait
-      batch_done_.notify_one();
-    }
+    if (outstanding_.fetch_sub(1, std::memory_order_acq_rel) == 1) outstanding_.notify_one();
   }
 }
 
@@ -191,21 +180,18 @@ void WorkerPool::ParallelFor(size_t count, const std::function<void(size_t, unsi
     return;
   }
 
-  size_t helpers = 0;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    fn_ = &fn;
-    count_ = count;
-    next_.store(0, std::memory_order_relaxed);
-    helpers = std::min(workers_.size(), count - 1);
-    outstanding_.store(helpers, std::memory_order_relaxed);
-    tickets_.store(static_cast<int>(helpers), std::memory_order_release);  // publishes the batch to late workers
-    generation_.fetch_add(1, std::memory_order_release);
-  }
+  // No worker is inside a batch here, so none reads these until it takes a ticket.
+  const size_t helpers = std::min(workers_.size(), count - 1);
+  fn_ = &fn;
+  count_ = count;
+  next_.store(0, std::memory_order_relaxed);
+  outstanding_.store(static_cast<int32_t>(helpers), std::memory_order_relaxed);
+  tickets_.store(static_cast<int32_t>(helpers), std::memory_order_release);  // publishes the batch
+  generation_.fetch_add(1, std::memory_order_release);
   if (helpers == workers_.size()) {
-    batch_ready_.notify_all();
+    generation_.notify_all();
   } else {
-    for (size_t i = 0; i < helpers; ++i) batch_ready_.notify_one();
+    for (size_t i = 0; i < helpers; ++i) generation_.notify_one();
   }
 
   // The calling thread also drains the batch, as slot 0.
@@ -213,15 +199,16 @@ void WorkerPool::ParallelFor(size_t count, const std::function<void(size_t, unsi
 
   // Every item is claimed: places that no worker has taken yet are withdrawn, so the wait below is only for workers
   // that are running items and never for one that has yet to wake.
-  const int unclaimed = tickets_.exchange(0, std::memory_order_acq_rel);
-  if (unclaimed > 0) outstanding_.fetch_sub(static_cast<size_t>(unclaimed), std::memory_order_acq_rel);
+  const int32_t unclaimed = tickets_.exchange(0, std::memory_order_acq_rel);
+  if (unclaimed > 0) outstanding_.fetch_sub(unclaimed, std::memory_order_acq_rel);
 
   std::exception_ptr error;
   {
     // The tail of the batch: time the caller idles while a worker finishes its last item.
     VKA_PROF_SCOPE("pool.join_wait");
-    std::unique_lock<std::mutex> lock(mutex_);
-    batch_done_.wait(lock, [this] { return outstanding_.load(std::memory_order_acquire) == 0; });
+    for (int32_t left; (left = outstanding_.load(std::memory_order_acquire)) != 0;) {
+      outstanding_.wait(left, std::memory_order_acquire);
+    }
     // Every participant has returned from DrainBatch().
     fn_ = nullptr;
     count_ = 0;

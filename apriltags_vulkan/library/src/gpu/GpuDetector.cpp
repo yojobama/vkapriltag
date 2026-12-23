@@ -24,7 +24,7 @@ namespace apriltag_vulkan {
 namespace {
 
 // Frames of at least this many bytes are decimated by several threads.
-constexpr uint64_t kParallelDecimationBytes = uint64_t{1} << 20;
+constexpr uint64_t kParallelDecimationBytes = uint64_t{1} << 18;
 
 using Clock = std::chrono::steady_clock;
 
