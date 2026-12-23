@@ -19,6 +19,7 @@
 #include "vkapriltag/common/Profiler.h"
 #include "vkapriltag/apriltag_family.h"
 #include "vkapriltag/gpu/GpuDetector.h"
+#include "vkapriltag/gpu/GpuRefiner.h"
 #include "vkapriltag/gpu/MultiLevelDetector.h"
 #include "vkapriltag/gpu/QuadDecode.h"
 #include "vkapriltag/vk/Context.h"
@@ -190,6 +191,11 @@ int main(int argc, char **argv) {
           tag_decoder = std::make_unique<apriltag_vulkan::TagDecoder>(
               decoder_config, decimation, threads, apriltag_vulkan::RefineEdgesMethod::kProfile, 0.0f,
               apriltag_vulkan::WorkerPoolOptions(), false, config.small_tag_rescue, pool);
+          if (detector) {
+            auto refiner = apriltag_vulkan::GpuRefiner::Create(ctx, detector->lane(), config);
+            detector->SetRefiner(refiner);
+            tag_decoder->SetGpuRefiner(refiner);
+          }
         }
         eval::Timings t;
         const apriltag_vulkan::DetectionList *dets = nullptr;

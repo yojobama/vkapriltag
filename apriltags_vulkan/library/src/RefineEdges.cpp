@@ -873,14 +873,20 @@ void CorrectClipBias(int width_at_border, const Image *im, Quad *quad) {
   if (delta != 0) GrowQuad(quad, delta);
 }
 
-void RefineEdgesProfile(int quad_decimate, int width_at_border, const Image *im, Quad *quad) {
+void RefineEdgesProfile(int quad_decimate, int width_at_border, const Image *im, Quad *quad, const GpuRefined *gpu) {
   float reach = static_cast<float>(quad_decimate + 1);
   double edge_width = 0;
   // The cell size in pixels, from the first family's border width; 0 when there is none.
   double cell = 0;
   if (width_at_border > 0) cell = geom::MeanSide(quad->p) / width_at_border;
   double truncated = 0;
-  if ((ProfileFeatures() & kWholePixels) != 0 && cell > 0) {
+  if (gpu != nullptr) {
+    if (gpu->ok != 0) {
+      std::copy(&gpu->p[0][0], &gpu->p[0][0] + 8, &quad->p[0][0]);
+      if (gpu->delta != 0) GrowQuad(quad, gpu->delta);
+      return;
+    }
+  } else if ((ProfileFeatures() & kWholePixels) != 0 && cell > 0) {
     const float window = std::max(reach, static_cast<float>(std::min(kPixelReach, 0.45 * cell)));
     if (PixelPass(window, cell, im, quad)) {
       CorrectClipBias(width_at_border, im, quad);
@@ -945,13 +951,18 @@ RefineEdgesMethod ResolveRefineEdgesMethod(RefineEdgesMethod configured) {
   }
 }
 
-void RefineEdges(RefineEdgesMethod method, int decimation, int width_at_border, const Image *im, Quad *quad) {
+bool GpuRefinementMatches() {
+  return (ProfileFeatures() & (kDropOutliers | kClipBias | kWholePixels)) == (kDropOutliers | kClipBias | kWholePixels);
+}
+
+void RefineEdges(RefineEdgesMethod method, int decimation, int width_at_border, const Image *im, Quad *quad,
+                 const GpuRefined *gpu) {
   switch (method) {
     case RefineEdgesMethod::kExact:
       RefineEdgesT<double>(decimation, im, quad);
       return;
     case RefineEdgesMethod::kProfile:
-      RefineEdgesProfile(decimation, width_at_border, im, quad);
+      RefineEdgesProfile(decimation, width_at_border, im, quad, gpu);
       return;
   }
 }

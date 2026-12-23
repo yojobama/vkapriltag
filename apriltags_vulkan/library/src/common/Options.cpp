@@ -28,6 +28,8 @@ const OptionDescriptor kTable[] = {
      "Edge refinement: exact or profile (other values are ignored); used when TagDecoderConfig::refine_edges is set."},
     {"APRILTAG_VK_POLISH", T::kBool, "off", C::kFeature, P::kEnvWins, "TagDecoder::SetPolish",
      "Whole-tag photometric polish of decoded tags."},
+    {"APRILTAG_VK_GPU_REFINE", T::kBool, "off", C::kFeature, P::kEnvOnly, "",
+     "Refine part of the candidates of crowded frames on the GPU while the CPU decodes the rest (integrated GPUs, synchronous mode)."},
     {"APRILTAG_VK_PROFILE_FEATURES", T::kMask, "63", C::kFeature, P::kEnvOnly, "",
      "Bit mask of the profile fit's refinements: 1 outliers, 2 coarse to fine, 4 halfway crossing, 8 clip bias, 16 widen blur, 32 whole pixels."},
     {"APRILTAG_VK_REFINE_ABORT", T::kFloat, "-1", C::kFeature, P::kEnvOnly, "",

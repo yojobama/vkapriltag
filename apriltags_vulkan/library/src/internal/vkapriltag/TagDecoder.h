@@ -89,6 +89,10 @@ class TagDecoder {
   };
   const Stats &last_stats() const { return last_stats_; }
 
+  // Refines the candidates of crowded frames on the GPU as well. The frame passed to Decode() must be the one its
+  // GpuDetector (SetRefiner) was last given; any other frame is refined on the CPU alone.
+  void SetGpuRefiner(std::shared_ptr<GpuRefiner> refiner) { refiner_ = std::move(refiner); }
+
   // Whole-tag photometric polish of decoded tags (off by default; APRILTAG_VK_POLISH=1 turns it on).
   void SetPolish(bool on) { polish_ = on; }
   bool polish() const { return polish_; }
@@ -118,6 +122,7 @@ class TagDecoder {
 
   TagDecoderConfig config_;
   std::shared_ptr<WorkerPool> pool_;
+  std::shared_ptr<GpuRefiner> refiner_;
   RefineEdgesMethod refine_method_;
   int decimation_;
   // APRILTAG_VK_GREY_MARGIN=0 turns off: retry a quad that did not decode as its inner square.
