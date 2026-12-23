@@ -3,6 +3,7 @@
 #include "vkapriltag/common/Options.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -264,6 +265,7 @@ struct DecodeEnv : DecodeSwitches {
   int family_count = 0;
   const own::Decoder *own = nullptr;
   GpuPolisher *polisher = nullptr;      // set while the GPU polishes the frame's tags
+  std::atomic<uint32_t> *refined = nullptr;  // counts the refined candidates, if not null
   const GpuRefiner *refiner = nullptr;  // set while the GPU refines part of the frame's candidates
 };
 
@@ -429,6 +431,7 @@ bool PreRefineRejects(const DecodeEnv &env, Candidate &c) {
 void RefineCandidate(const DecodeEnv &env, Candidate &c) {
   if (!env.refine_edges) return;
   VKA_PROF_SCOPE("tag.refine");
+  if (env.refined != nullptr) env.refined->fetch_add(1, std::memory_order_relaxed);
   RefineEdges(env.refine_method, env.decimation, env.width_at_border, env.im, &c.quad.q,
               env.refiner != nullptr && !c.input.coarse ? env.refiner->Result(c.index) : nullptr);
   c.clock.Lap(&c.refine_ms);
@@ -728,8 +731,11 @@ const DetectionList &TagDecoder::Decode(const std::vector<DetectedQuad> &quads, 
       refiner_->Start(quads, im, env.decimation, env.width_at_border, reversed_border)) {
     env.refiner = refiner_.get();
   }
+  std::atomic<uint32_t> refined{0};
+  if (refiner_ != nullptr) env.refined = &refined;
   if (polisher_ != nullptr && env.polish && polisher_->Begin()) env.polisher = polisher_.get();
   pool_->ParallelFor(quads.size(), [&](size_t i, unsigned slot) { ProcessCandidate(env, quads[i], i, slot); });
+  if (refiner_ != nullptr) refiner_->SetRefined(refined.load());
   if (env.polisher != nullptr) env.polisher->End(&im, pool_.get());
 
   MergeSlotRecords();

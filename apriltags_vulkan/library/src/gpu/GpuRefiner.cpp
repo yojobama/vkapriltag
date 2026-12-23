@@ -183,7 +183,6 @@ void GpuRefiner::Upload(const uint8_t *grey) {
 
 bool GpuRefiner::Start(const std::vector<DetectedQuad> &quads, const Image &image, int decimation, int width_at_border,
                        bool reversed_border) {
-  crowded_ = quads.size() >= kMinQuads;
   const uint8_t *frame = std::exchange(frame_, nullptr);
   batch_count_ = 0;
   if (!crowded_ || frame == nullptr || frame != image.data || image.width != int32_t(width_) || image.height != int32_t(height_) ||

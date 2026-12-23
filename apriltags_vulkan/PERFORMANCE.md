@@ -82,6 +82,7 @@ variables with no configuration field are environment only. For the reasoning be
 | `APRILTAG_VK_REFINE` | enum | profile | `TagDecoder refine_method` | environment wins | Edge refinement: exact or profile (other values are ignored); used when TagDecoderConfig::refine_edges is set. |
 | `APRILTAG_VK_POLISH` | bool | off | `TagDecoder::SetPolish` | environment wins | Whole-tag photometric polish of decoded tags. |
 | `APRILTAG_VK_GPU_REFINE` | bool | off |  | environment only | Refine part of the candidates of crowded frames on the GPU while the CPU decodes the rest (integrated GPUs, synchronous mode). |
+| `APRILTAG_VK_GPU_POLISH` | bool | off |  | environment only | Polish the tags of frames with many of them on the GPU (integrated GPUs, synchronous mode, with polish). |
 | `APRILTAG_VK_PROFILE_FEATURES` | bit mask | 63 |  | environment only | Bit mask of the profile fit's refinements: 1 outliers, 2 coarse to fine, 4 halfway crossing, 8 clip bias, 16 widen blur, 32 whole pixels. |
 | `APRILTAG_VK_REFINE_ABORT` | float | -1 |  | environment only | Profile refinement gives a quad up unrefined when a side's usable profile fraction in the first pass is below this; negative: off. |
 | `APRILTAG_VK_GREY_MARGIN` | bool | on |  | environment only | Retry an undecoded quad as its inner square (grey margin). |
@@ -110,6 +111,9 @@ variables with no configuration field are environment only. For the reasoning be
 
 | Variable | Type | Default | Configuration field | Precedence | Effect |
 | --- | --- | --- | --- | --- | --- |
+| `APRILTAG_VK_GPU_POLISH_TAGS` | int | 16 |  | environment only | Tags the last frame must have had for the GPU to polish this one. |
+| `APRILTAG_VK_GPU_POLISH_BATCH` | int | 0 |  | environment only | Tags in a batch for the GPU polish; 0 makes two batches. |
+| `APRILTAG_VK_GPU_POLISH_QUOTA` | int | 0 |  | environment only | Tags the GPU polishes per frame; 0 balances them against the CPU. |
 | `APRILTAG_VK_WG` | int | device | `ContextOptions::workgroup_size_override` | environment wins | 1D workgroup size (power of two, clamped to limits); must be positive. |
 | `APRILTAG_VK_WG2D` | WxH | device | `ContextOptions::workgroup_size_2d_x/y` | environment wins | 2D workgroup size as <w>x<h>. |
 | `APRILTAG_VK_PIPELINE_CACHE` | bool | on | `ContextOptions::use_pipeline_cache` | environment can only disable | Any value other than a non-zero one disables the on-disk pipeline cache. |
@@ -150,7 +154,7 @@ variables with no configuration field are environment only. For the reasoning be
 | `APRILTAG_VK_POLISH_MINWIN` | float | 0.5 |  | environment only | Polish: smallest window, in pixels. |
 | `APRILTAG_VK_POLISH_SMAXM` | float | 1.3 |  | environment only | Polish: largest blur width as a multiple of the starting estimate. |
 | `APRILTAG_VK_POLISH_TOL` | float | 0.004 |  | environment only | Polish: convergence tolerance of the parameter step. |
-| `APRILTAG_VK_POLISH_ITERS` | float | 6 |  | environment only | Polish: most iterations. |
+| `APRILTAG_VK_POLISH_ITERS` | float | 4 |  | environment only | Polish: most iterations. |
 | `APRILTAG_VK_POLISH_REACH` | float | 1.6 |  | environment only | Polish: how far from the edge, in blur widths, pixels still count. |
 
 ### Device forcing

@@ -1,5 +1,6 @@
 // The public Detector: every mode, pose, strided input, a shared device and the errors.
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -26,6 +27,7 @@
 #include "eval_common.h"
 #include "test_check.h"
 #include "vkapriltag/Detector.h"
+#include "vkapriltag/Types.h"
 
 namespace av = apriltag_vulkan;
 
@@ -269,6 +271,88 @@ int TestYuyvImport() {
 }
 
 // Run without a Vulkan driver: opening a device is a device error.
+void SetEnv(const char *name, const char *value) {
+#ifdef _WIN32
+  _putenv_s(name, value != nullptr ? value : "");
+#else
+  if (value != nullptr) setenv(name, value, 1); else unsetenv(name);
+#endif
+}
+
+constexpr int kCrowdAcross = 10, kCrowdDown = 8;
+
+// A 1280x960 frame of 80 turned tags, ids 0 to 79; `centres` receives where they are.
+std::vector<uint8_t> DrawCrowd(int shift, std::vector<std::array<double, 2>> *centres) {
+  constexpr int kWidth = 1280, kHeight = 960, kFine = 8;
+  const av::Family *family = av::Family::ByName("tag36h11");
+  const int cells = static_cast<int>(family->width_at_border);
+  std::vector<uint8_t> image(size_t(kWidth) * kHeight, 200);
+  centres->clear();
+  for (int id = 0; id < kCrowdAcross * kCrowdDown; ++id) {
+    std::vector<uint8_t> white(size_t(cells) * cells, 0);
+    for (uint32_t b = 0; b < family->nbits; ++b) {
+      if ((family->codes[id] >> (family->nbits - 1 - b)) & 1u) white[size_t(family->bit_y[b]) * cells + family->bit_x[b]] = 1;
+    }
+    const double cx = 66.3 + 126.0 * (id % kCrowdAcross) + shift, cy = 62.7 + 118.0 * (id / kCrowdAcross), a = 0.02 * (id % 20) - 0.19;
+    const double ca = std::cos(a), sa = std::sin(a), cell = 7.0 + 0.1 * (id % 13);
+    centres->push_back({cx, cy});
+    for (int y = int(cy) - 58; y < int(cy) + 58; ++y) {
+      for (int x = int(cx) - 58; x < int(cx) + 58; ++x) {
+        int sum = 0;
+        for (int k = 0; k < kFine * kFine; ++k) {
+          const double dx = x + (k % kFine + 0.5) / kFine - cx, dy = y + (k / kFine + 0.5) / kFine - cy;
+          const double u = (dx * ca + dy * sa) / cell + cells / 2.0, v = (dy * ca - dx * sa) / cell + cells / 2.0;
+          const bool inside = u >= 0 && v >= 0 && u < cells && v < cells;
+          sum += !inside || white[size_t(v) * cells + size_t(u)] ? 200 : 40;
+        }
+        image[size_t(y) * kWidth + x] = static_cast<uint8_t>(sum / (kFine * kFine));
+      }
+    }
+  }
+  return image;
+}
+
+// Corner refinement and polish on the GPU give the CPU's tags and corners in frames with many tags. The GPU gets its first
+// frame after a crowded one, and its share changes from frame to frame.
+void TestCrowded() {
+  const struct {
+    const char *refine, *polish;
+    bool polished;
+  } kCases[] = {{"1", "0", false}, {"0", "1", true}, {"1", "1", true}};
+  constexpr int kFrames = 4;
+  std::vector<std::array<double, 2>> centres[kFrames];
+  std::vector<uint8_t> frames[kFrames];
+  for (int f = 0; f < 2; ++f) frames[f] = frames[f + 2] = DrawCrowd(f, &centres[f]);
+  centres[2] = centres[0];
+  centres[3] = centres[1];
+  av::DetectorOptions options;
+  options.width = 1280;
+  options.height = 960;
+  for (const auto &c : kCases) {
+    options.polish = c.polished;
+    SetEnv("APRILTAG_VK_GPU_REFINE", "0");
+    SetEnv("APRILTAG_VK_GPU_POLISH", "0");
+    av::Detector cpu(options);
+    SetEnv("APRILTAG_VK_GPU_REFINE", c.refine);
+    SetEnv("APRILTAG_VK_GPU_POLISH", c.polish);
+    av::Detector gpu(options);
+    double worst = 0;
+    for (int f = 0; f < kFrames; ++f) {
+      const std::vector<av::Detection> a = cpu.Detect(frames[f].data()).detections, b = gpu.Detect(frames[f].data()).detections;
+      CHECK(a.size() == size_t(kCrowdAcross * kCrowdDown) && b.size() == a.size());
+      for (size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+        CHECK(a[i].id == b[i].id);
+        CHECK(std::hypot(b[i].c[0] - centres[f][size_t(b[i].id)][0], b[i].c[1] - centres[f][size_t(b[i].id)][1]) < 0.05);
+        for (int k = 0; k < 4; ++k) worst = std::max(worst, std::hypot(a[i].p[k][0] - b[i].p[k][0], a[i].p[k][1] - b[i].p[k][1]));
+      }
+    }
+    std::printf("  refine %s polish %s: corners within %.4f px of the CPU's\n", c.refine, c.polish, worst);
+    CHECK(worst < 0.02);
+  }
+  SetEnv("APRILTAG_VK_GPU_REFINE", nullptr);
+  SetEnv("APRILTAG_VK_GPU_POLISH", nullptr);
+}
+
 void TestNoDevice() {
   CHECK(Throws(av::ErrorCode::kDevice, [] { av::Device::Create(); }));
 }
@@ -616,6 +700,7 @@ int main(int argc, char **argv) {
     if (all || which == "lifetime") {
       for (uint32_t depth : {1u, 2u}) TestPipelinedLifetime(depth, true), TestPipelinedLifetime(depth, false);
     }
+    if (all || which == "crowded") TestCrowded();
     if (all || which == "levels") TestLevels();
     if (all || which == "pose") TestPose();
     if (all || which == "stride") TestStride();
