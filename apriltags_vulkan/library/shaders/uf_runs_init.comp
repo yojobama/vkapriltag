@@ -16,30 +16,29 @@ layout(push_constant) uniform PushConstants {
 #include "bit_runs.glsl"
 
 void main() {
-  uint x0, y;
-  if (!ThreadWord(x0, y)) return;
+  uint x0, y, place;
+  if (!ThreadWord(x0, y, place)) return;
   uint word = y * MaskWords() + x0 / 16u;
   uint planes = Planes(masks[word]);
   if (planes == 0u) return;
   uint left = x0 > 0u ? Planes(masks[word - 1u]) : 0u;
   uint above = (y & 3u) != 0u ? Planes(masks[word - MaskWords()]) : 0u;
-  uint base = y * pc.width + x0;
+  uint run_starts = RunStarts(planes);
+  uint left_starts = RunStarts(left);
+  uint above_starts = RunStarts(above);
   for (uint todo = Starts(planes) & Share(); todo != 0u; todo &= todo - 1u) {
-    uint b = uint(findLSB(todo));
-    uint half_shift = b & 16u;
-    uint s = b & 15u;
-    uint plane = (planes >> half_shift) & 0xFFFFu;
-    uint length = uint(findLSB(~(plane >> s)));
-    blob_size[base + s] = min(length, pc.min_blob_pixels);
-    uint left_plane = (left >> half_shift) & 0xFFFFu;
-    uint link = base + s;
-    if (s == 0u && (left_plane & 0x8000u) != 0u) {
-      link = base - 16u + RunStart(left_plane, 15u);
+    uint bit = LowestBit(todo);
+    uint run = RunFrom(planes, bit) & (bit > 0xFFFFu ? 0xFFFF0000u : 0xFFFFu);
+    uint position = Position(run_starts, Pixel(bit));
+    uint entry = Entry(place, position);
+    blob_size[entry] = min(uint(bitCount(run)), pc.min_blob_pixels);
+    uint link = place * 16u + position;
+    if ((bit == 1u || bit == 0x10000u) && (left & (bit << 15u)) != 0u) {
+      link = LeftPlace(place) * 16u + Position(left_starts, 0x8000u);
     } else {
-      uint above_plane = (above >> half_shift) & 0xFFFFu;
-      uint touching = above_plane & (((1u << length) - 1u) << s);
-      if (touching != 0u) link = base - pc.width + RunStart(above_plane, uint(findLSB(touching)));
+      uint touching = above & run;
+      if (touching != 0u) link = (place - 4u) * 16u + Position(above_starts, Pixel(LowestBit(touching)));
     }
-    parent[base + s] = link;
+    parent[entry] = link;
   }
 }
