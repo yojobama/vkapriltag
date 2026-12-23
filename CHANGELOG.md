@@ -34,6 +34,9 @@ changes (sections such as 8ac or 8bb cited below) are in
 
 ### Changed
 
+- **Faster labelling on integrated GPUs**: the labelling tables hold the runs in use side by side instead of one entry per pixel. Orange Pi 5
+  Plus, total per frame: 2448x2048 images of about 100 tags 7.5% less at decimation 2 and 13.4% less at decimation 1, VGA and 1280x720 2 to 5%
+  less. The detections are the same.
 - **Better use of the caches and cheaper thread wake-ups.** Worker threads sleep on a counter instead of a mutex and condition variable, the
   corner refinement asks for pixels ahead of use, and frames from 256 KB (was 1 MB) are decimated by several threads in whole cache lines.
   Orange Pi 5 Plus, four threads: 4% less per frame at 1280x720 and decimation 2, 0.4 to 1% less elsewhere. The detections are the same.
