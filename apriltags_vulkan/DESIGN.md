@@ -23,8 +23,7 @@ is slow and the GPU is idle, and it is verified on a discrete AMD GPU as well. I
   than as compute shaders, and the quad fit on the GPU was built once and removed: it cost more than it saved on the desktop
   and needed features (64-bit floats, extended subgroup types) the Mali does not have (`DECISIONS.md` section 2).
 - **Pose stays on the CPU.** It is per detected tag, tiny, and a GPU round trip would cost more than the solve.
-- **The honest limit.** A CPU detector (NAPA) is about 3.6 times faster on small frames on the desktop and 2 to 6 times on the
-  Pi: the GPU path has a floor of 0.3 ms (desktop) to 0.5 to 0.75 ms (Mali) from the dispatch chain. The GPU wins where per-pixel
+- **The honest limit.** A good CPU detector can be faster on small frames: the GPU path has a floor of 0.3 ms (desktop) to 0.5 to 0.75 ms (Mali) from the dispatch chain. The GPU wins where per-pixel
   work dominates (large frames, decimation 1, noisy frames). A CPU or hybrid front end was never built.
 
 ## 3. Why these stages, in this order

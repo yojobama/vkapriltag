@@ -1,7 +1,7 @@
 # SWIG bindings
 
 `vkapriltag.i` wraps the public `Detector` (`include/vkapriltag/Detector.h`) for other languages. Python is built and
-tested; Java and C# are generated from the same file.
+tested; Java and C# are experimental: they are generated from the same file, but not compiled or run in our checks.
 
 ## Python
 

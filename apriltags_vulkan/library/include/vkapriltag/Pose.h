@@ -19,10 +19,11 @@ struct TagPose {
   int iterations = 0;
 };
 
-// The two candidate solutions of the planar pose ambiguity.
+// The two poses that can explain the four corners of one flat tag; seen from far away or straight on they are hard to
+// tell apart. `Result::poses` holds the one with the smaller error. `valid` is false for a solution that does not exist.
 struct TagPosePair {
-  TagPose solution1;  // orthogonal iteration from the homography seed
-  TagPose solution2;  // the second local minimum, if one exists
+  TagPose solution1;  // found from the detection's homography
+  TagPose solution2;  // the other local minimum
 };
 
 }  // namespace apriltag_vulkan

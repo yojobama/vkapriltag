@@ -75,6 +75,14 @@ void TestSync() {
   CHECK(!r.detections.empty() && r.detections[0].family != nullptr && std::string(r.detections[0].family->name) == "tag36h11");
   CHECK(r.timing.total_ms > 0.0 && r.timing.gpu_ms > 0.0 && r.timing.candidates >= 1);
   CHECK(!detector.Describe().empty());
+  // The corners' documented order: H at (-1, 1), (1, 1), (1, -1), (-1, -1).
+  const double tag[4][2] = {{-1, 1}, {1, 1}, {1, -1}, {-1, -1}};
+  for (const av::Detection &d : r.detections) {
+    for (int k = 0; k < 4; ++k) {
+      const double x = tag[k][0], y = tag[k][1], w = d.H[6] * x + d.H[7] * y + d.H[8];
+      CHECK(std::hypot((d.H[0] * x + d.H[1] * y + d.H[2]) / w - d.p[k][0], (d.H[3] * x + d.H[4] * y + d.H[5]) / w - d.p[k][1]) < 0.01);
+    }
+  }
 }
 
 void TestPipelined(uint32_t depth) {
@@ -464,6 +472,9 @@ void TestErrors() {
     d.Detect(nullptr);
   }));
   CHECK(Throws(av::ErrorCode::kInvalidArgument, [&] { av::DetectorOptions o = base; o.probe_margin = -1.0f; av::Detector d(o); }));
+  for (const double size : {-0.1, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+    CHECK(Throws(av::ErrorCode::kInvalidArgument, [&] { av::DetectorOptions o = base; o.tag_size = size; av::Detector d(o); }));
+  }
   CHECK(Throws(av::ErrorCode::kInvalidArgument, [&] {
     av::DetectorOptions o = base;
     o.probe_margin = std::numeric_limits<float>::quiet_NaN();

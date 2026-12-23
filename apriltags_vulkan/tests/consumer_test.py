@@ -62,6 +62,9 @@ def main():
         print(f"installed {len(installed)} files")
         if not any(p.endswith("vkapriltagConfig.cmake") for p in installed):
             failures.append("vkapriltagConfig.cmake was not installed")
+        for name in ("LICENSE", "NOTICE"):
+            if not any(p.endswith("doc/vkapriltag/" + name) for p in installed):
+                failures.append(f"{name} was not installed")
 
         build = os.path.join(work, "consumer-build")
         cfg = [args.cmake, "-S", args.consumer, "-B", build, "-G", args.generator, f"-DCMAKE_PREFIX_PATH={prefix}",
