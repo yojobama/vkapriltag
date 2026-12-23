@@ -58,6 +58,9 @@ constexpr uint32_t kSlotPointCount = 3;
 constexpr uint32_t kSlotRawBlobs = 4;
 constexpr uint32_t kSlotHashDrops = 5;
 constexpr uint32_t kSlotOversizedSortBlobs = 6;
+constexpr uint32_t kCounterSlots = 7;
+// In a slot until the GPU writes it; no counter gets this high.
+constexpr uint32_t kNotWritten = UINT32_MAX;
 constexpr VkDeviceSize kCounterStagingBytes = 64;
 
 // Largest blob the sort orders (larger ones pass through unsorted); it also bounds mode 2's cost.
@@ -503,12 +506,20 @@ void GpuDetector::RecordCounterCopy(VkCommandBuffer cmd, const vk::Buffer &count
   counter.RecordCopyTo(cmd, counter_staging_, 4, 0, VkDeviceSize(slot) * 4);
 }
 
+void GpuDetector::ArmCounterSlots() {
+  uint32_t values[kCounterSlots];
+  std::fill(std::begin(values), std::end(values), kNotWritten);
+  counter_staging_.Write(values, sizeof(values));
+}
+
 uint32_t GpuDetector::ReadCounterSlot(uint32_t slot) {
   VKA_PROF_SCOPE("gpu.counter_read");
   const auto t0 = Clock::now();
   uint32_t value = 0;
   counter_staging_.Read(&value, 4, VkDeviceSize(slot) * 4);
   last_profile_.cpu_counter_read_ms += MsSince(t0, Clock::now());
+  // A driver that resets a hung GPU can signal the fence of work that never ran.
+  if (value == kNotWritten) throw DeviceError("the GPU did not finish the frame although its fence was signalled");
   return value;
 }
 
@@ -524,6 +535,7 @@ void GpuDetector::SubmitTimedAndWait(VkCommandBuffer cmd) {
   VKA_PROF_SCOPE("gpu.submit_wait");
   const auto t0 = Clock::now();
   if (prof::Enabled() && frame_first_submit_ns_ == 0) frame_first_submit_ns_ = ToNs(t0);
+  ArmCounterSlots();
   lane_.SubmitAndWait(cmd, std::exchange(pending_wait_, VK_NULL_HANDLE),
                      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
   last_profile_.cpu_submit_wait_ms += MsSince(t0, Clock::now());
@@ -1101,6 +1113,7 @@ void GpuDetector::SubmitTimed(const Submission &s) {
   const auto t0 = Clock::now();
   if (prof::Enabled() && frame_first_submit_ns_ == 0) frame_first_submit_ns_ = ToNs(t0);
   const VkSemaphore wait = std::exchange(pending_wait_, VK_NULL_HANDLE);
+  ArmCounterSlots();
   if (s.persistent) {
     lane_.SubmitPersistentAndWait(s.cmd, wait, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                   s.flagged ? completion_flag_.get() : nullptr);

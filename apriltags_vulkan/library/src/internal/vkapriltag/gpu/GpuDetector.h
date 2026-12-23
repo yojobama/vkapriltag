@@ -187,6 +187,9 @@ class GpuDetector {
   // it back after the submission retires.
   void RecordCounterCopy(VkCommandBuffer cmd, const vk::Buffer &counter, uint32_t slot);
   // Non-const: adds its cost to last_profile_.
+  // Marks every slot as not written; called before each submission.
+  void ArmCounterSlots();
+  // A slot the last submission wrote; throws DeviceError if it did not.
   uint32_t ReadCounterSlot(uint32_t slot);
 
   // Wrappers for lane_.BeginCommands()/SubmitAndWait() that add host-side cost to last_profile_.

@@ -92,8 +92,8 @@ struct DeviceCaps {
   // Reported for diagnostics only; no shader requires them.
   bool has_shader_float64 = false;
   bool has_shader_int64 = false;
-  // VK_KHR_8bit_storage (or core 1.2) with storageBuffer8BitAccess; enabled at device creation and
-  // selects the 8-bit-storage shader variants.
+  // VK_KHR_8bit_storage + storageBuffer8BitAccess + shaderInt8; enabled at device creation and selects
+  // the 8-bit-storage shader variants.
   bool has_8bit_storage = false;
   // VK_KHR_shader_atomic_int64 + shaderBufferInt64Atomics + shaderInt64.
   bool has_int64_atomics = false;

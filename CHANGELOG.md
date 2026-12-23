@@ -11,6 +11,9 @@ changes (sections such as 8ac or 8bb cited below) are in
 
 ### Fixed
 
+- **A hung GPU was reported as "no tags".** Some drivers signal the fence of work that a reset has dropped, and the counters then read as zero or as
+  the previous frame's. A frame the GPU did not finish is now a device error (`kDevice`).
+- **The 8-bit shaders used `shaderInt8` without enabling it.** It is now enabled; devices without it use the 32-bit shaders.
 - **Pipelined mode with a stride decoded frames on the wrong pixels.** Every strided frame was packed into one buffer, which the next call
   overwrote while the frame was still in flight; the buffer was also freed before the pipeline when the detector was destroyed. Each frame in
   flight now has its own buffer.
