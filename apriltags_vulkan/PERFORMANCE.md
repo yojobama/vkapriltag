@@ -218,6 +218,13 @@ Orange Pi; `tools/napa_corpus`), median / 95th percentile in ms, best of two rou
 2.0.0-pre3 on the Orange Pi, every second frame of the corpus (2,102 frames), four threads on the A76 cores, best of two
 rounds per frame: **0.872 / 2.105 ms** at decimation 1 and **0.513 / 0.959 ms** at decimation 2.
 
+The desktop, measured back to back on 2026-12-23 with a newer driver than the table above (4,003 frames, best of two rounds per frame):
+
+| | v1.10.1 | 2.0.0-pre2 | 2.0.0-pre3 |
+| --- | --- | --- | --- |
+| Decimation 1 | 0.399 / 0.763 | 0.387 / 0.770 | 0.340 / 0.708 |
+| Decimation 2 | 0.339 / 0.629 | 0.277 / 0.537 | 0.240 / 0.450 |
+
 "Compatibility mode" is the 15-variable set that switches every 1.10 behaviour off (see CHANGELOG, "Upgrading").
 At 1920x1080 the desktop median is 0.570 ms. Known regression against 1.9.0: candidate-rich frames (JPEG-like
 noise) at decimation 2 are 8 to 14% slower on the desktop, because the accuracy defaults refine and retry more

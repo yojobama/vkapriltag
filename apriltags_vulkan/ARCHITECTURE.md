@@ -284,6 +284,13 @@ puts first the "plain" pixels, whose window holds at most one cell boundary per 
 `ModelPass` handles larger windows and motion blur (four taps at a time). `Evaluate` works in blocks of 128 pixels, so that the
 model, the weights and the normal equations of a block stay in the L1 cache.
 
+With `APRILTAG_VK_GPU_POLISH`, `GpuPolisher` (`gpu/GpuPolisher.cpp`, `shaders/polish.comp`) fits part of the tags of a crowded frame on the GPU, one
+workgroup per tag, from the frame's mapped buffer. `PreparePolish` keeps tags with small cells or wide blur on the CPU, and `FinishPolish` hands back
+results that turn out to need the CPU's larger windows. The tags go out in two batches while the CPU decodes and polishes the rest; the GPU's share
+follows the time the CPU waited for it in the last frame. It needs unified memory, subgroups of at least 8 and mode `kSync`. `GpuRefiner`
+(`APRILTAG_VK_GPU_REFINE`) does the same for corner refinement. Both are submissions of their own, because the quads they work on come from
+the CPU's fit after the detection submission.
+
 ### 6.5 Decode, families and reconcile (`OwnDecode.cpp`, `Family.cpp`)
 
 `own::Decoder` samples a quad against every family of its border polarity: a homography solved by Gaussian elimination, a

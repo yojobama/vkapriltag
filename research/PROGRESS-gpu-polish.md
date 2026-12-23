@@ -1,24 +1,25 @@
-# Polish and corner refinement on the GPU (2026-12-23, in progress)
+# Polish and corner refinement on the GPU (2026-12-23)
 
 Branch `perf/2026-12-gpu-refine-2`, from `main` 3d24092 (2.0.0-pre3) with the prototype `research/2026-12-gpu-refine` merged. Orange Pi 5 Plus,
-Lumenvision stopped, frequencies fixed, A76 cores. ICRA = 11 boards with about 110 tags, decimation 2. Not merged, not pushed.
+Lumenvision stopped, frequencies fixed, A76 cores. ICRA = 11 boards with about 110 tags, decimation 2.
 
 ## Polish (`APRILTAG_VK_GPU_POLISH`, off by default)
 
 `shaders/polish.comp` runs the whole fit of a tag in one workgroup; `gpu/GpuPolisher.*` gives the GPU a balanced share of the tags while the CPU
 decodes. Tags with wide blur, motion blur or small cells stay on the CPU.
 
-| ICRA total, polish on | 2.0.0-pre3 | CPU, four steps | with the GPU |
+| ms per frame, polish on | 2.0.0-pre3 | CPU, four steps | with the GPU |
 | --- | --- | --- | --- |
-| 4 threads | 17.6 | 15.5 | 10.2 ms |
-| 2 threads | not measured | 26.8 | 13.5 ms |
-| 1 thread | not measured | 49.9 | 20.8 ms |
+| ICRA d2, 4 threads | 17.6 | 15.5 | 10.2 |
+| ICRA d2, 2 threads | not measured | 26.8 | 13.5 |
+| ICRA d2, 1 thread | 58.1 | 49.7 | 21.1 |
+| ICRA d1, 4 threads | 24.7 | 22.7 | 17.3 |
+| dense-tags d2 (30 tags), 4 threads | 2.56 | 2.50 | 2.16 |
 
-- dense-tags (30 tags per frame, 4 threads): 2.40 to 2.12 ms. Frames with 1 to 3 tags were slower on the GPU, hence the limit of 16 tags. These
-  were measured before the balancing was fixed.
+- Frames with few tags stay on the CPU and take the same time as before (within 1%); on the GPU they were 2 to 20% slower, hence the limit of 16.
 - Four steps instead of six: same corpus errors, ICRA medians unchanged. Three steps raise the ICRA rotation median by 0.005 px.
-- Accuracy with every suitable tag on the GPU: as the CPU on ICRA and the corpus, except overexposed (p95 0.209 px), which was a 16-bit overflow.
-  After the fix five sets including overexposed match; the whole corpus was not scored again.
+- Accuracy: the whole corpus gives the CPU's percentiles, with the balanced share and with every suitable tag on the GPU (7,146 found, median
+  0.0106 px, p95 0.0548 px); ICRA too (medians 0.276 and 0.192 px, p95 within 0.001 px).
 - Shared memory limits how many workgroups run at once: less of it and 128 threads per workgroup took the fit from 10.8 to 5.5 ms.
 - Not kept: reusing the normal matrix in later steps (0.3 ms less, overexposed median 0.018 to 0.024 px).
 
@@ -33,12 +34,17 @@ It adds 0.06 to 0.11 ms per frame; an empty submission costs about 0.10 ms.
 
 ## Checks
 
-ctest 57 of 57, 18 of 18 GPU tests with the options forced on, thread and address/undefined sanitisers clean, new test `facade_crowded`. Default
-output against pre3: same tags in 77,569, largest move 0.0015 px. MSVC builds; its GPU tests need a PC restart (hung driver).
+Orange Pi: ctest 57 of 57, 18 of 18 GPU tests with the options forced on, thread and address/undefined sanitisers clean, new test `facade_crowded`.
+Default output against pre3: same tags in 77,569, largest move 0.0015 px.
+
+RX 9060 XT (Windows, MSVC), after the restart: all tests pass, one skipped (DMA-BUF). The GPU polish and refinement need unified memory, so they do
+not run there. Full corpus against pre3: same tags in 14,276, largest move 0.0025 px, and the same time.
+
+Three trace tests first differed there; none was a detection bug:
+- `unfused_*`: the prewarm thread's submission landed in the trace in 13 of 40 runs (pre2 as well). The test now turns it off.
+- `integrated_like_d2`: the expected trace had the counting sort, which the profile did not switch on. It does now.
+- `unfused_no_8bit_d2`: one blob fewer, rejected by the outline test (dd176af). Without that test the old trace matches. Recorded again.
 
 ## Open
 
-- Final timing table and ICRA scores with the balanced share (`fg.sh`) were interrupted by the PC restart: run again.
-- Score the whole corpus again with all tags on the GPU, after the overflow fix.
-- CHANGELOG, ARCHITECTURE 6.4 and DECISIONS entries; whether the GPU polish should be on by default with polish.
-- After the restart: GPU tests on the RX 9060 XT, pre2 against main, desktop figures for the README.
+- Whether the GPU polish should be on by default with polish. Untested on integrated GPUs other than the Mali-G610.

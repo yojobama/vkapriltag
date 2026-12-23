@@ -79,7 +79,9 @@ int Run(int argc, char **argv) {
   config.height = static_cast<uint32_t>(frame.height);
   config.decimation = decimation;
 
-  config.keepalive_ms = 0;  // its thread submits at any time, which the trace would record
+  // The keep-alive thread, which also prewarms, submits at any time and would show up in the trace.
+  config.keepalive_ms = 0;
+  config.prewarm_lead_us = 0;
   apriltag_vulkan::GpuDetector detector(ctx, config);
   apriltag_vulkan::vk::DispatchTrace::Start();
   detector.Detect(frame.grey.data());
