@@ -38,8 +38,8 @@ most frames of a slow scene), `MultiLevelDetector` (several decimations; slower 
 
 - No lens-distortion handling: undistort corners before pose. Pose needs intrinsics and the physical tag size (translation scales
   linearly with the size).
-- Decimation is fixed per detector (default 2); width and height must each divide by it. One border polarity per run. Frames must be
-  tightly packed 8-bit grey.
+- Decimation is fixed per detector (default 2); width and height must each divide by it. One border polarity per run. Frames are
+  8-bit grey, tightly packed or with a row stride (such frames are copied).
 - Defaults favour accuracy: dense-profile refinement, grey-margin and third-bit recoveries, per-family correction limits, early
   reject, block-averaging decimation and a noise-adaptive contrast floor (the last needs 8-bit storage). Opt-in accuracy features:
   `SMALL_RESCUE`, `HULL_QUAD`, `POLISH`. Each switch is listed in the generated table in `PERFORMANCE.md` section 2.
@@ -67,7 +67,7 @@ ctest --test-dir build --output-on-failure
 | --- | --- | --- |
 | `VKAPRILTAG_BUILD_APPS` | `ON` | The V4L2 camera sample app (Linux only) |
 | `VKAPRILTAG_BUILD_TOOLS` | `ON` | Evaluation, benchmark and validation tools |
-| `VKAPRILTAG_BUILD_TESTS` | `ON` | Unit, golden-detection, decode-differential and lint tests (17 in all; `ARCHITECTURE.md` section 10) |
+| `VKAPRILTAG_BUILD_TESTS` | `ON` | Unit, golden-detection, decode-differential and lint tests (`ARCHITECTURE.md` section 10) |
 | `VKAPRILTAG_EMBED_SHADERS` | `ON` | Compile SPIR-V into the library so a deployed build needs no files beside it |
 | `VKAPRILTAG_UPSTREAM_VALIDATION` | `OFF` | Fetch stock libapriltag v3.4.5 and build the reference validation tools (`apriltag_vulkan_validate`, the pose tools, `vk_eval --ref`) |
 | `VKAPRILTAG_REGEN_VECTORS` | `OFF` | With the option above: rebuild the recorded decode test vectors |
@@ -104,21 +104,60 @@ the previous one; keep each frame unchanged until its result is back, or call `D
 `options.intrinsics` adds a pose per detection (`result.poses`); several cameras share one `Device`. Failures throw
 `apriltag_vulkan::Error` with a code. `apps/apriltag_vulkan/main.cpp` is a complete V4L2 example.
 
-Python, and through the same SWIG interface Java and C#, are in [apriltags_vulkan/bindings/swig](apriltags_vulkan/bindings/swig/README.md).
+Corners, pixel coordinates and ids are described in `vkapriltag/Detection.h`. A frame that the GPU did not finish, for example after a
+driver reset, throws `Error` with `ErrorCode::kDevice`; make a new `Detector` then. `ImportHostFrame` is experimental.
+
+Python, and through the same SWIG interface Java and C# (experimental), are in [apriltags_vulkan/bindings/swig](apriltags_vulkan/bindings/swig/README.md).
+
+## Install and use from CMake
+
+Packages for Debian and Ubuntu (amd64 and arm64) are on the [releases page](https://github.com/yojobama/vkapriltag/releases):
+
+```sh
+sudo apt install ./vkapriltag_<version>_<arch>.deb
+```
+
+or install a build with `cmake --install build --prefix <dir>`. Then, in your project (C++20):
+
+```cmake
+cmake_minimum_required(VERSION 3.16)
+project(my_app CXX)
+set(CMAKE_CXX_STANDARD 20)
+find_package(vkapriltag 2 REQUIRED)
+add_executable(my_app main.cpp)
+target_link_libraries(my_app PRIVATE vkapriltag::vkapriltag)
+```
+
+## Moving from 1.x
+
+One `Detector` replaces the separate stages, and libapriltag's types are gone.
+
+| 1.x | 2.0 |
+| --- | --- |
+| `vk::Context`, `DetectorConfig`, `GpuDetector`, `QuadDecode`, `TagDecoder` | `Detector` with `DetectorOptions` (`Detector.h`) |
+| `apriltag_detector_t` with families added | `options.families = {"tag36h11"}` |
+| `config.tag_width`, `reversed_border`, `normal_border` | taken from the family |
+| `td->refine_edges` | `options.refine_edges` (now on by default) |
+| `Detect()`, then two `Decode()` calls | `detector.Detect(grey)`, then `result.detections` |
+| `zarray_t *` of `apriltag_detection_t *` | `std::vector<Detection>`; the same `id`, `hamming`, `decision_margin`, `c` and `p`, with `H` as `double[9]` |
+| `PoseEstimator` | `options.tag_size` and `options.intrinsics`, then `result.poses` |
+| `FramePipeline`, `TrackingDetector`, `MultiLevelDetector` | `Mode::kPipelined`, `Mode::kTracking`, `options.levels` |
+| several cameras on one `Context` | one `Device` passed to each `Detector` |
+
+Failures throw `apriltag_vulkan::Error`. The `APRILTAG_VK_*` environment variables still override the options.
 
 ## Performance
 
-Medians over the 26-scenario corpus at the defaults (v1.10.0; later changes are timed in `PERFORMANCE.md` section 3):
+Medians over the 26-scenario corpus at the defaults:
 
-| | v1.9.0 | v1.10.0 |
-| --- | --- | --- |
-| Tags found, decimation 1 / 2 | 94.4% / 92.5% | 97.0% / 97.3% |
-| Median corner error (worst corner), decimation 1 | 0.041 px | 0.018 px |
-| Frame total, RX 9060 XT, decimation 1 / 2 | 0.923 / 0.556 ms | 0.356 / 0.299 ms |
-| Frame total, Orange Pi 5 Plus, decimation 1 / 2 | 2.549 / 1.230 ms | 1.058 / 0.743 ms |
+| | v1.9.0 | v1.10.0 | 2.0.0-pre3 |
+| --- | --- | --- | --- |
+| Tags found, decimation 1 / 2 | 94.4% / 92.5% | 97.0% / 97.3% | 97.0% / 97.3% |
+| Median corner error (worst corner), decimation 1 | 0.041 px | 0.018 px | 0.012 px |
+| Frame total, RX 9060 XT, decimation 1 / 2 | 0.923 / 0.556 ms | 0.356 / 0.299 ms | not measured yet |
+| Frame total, Orange Pi 5 Plus, decimation 1 / 2 | 2.549 / 1.230 ms | 1.058 / 0.743 ms | 0.872 / 0.513 ms |
 
-A CPU detector (NAPA) is about 3.6 times faster than this on small frames on the desktop; the GPU path pays off on large frames and at
-decimation 1. On the Orange Pi set the A76 CPU governors to `performance` (`PERFORMANCE.md` section 4). Per-version detail for 1.8.0
+A good CPU detector can be faster on small frames; the GPU path pays off on large frames and at decimation 1. On the Orange Pi set the A76 CPU governors to `performance` (`PERFORMANCE.md` section 4). Per-version detail for 1.8.0
 and 1.9.0 is in [apriltags_vulkan/archive/README-1.10-history.md](apriltags_vulkan/archive/README-1.10-history.md) and the
 [changelog](CHANGELOG.md); its tables predate the current defaults and name refinement methods that no longer exist.
 

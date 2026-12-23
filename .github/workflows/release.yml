@@ -80,6 +80,12 @@ jobs:
       - name: Check the package includes the integer dot product shader
         run: dpkg-deb -c build/*.deb | grep decimate_box_dot_u8.comp.spv
 
+      - name: Check the package has the licence files and needs the Vulkan development package
+        run: |
+          dpkg-deb -c build/*.deb | grep /usr/share/doc/vkapriltag/LICENSE
+          dpkg-deb -c build/*.deb | grep /usr/share/doc/vkapriltag/NOTICE
+          dpkg-deb -f build/*.deb Depends | grep libvulkan-dev
+
       - name: Check the package has no libapriltag
         # The library does not use upstream: no upstream files in the package, no dependency on it, nothing fetched.
         run: |

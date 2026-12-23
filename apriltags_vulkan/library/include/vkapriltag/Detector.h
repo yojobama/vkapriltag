@@ -73,6 +73,8 @@ class Device {
   std::unique_ptr<Impl> impl_;
 };
 
+// What a detector does. An APRILTAG_VK_* environment variable that is set overrides the matching option (for example
+// APRILTAG_VK_POLISH overrides `polish`); PERFORMANCE.md lists them.
 struct DetectorOptions {
   uint32_t width = 0;   // frame size in pixels; each must divide by `decimation`
   uint32_t height = 0;
@@ -90,14 +92,13 @@ struct DetectorOptions {
   bool hull_quad = false;          // recover tags whose border is partly covered
   bool polish = false;             // fit the whole tag's appearance for the most precise corners (slower)
 
-  // Candidate filters. The APRILTAG_VK_MIN_DIFF, APRILTAG_VK_MIN_TAG_PX and APRILTAG_VK_PROBE_MARGIN
-  // environment variables override the matching field. Small-tag rescue adjusts the first two on top of these.
+  // Candidate filters. Small-tag rescue adjusts the first two on top of these.
   uint32_t min_white_black_diff = 5;  // smallest grey-level contrast of a block that is labelled, 0 to 255 (rescue: at least 8)
   uint32_t min_cluster_pixels = 24;   // fewest boundary points of a blob in the decimated image (below 2: 2; rescue: at most 8)
   uint32_t min_tag_pixels = 0;        // smallest tag side in full-resolution pixels; raises the cluster minimum (0: off)
   float probe_margin = 0.0f;          // drops a candidate whose unrefined decision margin (grey levels) is below this (0: off)
 
-  // Pose, from the detections' homographies, when `tag_size` is positive (in the unit you want the pose in).
+  // Pose, from the detections' homographies, when `tag_size` is positive (in the unit you want the pose in; 0: no pose).
   CameraIntrinsics intrinsics;
   double tag_size = 0.0;
 
@@ -147,6 +148,7 @@ class Detector {
   // not `ready`, so call it until then to drain every frame. Other modes: the last result.
   const Result &Flush();
 
+  // Experimental: on a device whose imported memory is not coherent the GPU may read old pixels; use Detect() if in doubt.
   // Reads this frame buffer in place instead of copying it: `bytes` at least width * height, and `ptr` and `bytes`
   // aligned as the device requires. Later calls to Detect() with the same pointer use the import. The buffer must
   // outlive the detector.

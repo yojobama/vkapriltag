@@ -99,6 +99,9 @@ struct Detector::Impl {
     if (!std::isfinite(options.probe_margin) || options.probe_margin < 0.0f) {
       Fail(ErrorCode::kInvalidArgument, "probe_margin must be finite and not negative");
     }
+    if (!std::isfinite(options.tag_size) || options.tag_size < 0.0) {
+      Fail(ErrorCode::kInvalidArgument, "tag_size must be finite and not negative");
+    }
     if (options.min_white_black_diff > 255) Fail(ErrorCode::kInvalidArgument, "min_white_black_diff must be at most 255");
     if (options.mode == Mode::kPipelined && options.pipeline_depth != 1 && options.pipeline_depth != 2) {
       Fail(ErrorCode::kInvalidArgument, "pipeline_depth must be 1 or 2");

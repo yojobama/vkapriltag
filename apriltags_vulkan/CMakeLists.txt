@@ -74,6 +74,8 @@ set(CPACK_PACKAGE_CONTACT "https://github.com/yojobama/vkapriltag")
 set(CPACK_GENERATOR "DEB")
 # dpkg-shlibdeps-derived Depends: (requires dpkg-dev).
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+# The library is static, so programs that use it link the Vulkan loader themselves.
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "libvulkan-dev")
 set(CPACK_DEBIAN_PACKAGE_SECTION "libdevel")
 # <name>_<version>_<arch>.deb; the architecture is auto-detected from the build host.
 set(CPACK_DEBIAN_FILE_NAME "DEB-DEFAULT")

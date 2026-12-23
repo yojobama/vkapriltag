@@ -187,9 +187,9 @@ variables with no configuration field are environment only. For the reasoning be
 
 ## 3. Measured performance
 
-**How current these numbers are.** The last whole-corpus timing on both machines is the v1.10.0 validation
-(archived section 8az, below). Later changes were timed on the desktop only, one change at a time, and are
-listed separately; nothing newer than 1.10.0 has been timed on the Orange Pi as a whole. The 1.7-era table
+**How current these numbers are.** The Orange Pi was timed as a whole with 2.0.0-pre3 on 2026-12-23 (section 3.1). The
+desktop's last whole-corpus timing is the v1.10.0 validation (archived section 8az); later changes were timed there one
+at a time and are listed separately. The 1.7-era table
 and the "560 us fixed + 3.3 us per 1k pixels" model that used to stand here are superseded and live in
 `archive/PERFORMANCE-history.md` (old section 3).
 
@@ -209,6 +209,9 @@ Orange Pi; `tools/napa_corpus`), median / 95th percentile in ms, best of two rou
 | Desktop, decimation 2 | 0.556 / 1.315 | 0.551 / 1.258 | 0.299 / 0.560 |
 | Orange Pi, decimation 1 | 2.549 / 6.339 | 2.485 / 6.058 | 1.058 / 2.400 |
 | Orange Pi, decimation 2 | 1.230 / 2.809 | 1.191 / 2.723 | 0.743 / 1.499 |
+
+2.0.0-pre3 on the Orange Pi, every second frame of the corpus (2,102 frames), four threads on the A76 cores, best of two
+rounds per frame: **0.872 / 2.105 ms** at decimation 1 and **0.513 / 0.959 ms** at decimation 2.
 
 "Compatibility mode" is the 15-variable set that switches every 1.10 behaviour off (see CHANGELOG, "Upgrading").
 At 1920x1080 the desktop median is 0.570 ms. Known regression against 1.9.0: candidate-rich frames (JPEG-like
@@ -241,14 +244,14 @@ found.
 
 At the defaults the corpus finds 97.0% of the 7,348 tags at decimation 1 and 97.3% at decimation 2 (7,129 and 7,146),
 with no false detections at decimation 1 and one at decimation 2 (the `tag16h5` family scene); median worst-corner
-error 0.018 / 0.017 px. v1.9.0 found 94.4% / 92.5% with 3 and 7 wrong ids outside the tag16h5 set. Opt-in
+error 0.012 px at both (2.0.0-pre3; 1.10.0: 0.018 / 0.017 px). v1.9.0 found 94.4% / 92.5% with 3 and 7 wrong ids outside the tag16h5 set. Opt-in
 accuracy features (`SMALL_RESCUE`, `HULL_QUAD`, `POLISH`) are in `DECISIONS.md` with their numbers.
 
 The CPU reference NAPA 0.5.1, built with gcc -O3 and run single-threaded on the same corpus on the desktop
 (`research/PROGRESS-napa-runner.md`): 97.3% recall, median 0.021 px, p95 0.100 px, frame median 0.094 ms (minimum tag
-size 32 px) and 0.273 ms (16 px). NAPA is about 3.6 times faster than vkapriltag at decimation 2 on the desktop
+size 32 px) and 0.273 ms (16 px). That version was about 3.6 times faster than vkapriltag 1.10 at decimation 2 on the desktop
 (archive section 8at; vkapriltag's floor is about 0.3 ms against NAPA's 0.03 to 0.12 ms) and 2 to 6 times faster on the
-Orange Pi (archive section 8ar); the GPU path pays off where per-pixel work dominates (large frames, decimation 1).
+Orange Pi (archive section 8ar). Current versions have not been compared. The GPU path pays off where per-pixel work dominates (large frames, decimation 1).
 Corner accuracy and recall are on par.
 
 ### 3.5 Where the time goes (reading guide)

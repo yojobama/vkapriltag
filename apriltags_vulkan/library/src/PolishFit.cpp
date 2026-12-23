@@ -870,7 +870,6 @@ void ModelPass(Fit *f, const Params &p, int begin, int end, float *Jb, size_t js
   const float lv[4] = {static_cast<float>(p.lev[0]), static_cast<float>(p.lev[1]), static_cast<float>(p.lev[2]),
                        static_cast<float>(0.5 * (p.lev[0] + p.lev[1]))};
   const float s0 = static_cast<float>(p.s[0]), s1 = static_cast<float>(p.s[1]), s2 = static_cast<float>(p.s[2]);
-  const int W = f->width;
   const float inv_scale = static_cast<float>(1.0 / f->scale);
   // Coverages and levels are taken relative to a pixel that lies outside altogether: black and white share, level.
   float share[4][4], change[16][4];

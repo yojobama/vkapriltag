@@ -7,7 +7,9 @@ changes (sections such as 8ac or 8bb cited below) are in
 [apriltags_vulkan/archive/PERFORMANCE-history.md](apriltags_vulkan/archive/PERFORMANCE-history.md). The decision log is
 [apriltags_vulkan/DECISIONS.md](apriltags_vulkan/DECISIONS.md).
 
-## Unreleased
+## 2.0.0-pre3 (2026-12-23)
+
+Tested on the Orange Pi 5 Plus. The RX 9060 XT has not been tested since 2.0.0-pre2.
 
 ### Fixed
 
@@ -77,6 +79,13 @@ changes (sections such as 8ac or 8bb cited below) are in
 - **Thresholding on the CPU** (`APRILTAG_VK_CPU_THRESHOLD=1`, off by default), together with the CPU decimation. Orange Pi 5 Plus at decimation 2
   with four threads: VGA 9% and 1280x720 7% less time per frame, no gain at 2448x2048. The detections are the same.
 - `Detector::DetectCopy`: `Detect` for a buffer that changes or is freed as soon as the call returns.
+- The packages contain `LICENSE` and `NOTICE` and depend on `libvulkan-dev`. The README has guides for installing and for moving from 1.x.
+
+### API clarified
+
+- A `tag_size` that is negative, NaN or infinite is `kInvalidArgument`; it silently turned the pose off.
+- The headers describe the corner order, the pixel coordinates, `TagPosePair` and that `APRILTAG_VK_*` variables override the options.
+- `ImportHostFrame` is experimental: the GPU may read old pixels on devices whose imported memory is not coherent. So are the Java and C# bindings.
 
 ## 2.0.0-pre2 (2026-11-19)
 
