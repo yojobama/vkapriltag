@@ -34,6 +34,9 @@ changes (sections such as 8ac or 8bb cited below) are in
 
 ### Changed
 
+- **Better use of the caches and cheaper thread wake-ups.** Worker threads sleep on a counter instead of a mutex and condition variable, the
+  corner refinement asks for pixels ahead of use, and frames from 256 KB (was 1 MB) are decimated by several threads in whole cache lines.
+  Orange Pi 5 Plus, four threads: 4% less per frame at 1280x720 and decimation 2, 0.4 to 1% less elsewhere. The detections are the same.
 - **Faster CPU part with vector code (NEON and SSE2)** in the corner refinement, the clip check and the line fit, and large frames are decimated
   by several threads. Orange Pi 5 Plus, 2448x2048 images of about 100 tags: 11.5% less per frame at decimation 2 and 4% less at decimation 1;
   single small tags at VGA are unchanged. The tags found and the accuracy are the same.
