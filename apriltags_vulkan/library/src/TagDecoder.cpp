@@ -19,6 +19,7 @@
 #include "SmallQuad.h"
 #include "TestHooks.h"
 #include "vkapriltag/PolishFit.h"
+#include "vkapriltag/gpu/GpuPolisher.h"
 #include "vkapriltag/gpu/GpuRefiner.h"
 #include "vkapriltag/common/Profiler.h"
 
@@ -262,6 +263,7 @@ struct DecodeEnv : DecodeSwitches {
   int width_at_border = 0;  // the first family's, 0 if none
   int family_count = 0;
   const own::Decoder *own = nullptr;
+  GpuPolisher *polisher = nullptr;      // set while the GPU polishes the frame's tags
   const GpuRefiner *refiner = nullptr;  // set while the GPU refines part of the frame's candidates
 };
 
@@ -544,7 +546,9 @@ void ApplyFamilyLimits(const DecodeEnv &env, Candidate &c) {
 void PolishFound(const DecodeEnv &env, Candidate &c) {
   if (!env.polish) return;
   VKA_PROF_SCOPE("tag.polish");
-  for (Detection &det : *c.found) PolishDetection(env.im, &det);
+  for (Detection &det : *c.found) {
+    if (env.polisher == nullptr || !env.polisher->Add(env.im, &det)) PolishDetection(env.im, &det);
+  }
   c.clock.Lap(&c.refine_ms);
 }
 
@@ -724,7 +728,9 @@ const DetectionList &TagDecoder::Decode(const std::vector<DetectedQuad> &quads, 
       refiner_->Start(quads, im, env.decimation, env.width_at_border, reversed_border)) {
     env.refiner = refiner_.get();
   }
+  if (polisher_ != nullptr && env.polish && polisher_->Begin()) env.polisher = polisher_.get();
   pool_->ParallelFor(quads.size(), [&](size_t i, unsigned slot) { ProcessCandidate(env, quads[i], i, slot); });
+  if (env.polisher != nullptr) env.polisher->End(&im, pool_.get());
 
   MergeSlotRecords();
 
@@ -733,6 +739,7 @@ const DetectionList &TagDecoder::Decode(const std::vector<DetectedQuad> &quads, 
     detections_.insert(detections_.end(), per_quad_[i].begin(), per_quad_[i].end());
   }
 
+  if (polisher_ != nullptr) polisher_->SetTags(detections_.size());
   own::Reconcile(&detections_);
   own::SortById(&detections_);
 

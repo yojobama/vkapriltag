@@ -14,6 +14,7 @@
 #include "vkapriltag/TrackingDetector.h"
 #include "vkapriltag/common/Errors.h"
 #include "vkapriltag/gpu/GpuDetector.h"
+#include "vkapriltag/gpu/GpuPolisher.h"
 #include "vkapriltag/gpu/GpuRefiner.h"
 #include "vkapriltag/gpu/MultiLevelDetector.h"
 #include "vkapriltag/gpu/QuadDecode.h"
@@ -185,6 +186,7 @@ struct Detector::Impl {
           auto refiner = GpuRefiner::Create(ctx, *lane_ptr, config);
           gpu->SetRefiner(refiner);
           decoder->SetGpuRefiner(refiner);
+          if (decoder->polish()) decoder->SetGpuPolisher(GpuPolisher::Create(ctx, *lane_ptr));
         }
         if (options.mode == Mode::kPipelined) {
           if (options.pipeline_depth == 2) {

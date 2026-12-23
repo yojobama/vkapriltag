@@ -48,7 +48,7 @@ struct Knobs {
     min_win = env.Float("APRILTAG_VK_POLISH_MINWIN", 0.5);
     smax_mult = env.Float("APRILTAG_VK_POLISH_SMAXM", 1.3);
     tol = env.Float("APRILTAG_VK_POLISH_TOL", 0.004);
-    iters = env.Float("APRILTAG_VK_POLISH_ITERS", 6);
+    iters = env.Float("APRILTAG_VK_POLISH_ITERS", 4);
     reach = env.Float("APRILTAG_VK_POLISH_REACH", 1.6);
   }
 };
@@ -1485,9 +1485,17 @@ double Optimise(Fit *f, Params *p, double kcut, int max_iter, double tol, int wi
   return cur.cost;
 }
 
-}  // namespace
+// A tag between the steps of the polish: everything before the pixels are chosen.
+struct Prepared {
+  Fit *fit;  // its cells and centre; no pixels yet
+  Params p;
+  BoxInfo box;
+  double start_corners[4][2];
+  double cell_px, window, reach;
+};
 
-bool PolishDetection(const Image *im, Detection *det) {
+// Sets up the fit from the detection and estimates the blur and levels from a sparse sample.
+bool Prepare(const Image *im, const Detection *det, Prepared *out) {
   const Family *fam = det->family;
   if (fam == nullptr || fam->reversed_border) return false;
   const int W = static_cast<int>(fam->width_at_border);
@@ -1537,14 +1545,14 @@ bool PolishDetection(const Image *im, Detection *det) {
     for (int c = 0; c < 3; ++c) gn[3 * r + c] = minv[3 * r] * tmat[c] + minv[3 * r + 1] * tmat[3 + c] + minv[3 * r + 2] * tmat[6 + c];
   }
   if (std::fabs(gn[8]) < 1e-12) return false;
-  Params p;
+  Params &p = out->p;
+  p = Params();
   for (int k = 0; k < 8; ++k) p.map.g[k] = gn[k] / gn[8];
-  const Mapping start = p.map;
-  double start_corners[4][2];
-  CellCorners(start, W, start_corners);
+  CellCorners(p.map, W, out->start_corners);
 
   const int limit = MaxPixels();
-  BoxInfo box;
+  BoxInfo &box = out->box;
+  box = BoxInfo();
   ComputeBox(fit, p.map, limit, im, &box);
   const int thin = box.thin;
   BuildScan(&scan, fit, p.map, cell_px, im);
@@ -1605,9 +1613,59 @@ bool PolishDetection(const Image *im, Detection *det) {
   window = std::max(window, kKnobs.min_win);
   const double reach_s = std::min(kKnobs.smax_mult * best_s, 8.0);
   if (best_s >= 1.2) box.thin = std::max(box.thin, 2);
-  BuildFit(&fit, p.map, window, kKnobs.reach * reach_s, box, im);
-  if (fit.n < 40) return false;
   p.smax = reach_s;
+  out->fit = &fit;
+  out->cell_px = cell_px;
+  out->window = window;
+  out->reach = kKnobs.reach * reach_s;
+  return true;
+}
+
+// Writes the fitted mapping to the detection, unless a corner moved too far.
+bool Finish(const Mapping &map, int W, double cx, double cy, double scale, double cell_px, const double start_corners[4][2], Detection *det) {
+  const double hw = 0.5 * W;
+  double corners[4][2];
+  CellCorners(map, W, corners);
+  const double limit_px = std::max(0.5, std::min(2.0, 0.3 * cell_px));
+  for (int k = 0; k < 4; ++k) {
+    if (!std::isfinite(corners[k][0]) || !std::isfinite(corners[k][1])) return false;
+    if (std::hypot((corners[k][0] - start_corners[k][0]) * scale, (corners[k][1] - start_corners[k][1]) * scale) > limit_px) return false;
+  }
+
+  // New tag -> pixel homography: cell -> normalised pixel -> pixel, composed with tag -> cell.
+  double cn[9];
+  if (!CellToNormalised(map, cn)) return false;
+  double mc[9];  // cell -> pixel
+  for (int r = 0; r < 3; ++r) {
+    for (int c = 0; c < 3; ++c) {
+      const double row[3] = {r == 0 ? scale : 0.0, r == 1 ? scale : 0.0, r == 0 ? cx : r == 1 ? cy : 1.0};
+      mc[3 * r + c] = row[0] * cn[c] + row[1] * cn[3 + c] + row[2] * cn[6 + c];
+    }
+  }
+  double *newH = det->H;
+  for (int r = 0; r < 3; ++r) {
+    const double c0 = mc[3 * r], c1 = mc[3 * r + 1], c2 = mc[3 * r + 2];
+    newH[3 * r + 0] = c0 * hw;
+    newH[3 * r + 1] = c1 * hw;
+    newH[3 * r + 2] = c2 + c0 * hw + c1 * hw;
+  }
+  auto project = [&](double x, double y, double *ox, double *oy) {
+    const double w = newH[6] * x + newH[7] * y + newH[8];
+    *ox = (newH[0] * x + newH[1] * y + newH[2]) / w;
+    *oy = (newH[3] * x + newH[4] * y + newH[5]) / w;
+  };
+  project(0, 0, &det->c[0], &det->c[1]);
+  for (int k = 0; k < 4; ++k) project((k == 1 || k == 2) ? 1 : -1, (k < 2) ? 1 : -1, &det->p[k][0], &det->p[k][1]);
+  return true;
+}
+
+// Chooses the pixels and fits them.
+bool Solve(const Image *im, Prepared *prepared, Detection *det) {
+  Fit &fit = *prepared->fit;
+  Params &p = prepared->p;
+  const int W = fit.width;
+  BuildFit(&fit, p.map, prepared->window, prepared->reach, prepared->box, im);
+  if (fit.n < 40) return false;
   Coverage(&fit, p);
   FitLevels(fit, &p);
 
@@ -1698,39 +1756,62 @@ bool PolishDetection(const Image *im, Detection *det) {
   }
 
   if (!moving_accepted && cost > start_cost) return false;
-  double corners[4][2];
-  CellCorners(p.map, W, corners);
-  const double limit_px = std::max(0.5, std::min(2.0, 0.3 * cell_px));
-  for (int k = 0; k < 4; ++k) {
-    if (!std::isfinite(corners[k][0]) || !std::isfinite(corners[k][1])) return false;
-    if (std::hypot((corners[k][0] - start_corners[k][0]) * fit.scale, (corners[k][1] - start_corners[k][1]) * fit.scale) > limit_px) return false;
-  }
+  return Finish(p.map, W, fit.cx, fit.cy, fit.scale, prepared->cell_px, prepared->start_corners, det);
+}
 
-  // New tag -> pixel homography: cell -> normalised pixel -> pixel, composed with tag -> cell.
-  double cn[9];
-  if (!CellToNormalised(p.map, cn)) return false;
-  double mc[9];  // cell -> pixel
-  for (int r = 0; r < 3; ++r) {
-    for (int c = 0; c < 3; ++c) {
-      const double row[3] = {r == 0 ? fit.scale : 0.0, r == 1 ? fit.scale : 0.0, r == 0 ? fit.cx : r == 1 ? fit.cy : 1.0};
-      mc[3 * r + c] = row[0] * cn[c] + row[1] * cn[3 + c] + row[2] * cn[6 + c];
-    }
-  }
-  double *newH = det->H;
-  for (int r = 0; r < 3; ++r) {
-    const double c0 = mc[3 * r], c1 = mc[3 * r + 1], c2 = mc[3 * r + 2];
-    newH[3 * r + 0] = c0 * hw;
-    newH[3 * r + 1] = c1 * hw;
-    newH[3 * r + 2] = c2 + c0 * hw + c1 * hw;
-  }
-  auto project = [&](double x, double y, double *ox, double *oy) {
-    const double w = newH[6] * x + newH[7] * y + newH[8];
-    *ox = (newH[0] * x + newH[1] * y + newH[2]) / w;
-    *oy = (newH[3] * x + newH[4] * y + newH[5]) / w;
-  };
-  project(0, 0, &det->c[0], &det->c[1]);
-  for (int k = 0; k < 4; ++k) project((k == 1 || k == 2) ? 1 : -1, (k < 2) ? 1 : -1, &det->p[k][0], &det->p[k][1]);
+}  // namespace
+
+bool PolishDetection(const Image *im, Detection *det) {
+  Prepared prepared;
+  return Prepare(im, det, &prepared) && Solve(im, &prepared, det);
+}
+
+bool PreparePolish(const Image *im, const Detection *det, PolishTask *task) {
+  Prepared prepared;
+  if (DevFlags() != 0 || !Prepare(im, det, &prepared)) return false;
+  const Fit &fit = *prepared.fit;
+  const Params &p = prepared.p;
+  const BoxInfo &box = prepared.box;
+  // Both windows must stay below one cell, so that a pixel sees at most one boundary per axis.
+  const double widest = std::max(prepared.window, prepared.reach) * box.gmax * 1.02;
+  if (2 * widest >= 1 || p.s[0] > 1.4 || box.x1 < box.x0 || box.y1 < box.y0) return false;
+  PolishTask::Gpu &g = task->gpu;
+  g = PolishTask::Gpu();
+  for (int k = 0; k < 8; ++k) g.g[k] = static_cast<float>(p.map.g[k]);
+  g.cx = static_cast<float>(fit.cx - box.x0);
+  g.cy = static_cast<float>(fit.cy - box.y0);
+  g.scale = static_cast<float>(fit.scale);
+  g.half_window = static_cast<float>(prepared.window);
+  g.reach = static_cast<float>(prepared.reach);
+  g.widest = static_cast<float>(prepared.window * box.gmax * 1.02);
+  g.smax = static_cast<float>(p.smax);
+  g.sigma = static_cast<float>(p.s[0]);
+  g.tol = static_cast<float>(kKnobs.tol);
+  g.cells = fit.width;
+  g.iterations = static_cast<int>(kKnobs.iters);
+  g.x0 = box.x0;
+  g.y0 = box.y0;
+  g.columns = box.x1 - box.x0 + 1;
+  g.rows = box.y1 - box.y0 + 1;
+  g.thin = box.thin;
+  g.shift = std::max(1, static_cast<int>(std::lround(box.thin * 0.382)));
+  for (int k = 0; k < kPad * kPad; ++k) g.cls[k / 16] |= static_cast<uint32_t>(fit.cls[k / kPad][k % kPad]) << (2 * (k % 16));
+  task->cx = fit.cx;
+  task->cy = fit.cy;
+  task->scale = fit.scale;
+  task->cell_px = prepared.cell_px;
+  std::copy(&prepared.start_corners[0][0], &prepared.start_corners[0][0] + 8, &task->start_corners[0][0]);
   return true;
+}
+
+PolishOutcome FinishPolish(const PolishTask &task, const PolishFit &fit, Detection *det) {
+  // A wide blur may be motion, which only PolishDetection fits.
+  if (fit.status != 1 || (fit.n >= 40 && std::max(fit.p[8], fit.p[9]) > 1.4f)) return PolishOutcome::kUnsuited;
+  if (fit.n < 40 || !(fit.cost <= fit.start_cost)) return PolishOutcome::kRejected;
+  Mapping map;
+  for (int k = 0; k < 8; ++k) map.g[k] = fit.p[k];
+  return Finish(map, task.gpu.cells, task.cx, task.cy, task.scale, task.cell_px, task.start_corners, det) ? PolishOutcome::kPolished
+                                                                                                          : PolishOutcome::kRejected;
 }
 
 }  // namespace apriltag_vulkan

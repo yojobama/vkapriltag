@@ -46,7 +46,7 @@ std::shared_ptr<GpuRefiner> GpuRefiner::Create(const vk::Context &ctx, const vk:
   const bool filterable = (format.linearTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
   // The shaders hold borders of 4 to 8 cells and windows of at most 15 pixel differences.
   const bool fits = config.tag_width >= 4 && config.tag_width <= 8 && config.decimation <= 3;
-  if (!filterable || !fits || !ctx.caps().unified_memory || !ctx.caps().has_subgroup_arithmetic) return nullptr;
+  if (!filterable || !fits || !ctx.caps().unified_memory || !ctx.caps().has_subgroup_arithmetic || ctx.caps().subgroup_size < 8) return nullptr;
   std::shared_ptr<GpuRefiner> refiner(new GpuRefiner(ctx, lane, config));
   const bool mapped = refiner->lane_ != nullptr && refiner->texels_ != nullptr && refiner->results_.host_visible() &&
                       refiner->results_.coherent() && refiner->quads_.host_visible();

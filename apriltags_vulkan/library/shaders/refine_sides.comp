@@ -3,8 +3,8 @@
 #include "refine_common.glsl"
 
 // One workgroup per side: RefineEdges.cpp PixelPass and FitSide in 32-bit floats about the side's midpoint.
-shared vec4 part_a[64];
-shared vec4 part_b[64];
+shared vec4 part_a[8];  // by subgroup; little shared memory lets more workgroups run at once
+shared vec4 part_b[8];
 shared vec4 fit;  // centre, then the normal
 
 void Reduce(vec3 m, vec3 s, vec2 extra) {
