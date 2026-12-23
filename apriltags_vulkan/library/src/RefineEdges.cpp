@@ -223,6 +223,7 @@ constexpr double kPixelTruncated = 0.1;   // its profiles touching a window end 
 constexpr double kSmoothCell = 6.0;       // cells at least this wide, in pixels, are smoothed along the side
 constexpr int kMaxPixelProfiles = 512;    // its profiles per side
 constexpr int kMaxDifferences = 32;       // its pixel differences per profile
+constexpr int kPrefetchProfiles = 8;      // how far ahead it asks for the pixels of its profiles
 constexpr double kCrossingCells = 0.6;  // ramps wider than this many cells use the halfway crossing
 
 // Weighted total-least-squares line through the points (relative to the side's midpoint): its centre
@@ -776,7 +777,29 @@ bool PixelPass(float range, double cell, const Image *im, Quad *quad) {
       ++used;
       return true;
     };
+    // Profiles along rows start a cache line each, and columns share one per 64: the hardware foresees neither.
+    const int across = static_cast<int>(2 * reach) + 1;
+    auto prefetch = [&](int t) {
+      const ptrdiff_t u = static_cast<ptrdiff_t>(ua + (t + 0.5 - ta) * slope - reach);
+      if (rows) {
+        geom::Prefetch(im->data, t * dt + u);
+        geom::Prefetch(im->data, t * dt + u + across);
+      } else {
+        for (int k = 0; k <= across; ++k) geom::Prefetch(im->data, (u + k) * du + t);
+      }
+    };
+    const int lead = rows ? kPrefetchProfiles * step : 64;
+    if (rows) {
+      for (int t = t0; t <= std::min(t1, t0 + lead - step); t += step) prefetch(t);
+    } else if (t0 <= t1) {
+      prefetch(t0);
+    }
     for (int t = t0; t <= t1;) {
+      if (rows) {
+        if (t + lead <= t1) prefetch(t + lead);
+      } else if (((t - t0) & 63) == 0) {
+        prefetch(std::min(t + lead, t1));
+      }
 #if defined(VKAPRILTAG_LOBE_SIMD)
       if (!rows && step == 1 && t + 7 <= t1) {
         int firsts[8], ns[8], lo_u = INT32_MAX, hi_u = 0, n_max = 0;
