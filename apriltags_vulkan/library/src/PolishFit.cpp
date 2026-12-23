@@ -99,6 +99,7 @@ inline int VBits(V4 mask) {
   static const uint32_t kBit[4] = {1, 2, 4, 8};
   return static_cast<int>(vaddvq_u32(vandq_u32(vreinterpretq_u32_f32(mask), vld1q_u32(kBit))));
 }
+inline V4 VTrunc(V4 a) { return vrndq_f32(a); }
 inline void VStoreInt(int *p, V4 a) { vst1q_s32(p, vcvtq_s32_f32(a)); }
 inline void VTranspose(V4 *a, V4 *b, V4 *c, V4 *d) {
   const float32x4x2_t ab = vtrnq_f32(*a, *b), cd = vtrnq_f32(*c, *d);
@@ -415,29 +416,12 @@ void ComputeBox(const Fit &f, const Mapping &map, int limit, const Image *im, Bo
 void BuildScan(Fit *scan, const Fit &f, const Mapping &map, double cell_px, const Image *im) {
   const int W = f.width;
   scan->Clear();
-  double inv[9];
-  CellToNormalised(map, inv);
-  static const double kOffset[4] = {-4.2, 1.4, -1.4, 4.2};
+  // Where the samples lie, in cells.
+  constexpr int kMost = 4 * (kMaxCells + 1) * kMaxCells + 4;
+  thread_local float cell_u[kMost], cell_v[kMost];
+  const float inv_cell = static_cast<float>(1.0 / cell_px);
+  const float offset[4] = {-4.2f * inv_cell, 1.4f * inv_cell, -1.4f * inv_cell, 4.2f * inv_cell};
   int count = 0;
-  const auto add = [&](double u, double v) {
-    double nx, ny;
-    geom::ProjectHomography(inv, u, v, &nx, &ny);
-    const double X = nx * f.scale + f.cx;
-    const double Y = ny * f.scale + f.cy;
-    if (!(X >= 0 && Y >= 0 && X < im->width && Y < im->height)) return;
-    const int px = static_cast<int>(X), py = static_cast<int>(Y);
-    const double xn = (px + 0.5 - f.cx) / f.scale, yn = (py + 0.5 - f.cy) / f.scale;
-    double u2, v2, gu, gv;
-    LocalScale(map, xn, yn, f.scale, &u2, &v2, &gu, &gv);
-    scan->x.push_back(static_cast<float>(xn));
-    scan->y.push_back(static_cast<float>(yn));
-    scan->obs.push_back(static_cast<float>(im->data[static_cast<size_t>(py) * im->stride + px]));
-    scan->u0.push_back(static_cast<float>(u2));
-    scan->v0.push_back(static_cast<float>(v2));
-    scan->gu.push_back(static_cast<float>(gu));
-    scan->gv.push_back(static_cast<float>(gv));
-  };
-  const double inv_cell = 1.0 / cell_px;
   for (int axis = 0; axis < 2; ++axis) {
     for (int line = 0; line <= W; ++line) {
       for (int pos = 0; pos < W; ++pos) {
@@ -445,16 +429,64 @@ void BuildScan(Fit *scan, const Fit &f, const Mapping &map, double cell_px, cons
         const int lo = axis == 0 ? f.cls[pos + 1][line] : f.cls[line][pos + 1];
         const int hi = axis == 0 ? f.cls[pos + 1][line + 1] : f.cls[line + 1][pos + 1];
         if (lo == hi || lo == 3 || hi == 3) continue;
-        for (int along = 0; along < 2; ++along) {
-          const double a = pos + (along == 0 ? 0.3 : 0.7);
-          const double d = kOffset[count++ & 3] * inv_cell;
-          if (axis == 0) add(line + d, a);
-          else add(a, line + d);
+        for (int along = 0; along < 2; ++along, ++count) {
+          const float a = static_cast<float>(pos) + (along == 0 ? 0.3f : 0.7f), d = static_cast<float>(line) + offset[count & 3];
+          cell_u[count] = axis == 0 ? d : a;
+          cell_v[count] = axis == 0 ? a : d;
         }
       }
     }
   }
-  scan->n = static_cast<int>(scan->x.size());
+  for (int k = count; k < count + 4; ++k) cell_u[k] = cell_v[k] = 0;
+  const size_t room = static_cast<size_t>(count) + 8;  // read and written in fours
+  for (auto *v : {&scan->x, &scan->y, &scan->obs, &scan->u0, &scan->v0, &scan->gu, &scan->gv, &scan->bu, &scan->bv}) v->resize(room);
+  scan->corner.resize(room);
+
+  double inv[9];
+  CellToNormalised(map, inv);
+  V4 to_pixel[9], g[8];
+  for (int k = 0; k < 9; ++k) to_pixel[k] = VSet(static_cast<float>(inv[k]));
+  for (int k = 0; k < 8; ++k) g[k] = VSet(static_cast<float>(map.g[k]));
+  const V4 one = VSet(1.0f), half = VSet(0.5f), zero = VSet(0.0f), scale = VSet(static_cast<float>(f.scale));
+  const V4 inv_scale = VSet(static_cast<float>(1.0 / f.scale)), cx = VSet(static_cast<float>(f.cx)), cy = VSet(static_cast<float>(f.cy));
+  const V4 width = VSet(static_cast<float>(im->width)), height = VSet(static_cast<float>(im->height)), under_one = VSet(0.999f);
+  int n = 0;
+  for (int first = 0; first < count; first += 4) {
+    const V4 u = VLoad(cell_u + first), v = VLoad(cell_v + first);
+    const V4 iz = VDiv(one, VMulAdd(VMulAdd(to_pixel[8], to_pixel[6], u), to_pixel[7], v));
+    const V4 X = VMulAdd(cx, VMul(VMulAdd(VMulAdd(to_pixel[2], to_pixel[0], u), to_pixel[1], v), iz), scale);
+    const V4 Y = VMulAdd(cy, VMul(VMulAdd(VMulAdd(to_pixel[5], to_pixel[3], u), to_pixel[4], v), iz), scale);
+    int bits = VBits(VAnd(VAnd(VGe(X, zero), VGe(Y, zero)), VAnd(VGe(width, VAdd(X, under_one)), VGe(height, VAdd(Y, under_one)))));
+    if (count - first < 4) bits &= (1 << (count - first)) - 1;
+    if (bits == 0) continue;
+    // The model at the pixel's centre.
+    const V4 px = VTrunc(X), py = VTrunc(Y);
+    const V4 x = VMul(VSub(VAdd(px, half), cx), inv_scale), y = VMul(VSub(VAdd(py, half), cy), inv_scale);
+    const V4 iw = VDiv(one, VMulAdd(VMulAdd(one, g[6], x), g[7], y));
+    const V4 pu = VMul(VMulAdd(VMulAdd(g[2], g[0], x), g[1], y), iw), pv = VMul(VMulAdd(VMulAdd(g[5], g[3], x), g[4], y), iw);
+    const V4 gux = VSub(g[0], VMul(pu, g[6])), guy = VSub(g[1], VMul(pu, g[7])), gvx = VSub(g[3], VMul(pv, g[6])), gvy = VSub(g[4], VMul(pv, g[7]));
+    const V4 per_pixel = VMul(iw, inv_scale);
+    float lanes[8][4];
+    VStore(lanes[0], x);
+    VStore(lanes[1], y);
+    VStore(lanes[2], pu);
+    VStore(lanes[3], pv);
+    VStore(lanes[4], VMul(VSqrt(VMulAdd(VMul(gux, gux), guy, guy)), per_pixel));
+    VStore(lanes[5], VMul(VSqrt(VMulAdd(VMul(gvx, gvx), gvy, gvy)), per_pixel));
+    VStore(lanes[6], px);
+    VStore(lanes[7], py);
+    for (int l = 0; l < 4; ++l) {
+      if (((bits >> l) & 1) == 0) continue;
+      scan->x[n] = lanes[0][l];
+      scan->y[n] = lanes[1][l];
+      scan->u0[n] = lanes[2][l];
+      scan->v0[n] = lanes[3][l];
+      scan->gu[n] = lanes[4][l];
+      scan->gv[n] = lanes[5][l];
+      scan->obs[n++] = static_cast<float>(im->data[static_cast<size_t>(lanes[7][l]) * im->stride + static_cast<size_t>(lanes[6][l])]);
+    }
+  }
+  scan->n = n;
   scan->width = W;
   std::copy(&f.cls[0][0], &f.cls[0][0] + kPad * kPad, &scan->cls[0][0]);
   scan->cx = f.cx;
@@ -1147,6 +1179,36 @@ inline void Coverage(Fit *f, const Params &p) {
   }
 }
 
+// Freeze for a scan: if no window is wider than two cells, sets all pixels up for PlainModel, which is faster.
+void FreezeScan(Fit *f, double sigma_px) {
+  const V4 reach = VSet(static_cast<float>(kKnobs.reach * sigma_px)), low = VSet(-1.0f), high = VSet(static_cast<float>(f->width)), one = VSet(1.0f);
+  for (int idx = 0; idx < f->n; idx += 4) {
+    const V4 u = VLoad(&f->u0[idx]), v = VLoad(&f->v0[idx]), ru = VMul(reach, VLoad(&f->gu[idx])), rv = VMul(reach, VLoad(&f->gv[idx]));
+    const auto cell = [&](V4 at) { return VMin(VMax(VFloor(at), low), high); };
+    const V4 ulo = cell(VSub(u, ru)), uhi = cell(VAdd(u, ru)), vlo = cell(VSub(v, rv)), vhi = cell(VAdd(v, rv));
+    const V4 narrow = VAnd(VGe(VAdd(ulo, one), uhi), VGe(VAdd(vlo, one), vhi));
+    const int lanes = std::min(f->n - idx, 4), all = (1 << lanes) - 1;
+    if ((VBits(narrow) & all) != all) return Freeze(f, sigma_px);
+    VStore(&f->bu[idx], VAdd(ulo, one));
+    VStore(&f->bv[idx], VAdd(vlo, one));
+    int i0[4], i1[4], j0[4], j1[4];
+    VStoreInt(i0, ulo);
+    VStoreInt(i1, uhi);
+    VStoreInt(j0, vlo);
+    VStoreInt(j1, vhi);
+    for (int l = 0; l < lanes; ++l) {
+      const uint8_t *lower = f->cls[j0[l] + 1] + 1, *upper = f->cls[j1[l] + 1] + 1;
+      f->corner[idx + l] = static_cast<uint8_t>(lower[i0[l]] | lower[i1[l]] << 2 | upper[i0[l]] << 4 | upper[i1[l]] << 6);
+    }
+  }
+  const size_t padded = static_cast<size_t>(f->n) + 4;
+  for (auto *v : {&f->A, &f->B, &f->C}) {
+    if (v->size() < padded) v->resize(padded);
+  }
+  f->group_end[0] = f->group_end[1] = 0;
+  f->group_end[2] = f->n;
+}
+
 // Linear least squares for the three levels at fixed mapping and blur, from the model pass. Returns the SSE.
 bool FitLevels(const Fit &f, Params *p, double *sse = nullptr) {
   double ata[3][3] = {}, atb[3] = {}, yy = 0;
@@ -1561,26 +1623,24 @@ bool Prepare(const Image *im, const Detection *det, Prepared *out) {
   double best_cost = 1e300, best_s = 1.0;
   double best_lev[3] = {p.lev[0], p.lev[1], p.lev[2]};
   for (int ci = 0; ci < 4; ++ci) {
-    if (ci == 3 && best_s < 2.0) break;
     const double s = candidates[ci];
     p.s[0] = p.s[1] = s;
-    Freeze(&scan, s);
+    FreezeScan(&scan, s);
     Coverage(&scan, p);
     double sse = 0;
     if (!FitLevels(scan, &p, &sse)) continue;
-    if (sse < best_cost) {
-      best_cost = sse;
-      best_s = s;
-      std::copy(p.lev, p.lev + 3, best_lev);
-    }
+    if (sse >= best_cost) break;  // wider only gets worse
+    best_cost = sse;
+    best_s = s;
+    std::copy(p.lev, p.lev + 3, best_lev);
   }
   p.s[0] = p.s[1] = best_s;
   std::copy(best_lev, best_lev + 3, p.lev);
   if (thin > 1 && (DevFlags() & 16) == 0) {
     // A tag too large for the working set keeps its profile fit unless it is blurred or clipped.
     size_t saturated = 0;
-    for (float v : scan.obs) saturated += v >= 255.0f;
-    if (best_s < 1.6 && saturated * 20 < scan.obs.size()) return false;
+    for (int k = 0; k < scan.n; ++k) saturated += scan.obs[k] >= 255.0f;
+    if (best_s < 1.6 && saturated * 20 < static_cast<size_t>(scan.n)) return false;
   }
   if (det->hamming > 0) {
     // A cell whose centre reads far from the level its code bit implies (covered, or a corrected bit) is left out.

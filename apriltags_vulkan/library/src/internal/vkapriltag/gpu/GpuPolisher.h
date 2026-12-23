@@ -47,7 +47,7 @@ class GpuPolisher {
 
   static constexpr uint32_t kMaxTags = 512;
   static constexpr uint32_t kMaxPixels = 6u << 20;    // bytes of the tags' boxes
-  static constexpr uint32_t kMaxPoints = 320u << 10;  // pixels in all fits
+  static constexpr uint32_t kMaxPoints = 640u << 10;  // room for the pixels of all fits
   static constexpr uint32_t kMaxBatches = 4;
 
   std::unique_ptr<vk::Lane> lane_;

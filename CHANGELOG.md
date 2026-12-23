@@ -12,14 +12,15 @@ changes (sections such as 8ac or 8bb cited below) are in
 ### Added
 
 - **Polish on the GPU** (`APRILTAG_VK_GPU_POLISH=1`, off by default): with `polish` on, frames of 16 or more tags are polished by the GPU and the CPU
-  together. For integrated GPUs in mode `kSync`; elsewhere the CPU does all of it. Orange Pi 5 Plus, about 110 tags, decimation 2, four threads:
-  15.5 to 10.2 ms per frame. Which tags the GPU takes depends on timing, so corners can differ by a few ten-thousandths of a pixel between runs.
+  together. For integrated GPUs with subgroups of at least 16 in mode `kSync`; elsewhere the CPU does all of it. Orange Pi 5 Plus, about 110 tags, decimation 2, four threads:
+  15.5 to 8.9 ms per frame. Which tags the GPU takes depends on timing, so corners can differ by a few ten-thousandths of a pixel between runs.
 - **Corner refinement on the GPU** (`APRILTAG_VK_GPU_REFINE=1`, off by default), for crowded frames on integrated GPUs: 10 to 17% less time per
   frame with one to three CPU threads, at most 2% with four.
 
 ### Changed
 
 - **Polish takes four steps instead of six** (`APRILTAG_VK_POLISH_ITERS`), with the same accuracy: 17.6 to 15.5 ms on the frames above.
+- **Polish finds its starting blur in half the time**, with vector code.
 
 ### Tests
 

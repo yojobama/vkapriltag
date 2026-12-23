@@ -34,7 +34,7 @@ std::shared_ptr<GpuPolisher> GpuPolisher::Create(const vk::Context &ctx, const v
   const Options env = Options::FromEnvironment();
   if (!env.Bool("APRILTAG_VK_GPU_POLISH", false)) return nullptr;
   const vk::DeviceCaps &caps = ctx.caps();
-  if (!caps.unified_memory || !caps.has_subgroup_arithmetic || caps.subgroup_size < 8) return nullptr;
+  if (!caps.unified_memory || !caps.has_subgroup_arithmetic || !caps.has_subgroup_ballot || !caps.has_subgroup_shuffle || caps.subgroup_size < 16) return nullptr;
   std::shared_ptr<GpuPolisher> polisher(new GpuPolisher(ctx, lane));
   const auto usable = [](const vk::Buffer &b) { return b.host_visible() && b.coherent(); };
   const bool ok = polisher->lane_ != nullptr && usable(polisher->tasks_) && usable(polisher->order_) && usable(polisher->pixels_) &&
@@ -94,14 +94,14 @@ bool GpuPolisher::Fill(const Image *im, Detection *det, uint32_t *slot) {
   PolishTask::Gpu &g = task.gpu;
   g.stride = static_cast<uint32_t>(g.columns + 3) & ~3u;
   const uint32_t bytes = g.stride * static_cast<uint32_t>(g.rows);
-  // Most tags use about a ninth of their box. Multiples of 16 keep the rows of a tag's points together.
-  g.capacity = static_cast<uint32_t>(g.columns) * static_cast<uint32_t>(g.rows) / static_cast<uint32_t>(g.thin) / 6 / 16 * 16 + 256;
+  // Per kind of point; most tags use about a ninth of their box in all. Multiples of 16 keep a tag's rows together.
+  g.capacity = static_cast<uint32_t>(g.columns) * static_cast<uint32_t>(g.rows) / static_cast<uint32_t>(g.thin) / 10 / 16 * 16 + 128;
   *slot = next_slot_.fetch_add(1);
   if (*slot >= kMaxTags) return false;
   g.pixels = next_pixel_.fetch_add(bytes);
   if (g.pixels + bytes > kMaxPixels) return false;
-  g.points = next_point_.fetch_add(g.capacity);
-  if (g.points + g.capacity > kMaxPoints) return false;
+  g.points = next_point_.fetch_add(3 * g.capacity);
+  if (g.points + 3 * g.capacity > kMaxPoints) return false;
   uint8_t *to = static_cast<uint8_t *>(pixels_.mapped()) + g.pixels;
   for (int y = 0; y < g.rows; ++y) {
     std::memcpy(to + static_cast<size_t>(y) * g.stride, im->data + static_cast<size_t>(g.y0 + y) * im->stride + g.x0, static_cast<size_t>(g.columns));
