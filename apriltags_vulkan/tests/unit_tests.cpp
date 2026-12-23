@@ -24,6 +24,7 @@
 #include "TapKernels.h"
 #include "TestHooks.h"
 #include "test_check.h"
+#include "vkapriltag/PolishFit.h"
 #include "vkapriltag/RefineEdges.h"
 #include "vkapriltag/Family.h"
 #include "vkapriltag/common/Options.h"
@@ -644,6 +645,104 @@ void TestEdges() {
   }
   TestClipBias();
   TestHostileQuads();
+}
+
+// ---------------------------------------------------------------- polish on synthetic tags
+
+// Draws a tag of `cell` pixels per cell turned by `degrees`, blurred by a Gaussian of `sigma` and along (mx, my), and
+// polishes a detection of it whose corners are off. Returns the worst corner error, and the one before in *before.
+double PolishError(double cell, double degrees, double sigma, double mx, double my, double *before) {
+  const av::Family *family = av::Family::ByName("tag36h11");
+  constexpr int kSize = 200, kFine = 4, kId = 17;
+  const int cells = family->width_at_border;
+  std::vector<uint8_t> white(size_t(cells) * cells, 0);
+  for (uint32_t b = 0; b < family->nbits; ++b) {
+    if ((family->codes[kId] >> (family->nbits - 1 - b)) & 1u) white[size_t(family->bit_y[b]) * cells + family->bit_x[b]] = 1;
+  }
+  const double a = degrees * 0.017453292519943295, ca = std::cos(a), sa = std::sin(a), centre = kSize / 2 + 0.3;
+  const int moves = mx != 0 || my != 0 ? 15 : 1;
+  std::vector<double> img(size_t(kSize) * kSize);
+  for (int y = 0; y < kSize; ++y) {
+    for (int x = 0; x < kSize; ++x) {
+      double sum = 0;
+      for (int k = 0; k < kFine * kFine * moves; ++k) {
+        const double along = moves == 1 ? 0.0 : (k / (kFine * kFine) + 0.5) / moves - 0.5;
+        const double dx = x + (k % kFine + 0.5) / kFine + along * mx - centre, dy = y + (k / kFine % kFine + 0.5) / kFine + along * my - centre;
+        const double u = (dx * ca + dy * sa) / cell + cells / 2.0, v = (dy * ca - dx * sa) / cell + cells / 2.0;
+        const bool inside = u >= 0 && v >= 0 && u < cells && v < cells;
+        sum += !inside || white[size_t(v) * cells + size_t(u)] ? 200 : 40;
+      }
+      img[size_t(y) * kSize + x] = sum / (kFine * kFine * moves);
+    }
+  }
+  if (sigma > 0) {
+    const int r = int(std::ceil(4 * sigma));
+    for (int pass = 0; pass < 2; ++pass) {
+      std::vector<double> out(img.size());
+      for (int y = 0; y < kSize; ++y) {
+        for (int x = 0; x < kSize; ++x) {
+          double sum = 0, total = 0;
+          for (int k = -r; k <= r; ++k) {
+            const int xx = std::clamp(pass == 0 ? x + k : x, 0, kSize - 1), yy = std::clamp(pass == 1 ? y + k : y, 0, kSize - 1);
+            const double w = std::exp(-0.5 * k * k / (sigma * sigma));
+            sum += w * img[size_t(yy) * kSize + xx];
+            total += w;
+          }
+          out[size_t(y) * kSize + x] = sum / total;
+        }
+      }
+      img.swap(out);
+    }
+  }
+  std::vector<uint8_t> grey(img.size());
+  for (size_t i = 0; i < img.size(); ++i) grey[i] = uint8_t(img[i] + 0.5);
+  // The tag's square [-1, 1] to pixels, for the truth and for a start that is moved, turned and too large.
+  const auto map = [&](double half, double turn, double cx, double cy, double h[9]) {
+    const double c1 = std::cos(a + turn) * half, s1 = std::sin(a + turn) * half;
+    const double m[9] = {c1, -s1, cx, s1, c1, cy, 0, 0, 1};
+    std::copy(m, m + 9, h);
+  };
+  double truth[9];
+  map(cell * cells / 2, 0, centre, centre, truth);
+  av::Detection det;
+  det.family = family;
+  det.id = kId;
+  map(cell * cells / 2 + 0.2, 0.003, centre + 0.25, centre - 0.2, det.H);
+  det.c[0] = det.H[2];
+  det.c[1] = det.H[5];
+  double error[2] = {0, 0};
+  bool polished = false;
+  for (int pass = 0; pass < 2; ++pass) {
+    if (pass == 1) {
+      const av::Image view{grey.data(), kSize, kSize, kSize};
+      polished = av::PolishDetection(&view, &det);
+    }
+    for (int k = 0; k < 4; ++k) {
+      const double x = k == 1 || k == 2 ? 1 : -1, y = k < 2 ? 1 : -1;
+      if (pass == 0) {
+        for (int i = 0; i < 2; ++i) det.p[k][i] = det.H[3 * i] * x + det.H[3 * i + 1] * y + det.H[3 * i + 2];
+      }
+      error[pass] = std::max(error[pass], std::hypot(det.p[k][0] - (truth[0] * x + truth[1] * y + truth[2]),
+                                                     det.p[k][1] - (truth[3] * x + truth[4] * y + truth[5])));
+    }
+  }
+  CHECK(polished);
+  *before = error[0];
+  return error[1];
+}
+
+void TestPolish() {
+  const struct {
+    double cell, degrees, sigma, mx, my, bound;
+  } cases[] = {{12, 0, 0.5, 0, 0, 0.12},   {12, 17, 0.5, 0, 0, 0.02}, {6, 30, 0.8, 0, 0, 0.02}, {4, 11, 0.7, 0, 0, 0.04},
+               {10, 8, 2.0, 0, 0, 0.02}, {10, 25, 0.7, 7, 3, 0.02}, {9, 0, 0.7, 0, 9, 0.1}};
+  // Edges along the pixel rows say little about where between two pixels they lie, hence the wider bounds at angle 0.
+  for (const auto &t : cases) {
+    double before = 0;
+    const double after = PolishError(t.cell, t.degrees, t.sigma, t.mx, t.my, &before);
+    std::printf("  cell %.0f angle %.0f blur %.1f motion (%.0f, %.0f): %.3f px to %.4f px\n", t.cell, t.degrees, t.sigma, t.mx, t.my, before, after);
+    CHECK(after < t.bound);
+  }
 }
 
 // ---------------------------------------------------------------- quad fit on synthetic rings
@@ -1907,6 +2006,7 @@ int main(int argc, char **argv) {
   if (all || !std::strcmp(which, "geometry")) TestGeometry(), ran = true;
   if (all || !std::strcmp(which, "geom")) TestGeom(), ran = true;
   if (all || !std::strcmp(which, "edges")) TestEdges(), ran = true;
+  if (all || !std::strcmp(which, "polish")) TestPolish(), ran = true;
   if (all || !std::strcmp(which, "quadfit")) TestQuadFit(), ran = true;
   if (all || !std::strcmp(which, "quadfit32")) TestQuadFitF32(), ran = true;
   if (all || !std::strcmp(which, "options")) TestOptions(), ran = true;

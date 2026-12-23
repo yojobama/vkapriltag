@@ -62,7 +62,7 @@ endforeach()
 set_tests_properties(facade_yuyv PROPERTIES SKIP_RETURN_CODE 77)
 set_tests_properties(facade_nodevice PROPERTIES ENVIRONMENT "VK_DRIVER_FILES=/nonexistent;VK_ICD_FILENAMES=/nonexistent")
 
-foreach(group decode geometry geom edges quadfit quadfit32 options steps pool decimate threshold kernels)
+foreach(group decode geometry geom edges quadfit quadfit32 options steps pool decimate threshold polish kernels)
   add_test(NAME unit_${group} COMMAND unit_tests ${group})
 endforeach()
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/plan)

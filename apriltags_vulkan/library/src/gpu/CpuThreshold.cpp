@@ -29,28 +29,35 @@ CpuThreshold::CpuThreshold(const Settings &settings) : s_(settings) {
   cells_.resize(size_t(stride_ / 64) * bh_);
 }
 
-void CpuThreshold::DecimateBand(const uint8_t *grey, uint8_t *decimated, uint32_t first, uint32_t last) {
-  const uint32_t y0 = first * 4, y1 = std::min(last * 4, dh_);
+void CpuThreshold::DecimateRows(const uint8_t *grey, uint8_t *decimated, uint32_t y0, uint32_t y1) {
+  if (y0 >= y1) return;
   uint8_t *rows = pixels_.data() + size_t(y0) * stride_;
   CpuDecimate(grey + size_t(y0) * s_.decimation * s_.width, s_.width, (y1 - y0) * s_.decimation, s_.decimation, s_.box,
               false, rows, stride_);
-  // The last block of a row or column repeats the edge pixels.
-  if (dw_ % 4 != 0) {
-    for (uint32_t y = y0; y < y1; ++y) {
-      uint8_t *row = pixels_.data() + size_t(y) * stride_;
-      std::memset(row + dw_, row[dw_ - 1], bw_ * 4 - dw_);
-    }
-  }
-  for (uint32_t y = y1; y < last * 4; ++y) {
-    std::memcpy(pixels_.data() + size_t(y) * stride_, pixels_.data() + size_t(dh_ - 1) * stride_, stride_);
-  }
   if (stride_ == dw_) {
     std::memcpy(decimated + size_t(y0) * dw_, rows, size_t(y1 - y0) * dw_);
-  } else {
-    for (uint32_t y = y0; y < y1; ++y) std::memcpy(decimated + size_t(y) * dw_, pixels_.data() + size_t(y) * stride_, dw_);
+    return;
   }
+  for (uint32_t y = y0; y < y1; ++y) {
+    uint8_t *row = pixels_.data() + size_t(y) * stride_;
+    std::memcpy(decimated + size_t(y) * dw_, row, dw_);
+    // The last block of a row repeats the edge pixel.
+    std::memset(row + dw_, row[dw_ - 1], bw_ * 4 - dw_);
+  }
+}
 
+void CpuThreshold::DecimateBand(const uint8_t *grey, uint8_t *decimated, uint32_t first, uint32_t last) {
+  const uint32_t y1 = std::min(last * 4, dh_);
+  if (y1 < last * 4) {
+    // The last row of blocks repeats the last row of pixels, which DecimateRows writes first.
+    DecimateRows(grey, decimated, y1 / 4 * 4, y1);
+    for (uint32_t y = y1; y < last * 4; ++y) {
+      std::memcpy(pixels_.data() + size_t(y) * stride_, pixels_.data() + size_t(dh_ - 1) * stride_, stride_);
+    }
+  }
   for (uint32_t by = first; by < last; ++by) {
+    // Four rows at a time, so that the minima are taken while the pixels are in the L1 cache.
+    if (by * 4 + 4 <= y1) DecimateRows(grey, decimated, by * 4, by * 4 + 4);
     const uint8_t *p = pixels_.data() + size_t(by) * 4 * stride_;
     uint8_t *mins = mins_.data() + BlockRow(by), *maxs = maxs_.data() + BlockRow(by);
     uint32_t bx = 0;
@@ -82,15 +89,26 @@ void CpuThreshold::DecimateBand(const uint8_t *grey, uint8_t *decimated, uint32_
   }
 }
 
-uint32_t CpuThreshold::ContrastFloor() const {
+void CpuThreshold::CountRanges(uint32_t first, uint32_t last, uint32_t *histogram) const {
+  const uint32_t step = std::max(1u, bw_ * bh_ / 2048u);
+  // Most blocks have one of a few ranges, so neighbours count in different histograms and do not wait for each other.
+  uint32_t part[4][256] = {};
+  uint32_t turn = 0;
+  uint32_t bx = (step - first * bw_ % step) % step;
+  for (uint32_t by = first; by < last; ++by) {
+    const uint8_t *mins = mins_.data() + BlockRow(by), *maxs = maxs_.data() + BlockRow(by);
+    for (; bx < bw_; bx += step) ++part[turn++ & 3][maxs[bx] - mins[bx]];
+    bx -= bw_;
+  }
+  for (uint32_t b = 0; b < 256; ++b) histogram[b] = part[0][b] + part[1][b] + part[2][b] + part[3][b];
+}
+
+uint32_t CpuThreshold::ContrastFloor(uint32_t bands) const {
   if (s_.floor_scale_tenths == 0) return s_.min_white_black_diff;
   const uint32_t blocks = bw_ * bh_, step = std::max(1u, blocks / 2048u), sampled = (blocks + step - 1) / step;
   std::array<uint32_t, 256> histogram{};
-  for (uint32_t by = 0, bx = 0; by < bh_; ++by) {
-    const uint8_t *mins = mins_.data() + BlockRow(by), *maxs = maxs_.data() + BlockRow(by);
-    for (; bx < bw_; bx += step) ++histogram[maxs[bx] - mins[bx]];
-    bx -= bw_;
-    while (bx >= bw_ && by + 1 < bh_) bx -= bw_, ++by;
+  for (uint32_t k = 0; k < bands; ++k) {
+    for (uint32_t b = 0; b < 256; ++b) histogram[b] += histograms_[size_t(k) * 256 + b];
   }
   uint32_t seen = 0, median = 0;
   for (uint32_t b = 0; b < 256; ++b) {
@@ -104,26 +122,36 @@ uint32_t CpuThreshold::ContrastFloor() const {
 }
 
 uint32_t CpuThreshold::ThresholdBand(const Output &out, uint32_t floor, uint32_t first, uint32_t last,
-                                     uint32_t *cells) const {
+                                     uint32_t *cells, uint8_t *masks) const {
   const uint32_t mask_bytes = (dw_ + 15) / 16 * 4, cells_x = stride_ / 64;
   uint32_t listed = 0;
-  std::vector<uint8_t> masks(stride_);  // four rows
   // The pixels of the last block of a row that lie in the frame.
   const uint8_t last_block = dw_ % 4 == 0 ? 0xFF : static_cast<uint8_t>(((1u << (dw_ % 4)) - 1) * 0x11);
   for (uint32_t by = first; by < last; ++by) {
     const uint8_t *p = pixels_.data() + size_t(by) * 4 * stride_;
     const uint8_t *mins = mins_.data() + BlockRow(by), *maxs = maxs_.data() + BlockRow(by);
     const uint32_t bs = block_stride_, ms = stride_ / 4;
+#if VKA_THRESHOLD_NEON
+    // Minima and maxima over three rows of blocks: the 16 blocks before the current cell, its own and the next 16.
+    const auto low = [&](uint32_t b) {
+      const uint8_t *c = mins + b;
+      return vminq_u8(vminq_u8(vld1q_u8(c - bs), vld1q_u8(c)), vld1q_u8(c + bs));
+    };
+    const auto high = [&](uint32_t b) {
+      const uint8_t *c = maxs + b;
+      return vmaxq_u8(vmaxq_u8(vld1q_u8(c - bs), vld1q_u8(c)), vld1q_u8(c + bs));
+    };
+    uint8x16_t lo0 = vdupq_n_u8(255), lo1 = low(0), hi0 = vdupq_n_u8(0), hi1 = high(0);
+#endif
     for (uint32_t cx = 0; cx < cells_x; ++cx) {
       const uint32_t b0 = cx * 16, b1 = std::min(b0 + 16, bw_);
 #if VKA_THRESHOLD_NEON
-      uint8_t *m = masks.data() + b0;
-      auto fold = [bs](const uint8_t *q, auto op) {
-        auto column = [&](const uint8_t *c) { return op(op(vld1q_u8(c - bs), vld1q_u8(c)), vld1q_u8(c + bs)); };
-        return op(op(column(q - 1), column(q)), column(q + 1));
-      };
-      const uint8x16_t lo = fold(mins + b0, [](uint8x16_t a, uint8x16_t b) { return vminq_u8(a, b); });
-      const uint8x16_t hi = fold(maxs + b0, [](uint8x16_t a, uint8x16_t b) { return vmaxq_u8(a, b); });
+      uint8_t *m = masks + b0;
+      // The border beyond the last cell is wide enough for a whole vector.
+      const uint8x16_t lo2 = low(b0 + 16), hi2 = high(b0 + 16);
+      const uint8x16_t lo = vminq_u8(vminq_u8(vextq_u8(lo0, lo1, 15), lo1), vextq_u8(lo1, lo2, 1));
+      const uint8x16_t hi = vmaxq_u8(vmaxq_u8(vextq_u8(hi0, hi1, 15), hi1), vextq_u8(hi1, hi2, 1));
+      lo0 = lo1, lo1 = lo2, hi0 = hi1, hi1 = hi2;
       const uint8x16_t range = vqsubq_u8(hi, lo);
       static const uint8_t kIndex[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
       const uint8x16_t used = vandq_u8(vcgeq_u8(range, vdupq_n_u8(static_cast<uint8_t>(std::min(floor, 255u)))),
@@ -171,7 +199,7 @@ uint32_t CpuThreshold::ThresholdBand(const Output &out, uint32_t floor, uint32_t
       cells[listed++] = by * cells_x + cx;
     }
     for (uint32_t y = 0; y < 4 && by * 4 + y < dh_; ++y) {
-      uint8_t *row = masks.data() + y * ms;
+      uint8_t *row = masks + y * ms;
       row[bw_ - 1] &= last_block;
       std::memcpy(out.masks + size_t(by * 4 + y) * mask_bytes, row, mask_bytes);
     }
@@ -186,11 +214,17 @@ void CpuThreshold::Run(const uint8_t *grey, const Output &out, WorkerPool *pool,
     pool->ParallelFor(bands, [&](size_t k, unsigned) { fn(static_cast<uint32_t>(k)); });
   };
   auto start = [&](uint32_t k) { return static_cast<uint32_t>(uint64_t(bh_) * k / bands); };
-  each([&](uint32_t k) { DecimateBand(grey, out.decimated, start(k), start(k + 1)); });
-  const uint32_t floor = ContrastFloor(), cells_x = stride_ / 64;
+  histograms_.resize(size_t(bands) * 256);
+  masks_.resize(size_t(bands) * stride_);
+  each([&](uint32_t k) {
+    DecimateBand(grey, out.decimated, start(k), start(k + 1));
+    if (s_.floor_scale_tenths != 0) CountRanges(start(k), start(k + 1), histograms_.data() + size_t(k) * 256);
+  });
+  const uint32_t floor = ContrastFloor(bands), cells_x = stride_ / 64;
   listed_.assign(bands, 0);
   each([&](uint32_t k) {
-    listed_[k] = ThresholdBand(out, floor, start(k), start(k + 1), cells_.data() + size_t(start(k)) * cells_x);
+    listed_[k] = ThresholdBand(out, floor, start(k), start(k + 1), cells_.data() + size_t(start(k)) * cells_x,
+                               masks_.data() + size_t(k) * stride_);
   });
   uint32_t total = 0;
   for (uint32_t k = 0; k < bands; ++k) {

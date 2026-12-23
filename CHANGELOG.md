@@ -34,6 +34,8 @@ changes (sections such as 8ac or 8bb cited below) are in
 
 ### Changed
 
+- **Faster polish**: 17 to 25% less time in the polish step on the Orange Pi 5 Plus. The same tags are found with the same accuracy; about 1% of the
+  polished tags move by more than 0.02 px. The hull fallback costs 35 to 45% less on frames with many tags.
 - **Faster labelling on integrated GPUs**: the labelling tables hold the runs in use side by side instead of one entry per pixel. Orange Pi 5
   Plus, total per frame: 2448x2048 images of about 100 tags 7.5% less at decimation 2 and 13.4% less at decimation 1, VGA and 1280x720 2 to 5%
   less. The detections are the same.

@@ -117,7 +117,7 @@ uint32_t BoxRow4(const uint8_t *src, uint32_t stride, uint32_t count, uint8_t *o
   return i;
 }
 
-void BoxRow(const uint8_t *src, uint32_t stride, uint32_t d, uint32_t count, uint8_t *out, uint16_t *cols) {
+void BoxRow(const uint8_t *src, uint32_t stride, uint32_t d, uint32_t count, uint8_t *out, std::vector<uint16_t> &sums) {
   uint32_t done = 0;
   if (d == 2u) {
     done = BoxRow2(src, stride, count, out);
@@ -125,6 +125,8 @@ void BoxRow(const uint8_t *src, uint32_t stride, uint32_t d, uint32_t count, uin
     done = BoxRow4(src, stride, count, out);
   }
   if (done == count) return;
+  sums.resize(static_cast<size_t>(count - done) * d);
+  uint16_t *cols = sums.data();
   // The rows before `done` are written; the sums cover the remaining outputs only.
   src += static_cast<size_t>(done) * d;
   switch (d) {
@@ -164,12 +166,12 @@ void CpuDecimate(const uint8_t *src, uint32_t width, uint32_t height, uint32_t d
   const uint32_t dh = height / decimation;
   if (dst_stride == 0) dst_stride = dw;
   std::vector<uint8_t> row(wide ? dw : 0);
-  std::vector<uint16_t> cols(box ? width : 0);
+  std::vector<uint16_t> cols;
   for (uint32_t dy = 0; dy < dh; ++dy) {
     const uint8_t *s = src + static_cast<size_t>(dy) * decimation * width;
     uint8_t *out = wide ? row.data() : static_cast<uint8_t *>(dst) + static_cast<size_t>(dy) * dst_stride;
     if (box) {
-      BoxRow(s, width, decimation, dw, out, cols.data());
+      BoxRow(s, width, decimation, dw, out, cols);
     } else {
       CopyRow(s, decimation, dw, out);
     }
