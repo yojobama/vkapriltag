@@ -154,7 +154,7 @@ Medians over the 26-scenario corpus at the defaults:
 | --- | --- | --- | --- |
 | Tags found, decimation 1 / 2 | 94.4% / 92.5% | 97.0% / 97.3% | 97.0% / 97.3% |
 | Median corner error (worst corner), decimation 1 | 0.041 px | 0.018 px | 0.012 px |
-| Frame total, RX 9060 XT, decimation 1 / 2 | 0.923 / 0.556 ms | 0.356 / 0.299 ms | not measured yet |
+| Frame total, RX 9060 XT, decimation 1 / 2 | 0.923 / 0.556 ms | 0.356 / 0.299 ms | 0.340 / 0.240 ms |
 | Frame total, Orange Pi 5 Plus, decimation 1 / 2 | 2.549 / 1.230 ms | 1.058 / 0.743 ms | 0.872 / 0.513 ms |
 
 A good CPU detector can be faster on small frames; the GPU path pays off on large frames and at decimation 1. On the Orange Pi set the A76 CPU governors to `performance` (`PERFORMANCE.md` section 4). Per-version detail for 1.8.0

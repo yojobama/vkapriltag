@@ -14,6 +14,8 @@
 #include "vkapriltag/TrackingDetector.h"
 #include "vkapriltag/common/Errors.h"
 #include "vkapriltag/gpu/GpuDetector.h"
+#include "vkapriltag/gpu/GpuPolisher.h"
+#include "vkapriltag/gpu/GpuRefiner.h"
 #include "vkapriltag/gpu/MultiLevelDetector.h"
 #include "vkapriltag/gpu/QuadDecode.h"
 #include "vkapriltag/vk/Context.h"
@@ -180,6 +182,12 @@ struct Detector::Impl {
         quad = std::make_unique<QuadDecode>(config, pool);
         // A pipeline runs its stages at once, so there the pool is not free while a frame is decimated.
         if (options.mode != Mode::kPipelined) gpu->SetDecimationPool(pool);
+        if (options.mode == Mode::kSync) {
+          auto refiner = GpuRefiner::Create(ctx, *lane_ptr, config);
+          gpu->SetRefiner(refiner);
+          decoder->SetGpuRefiner(refiner);
+          if (decoder->polish()) decoder->SetGpuPolisher(GpuPolisher::Create(ctx, *lane_ptr));
+        }
         if (options.mode == Mode::kPipelined) {
           if (options.pipeline_depth == 2) {
             // A lane is used by one thread at a time, so the second detector gets its own lane on the same queue.

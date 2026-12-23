@@ -1095,6 +1095,16 @@ void Lane::SubmitSignal(VkCommandBuffer cmd, VkSemaphore signal) {
   SubmitRing(i, submit_info);
 }
 
+void Lane::Submit(VkCommandBuffer cmd) {
+  const size_t i = ring_active_;
+  CheckVk(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
+  VkSubmitInfo submit_info{};
+  submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+  submit_info.commandBufferCount = 1;
+  submit_info.pCommandBuffers = &cmd;
+  SubmitRing(i, submit_info);
+}
+
 void Lane::WaitIdle() {
   // Every ring fence is signalled or pending (see SubmitRing); the persistent fence is waited on
   // at each submit, or here when a flag-polled submission left it pending.
@@ -1180,7 +1190,8 @@ void Lane::EndCommands(VkCommandBuffer cmd) {
 }
 
 void Lane::SubmitPersistentAndWait(VkCommandBuffer cmd, VkSemaphore wait,
-                                   VkPipelineStageFlags wait_stage, CompletionFlag *flag) {
+                                   VkPipelineStageFlags wait_stage, CompletionFlag *flag,
+                                   const std::function<void()> *meanwhile) {
   if (persistent_pending_) {
     WaitFence(device_, persistent_fence_);
     persistent_pending_ = false;
@@ -1203,6 +1214,7 @@ void Lane::SubmitPersistentAndWait(VkCommandBuffer cmd, VkSemaphore wait,
   }
   ++submit_count;
   if (DispatchTrace::Active()) DispatchTrace::Note("submit");
+  if (meanwhile != nullptr) (*meanwhile)();
   if (flag != nullptr && flag->Wait(std::chrono::milliseconds(2))) {
     persistent_pending_ = true;
     return;

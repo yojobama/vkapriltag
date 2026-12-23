@@ -1,0 +1,119 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "refine_common.glsl"
+
+// One workgroup per side: RefineEdges.cpp PixelPass and FitSide in 32-bit floats about the side's midpoint.
+shared vec4 part_a[8];  // by subgroup; little shared memory lets more workgroups run at once
+shared vec4 part_b[8];
+shared vec4 fit;  // centre, then the normal
+
+void Reduce(vec3 m, vec3 s, vec2 extra) {
+  const vec4 a = vec4(subgroupAdd(m), subgroupAdd(extra.x));
+  const vec4 b = vec4(subgroupAdd(s), subgroupAdd(extra.y));
+  if (subgroupElect()) { part_a[gl_SubgroupID] = a; part_b[gl_SubgroupID] = b; }
+  barrier();
+}
+
+void Gather(out vec4 a, out vec4 b) {
+  a = vec4(0); b = vec4(0);
+  for (uint i = 0; i < gl_NumSubgroups; ++i) { a += part_a[i]; b += part_b[i]; }
+}
+
+void Fit(vec4 a, vec4 b) {
+  const vec2 m = a.yz / a.x;
+  const float cxx = b.x / a.x - m.x * m.x, cxy = b.y / a.x - m.x * m.y, cyy = b.z / a.x - m.y * m.y;
+  const float th = 0.5 * atan(-2.0 * cxy, cyy - cxx);
+  fit = vec4(m, cos(th), sin(th));
+}
+
+void main() {
+  const uint id = gl_WorkGroupID.x + 4u * uint(base), edge = id & 3u;
+  const QuadIn q = quads[id >> 2];
+  const vec2 a = q.p[edge], b = q.p[(edge + 1u) & 3u], mid = 0.5 * (a + b);
+  vec2 normal = vec2(b.y - a.y, a.x - b.x) / distance(a, b);
+  if (q.reversed != 0) normal = -normal;
+  const float cell = MeanSide(q) / cells;
+  const float range = max(float(decimation + 1), min(4.0, 0.45 * cell));
+  const int smooth_ = cell >= 6.0 ? 1 : 0, minimum = smooth_ != 0 ? 12 : 3;
+  const bool rows = abs(normal.x) >= abs(normal.y);
+  const float n_axis = rows ? normal.x : normal.y, scale = abs(n_axis);
+  const int sgn = n_axis > 0 ? 1 : -1;
+  const float reach = range / scale;
+  const float ta = rows ? a.y : a.x, tb = rows ? b.y : b.x, ua = rows ? a.x : a.y;
+  const float slope = ((rows ? b.x : b.y) - ua) / (tb - ta);
+  const float lo = min(ta, tb), hi = max(ta, tb), margin = min(1.5, 0.1 * (hi - lo));
+  const int t_end = rows ? height : width, u_end = rows ? width : height;
+  const int t0 = int(ceil(min(float(t_end), max(float(smooth_), lo + margin - 0.5))));
+  const int t1 = int(floor(max(-1.0, min(float(t_end - 1 - smooth_), hi - margin - 0.5))));
+  const int stride = 1 + max(0, t1 - t0) / 512;
+  const ivec2 along = rows ? ivec2(0, 1) : ivec2(1, 0), over = rows ? ivec2(1, 0) : ivec2(0, 1);
+
+  vec3 points[8];
+  int count = 0;
+  float touching = 0, width_sum = 0, width_n = 0;
+  for (int t = t0 + int(gl_LocalInvocationID.x) * stride; t <= t1 && count < 8; t += 64 * stride) {
+    const float ue = ua + (t + 0.5 - ta) * slope;
+    if (!(ue - reach > 0 && ue + reach < u_end)) continue;
+    const int first = int(ceil(ue - reach)), n = int(floor(ue + reach)) - first + 1;
+    if (n < 2 || n > 15) continue;
+    int d[15], best = 0, bj = -1, prev = 0;
+    for (int j = 0; j <= n; ++j) {
+      const ivec2 p = along * t + over * (first - 1 + j);
+      int v = Pixel(p);
+      if (smooth_ != 0) v = 2 * v + Pixel(p - along) + Pixel(p + along);
+      if (j > 0) {
+        d[j - 1] = (v - prev) * sgn;
+        if (d[j - 1] > best) { best = d[j - 1]; bj = j - 1; }
+      }
+      prev = v;
+    }
+    if (bj < 0 || best < minimum) continue;
+    const int cut = best / 20;
+    int jl = bj, jr = bj;
+    while (jl > 0 && d[jl - 1] > cut) --jl;
+    while (jr < n - 1 && d[jr + 1] > cut) ++jr;
+    int sum = 0, moment = 0;
+    for (int j = jl; j <= jr; ++j) { sum += d[j]; moment += d[j] * j; }
+    if (jl == 0 || jr == n - 1) touching += 1;
+    width_sum += (jr - jl + 1) * scale;
+    width_n += 1;
+    const float pos = float(first) - (rows ? mid.x : mid.y) + float(moment) / float(sum), tc = t + 0.5 - (rows ? mid.y : mid.x);
+    points[count++] = vec3(rows ? pos : tc, rows ? tc : pos, best);
+  }
+
+  vec3 m = vec3(0), s = vec3(0);
+  for (int i = 0; i < count; ++i) {
+    const vec3 p = points[i];
+    m += p.z * vec3(1, p.xy);
+    s += p.z * vec3(p.x * p.x, p.x * p.y, p.y * p.y);
+  }
+  Reduce(m, s, vec2(touching, float(count)));
+  vec4 ga, gb;
+  Gather(ga, gb);
+  const float all_touching = ga.w, used = gb.w;
+  if (gl_LocalInvocationIndex == 0) Fit(ga, gb);
+  barrier();
+  const float all_width = subgroupAdd(width_sum);
+  // Drops points far from the line and refits, if most agree.
+  const float tol = 1.0 + 0.1 * range;
+  vec3 m2 = vec3(0), s2 = vec3(0);
+  float kept = 0;
+  for (int i = 0; i < count; ++i) {
+    const vec3 p = points[i];
+    if (abs(dot(p.xy - fit.xy, fit.zw)) > tol) continue;
+    m2 += p.z * vec3(1, p.xy);
+    s2 += p.z * vec3(p.x * p.x, p.x * p.y, p.y * p.y);
+    kept += 1;
+  }
+  Reduce(m2, s2, vec2(subgroupElect() ? all_width : 0.0, kept));
+  if (gl_LocalInvocationIndex == 0) {
+    Gather(ga, gb);
+    if (gb.w < used && gb.w >= 3 && 2 * gb.w >= used) Fit(ga, gb);
+    if (used < 3) fit = vec4(0, 0, normal);
+    sides[id].line = vec4(mid - Centre(q) + fit.xy, fit.zw);
+    sides[id].used = used;
+    sides[id].touching = all_touching;
+    sides[id].width_sum = ga.w;
+    sides[id].width_n = used;
+  }
+}

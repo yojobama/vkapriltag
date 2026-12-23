@@ -48,7 +48,7 @@ struct Knobs {
     min_win = env.Float("APRILTAG_VK_POLISH_MINWIN", 0.5);
     smax_mult = env.Float("APRILTAG_VK_POLISH_SMAXM", 1.3);
     tol = env.Float("APRILTAG_VK_POLISH_TOL", 0.004);
-    iters = env.Float("APRILTAG_VK_POLISH_ITERS", 6);
+    iters = env.Float("APRILTAG_VK_POLISH_ITERS", 4);
     reach = env.Float("APRILTAG_VK_POLISH_REACH", 1.6);
   }
 };
@@ -99,6 +99,7 @@ inline int VBits(V4 mask) {
   static const uint32_t kBit[4] = {1, 2, 4, 8};
   return static_cast<int>(vaddvq_u32(vandq_u32(vreinterpretq_u32_f32(mask), vld1q_u32(kBit))));
 }
+inline V4 VTrunc(V4 a) { return vrndq_f32(a); }
 inline void VStoreInt(int *p, V4 a) { vst1q_s32(p, vcvtq_s32_f32(a)); }
 inline void VTranspose(V4 *a, V4 *b, V4 *c, V4 *d) {
   const float32x4x2_t ab = vtrnq_f32(*a, *b), cd = vtrnq_f32(*c, *d);
@@ -415,29 +416,12 @@ void ComputeBox(const Fit &f, const Mapping &map, int limit, const Image *im, Bo
 void BuildScan(Fit *scan, const Fit &f, const Mapping &map, double cell_px, const Image *im) {
   const int W = f.width;
   scan->Clear();
-  double inv[9];
-  CellToNormalised(map, inv);
-  static const double kOffset[4] = {-4.2, 1.4, -1.4, 4.2};
+  // Where the samples lie, in cells.
+  constexpr int kMost = 4 * (kMaxCells + 1) * kMaxCells + 4;
+  thread_local float cell_u[kMost], cell_v[kMost];
+  const float inv_cell = static_cast<float>(1.0 / cell_px);
+  const float offset[4] = {-4.2f * inv_cell, 1.4f * inv_cell, -1.4f * inv_cell, 4.2f * inv_cell};
   int count = 0;
-  const auto add = [&](double u, double v) {
-    double nx, ny;
-    geom::ProjectHomography(inv, u, v, &nx, &ny);
-    const double X = nx * f.scale + f.cx;
-    const double Y = ny * f.scale + f.cy;
-    if (!(X >= 0 && Y >= 0 && X < im->width && Y < im->height)) return;
-    const int px = static_cast<int>(X), py = static_cast<int>(Y);
-    const double xn = (px + 0.5 - f.cx) / f.scale, yn = (py + 0.5 - f.cy) / f.scale;
-    double u2, v2, gu, gv;
-    LocalScale(map, xn, yn, f.scale, &u2, &v2, &gu, &gv);
-    scan->x.push_back(static_cast<float>(xn));
-    scan->y.push_back(static_cast<float>(yn));
-    scan->obs.push_back(static_cast<float>(im->data[static_cast<size_t>(py) * im->stride + px]));
-    scan->u0.push_back(static_cast<float>(u2));
-    scan->v0.push_back(static_cast<float>(v2));
-    scan->gu.push_back(static_cast<float>(gu));
-    scan->gv.push_back(static_cast<float>(gv));
-  };
-  const double inv_cell = 1.0 / cell_px;
   for (int axis = 0; axis < 2; ++axis) {
     for (int line = 0; line <= W; ++line) {
       for (int pos = 0; pos < W; ++pos) {
@@ -445,16 +429,64 @@ void BuildScan(Fit *scan, const Fit &f, const Mapping &map, double cell_px, cons
         const int lo = axis == 0 ? f.cls[pos + 1][line] : f.cls[line][pos + 1];
         const int hi = axis == 0 ? f.cls[pos + 1][line + 1] : f.cls[line + 1][pos + 1];
         if (lo == hi || lo == 3 || hi == 3) continue;
-        for (int along = 0; along < 2; ++along) {
-          const double a = pos + (along == 0 ? 0.3 : 0.7);
-          const double d = kOffset[count++ & 3] * inv_cell;
-          if (axis == 0) add(line + d, a);
-          else add(a, line + d);
+        for (int along = 0; along < 2; ++along, ++count) {
+          const float a = static_cast<float>(pos) + (along == 0 ? 0.3f : 0.7f), d = static_cast<float>(line) + offset[count & 3];
+          cell_u[count] = axis == 0 ? d : a;
+          cell_v[count] = axis == 0 ? a : d;
         }
       }
     }
   }
-  scan->n = static_cast<int>(scan->x.size());
+  for (int k = count; k < count + 4; ++k) cell_u[k] = cell_v[k] = 0;
+  const size_t room = static_cast<size_t>(count) + 8;  // read and written in fours
+  for (auto *v : {&scan->x, &scan->y, &scan->obs, &scan->u0, &scan->v0, &scan->gu, &scan->gv, &scan->bu, &scan->bv}) v->resize(room);
+  scan->corner.resize(room);
+
+  double inv[9];
+  CellToNormalised(map, inv);
+  V4 to_pixel[9], g[8];
+  for (int k = 0; k < 9; ++k) to_pixel[k] = VSet(static_cast<float>(inv[k]));
+  for (int k = 0; k < 8; ++k) g[k] = VSet(static_cast<float>(map.g[k]));
+  const V4 one = VSet(1.0f), half = VSet(0.5f), zero = VSet(0.0f), scale = VSet(static_cast<float>(f.scale));
+  const V4 inv_scale = VSet(static_cast<float>(1.0 / f.scale)), cx = VSet(static_cast<float>(f.cx)), cy = VSet(static_cast<float>(f.cy));
+  const V4 width = VSet(static_cast<float>(im->width)), height = VSet(static_cast<float>(im->height)), under_one = VSet(0.999f);
+  int n = 0;
+  for (int first = 0; first < count; first += 4) {
+    const V4 u = VLoad(cell_u + first), v = VLoad(cell_v + first);
+    const V4 iz = VDiv(one, VMulAdd(VMulAdd(to_pixel[8], to_pixel[6], u), to_pixel[7], v));
+    const V4 X = VMulAdd(cx, VMul(VMulAdd(VMulAdd(to_pixel[2], to_pixel[0], u), to_pixel[1], v), iz), scale);
+    const V4 Y = VMulAdd(cy, VMul(VMulAdd(VMulAdd(to_pixel[5], to_pixel[3], u), to_pixel[4], v), iz), scale);
+    int bits = VBits(VAnd(VAnd(VGe(X, zero), VGe(Y, zero)), VAnd(VGe(width, VAdd(X, under_one)), VGe(height, VAdd(Y, under_one)))));
+    if (count - first < 4) bits &= (1 << (count - first)) - 1;
+    if (bits == 0) continue;
+    // The model at the pixel's centre.
+    const V4 px = VTrunc(X), py = VTrunc(Y);
+    const V4 x = VMul(VSub(VAdd(px, half), cx), inv_scale), y = VMul(VSub(VAdd(py, half), cy), inv_scale);
+    const V4 iw = VDiv(one, VMulAdd(VMulAdd(one, g[6], x), g[7], y));
+    const V4 pu = VMul(VMulAdd(VMulAdd(g[2], g[0], x), g[1], y), iw), pv = VMul(VMulAdd(VMulAdd(g[5], g[3], x), g[4], y), iw);
+    const V4 gux = VSub(g[0], VMul(pu, g[6])), guy = VSub(g[1], VMul(pu, g[7])), gvx = VSub(g[3], VMul(pv, g[6])), gvy = VSub(g[4], VMul(pv, g[7]));
+    const V4 per_pixel = VMul(iw, inv_scale);
+    float lanes[8][4];
+    VStore(lanes[0], x);
+    VStore(lanes[1], y);
+    VStore(lanes[2], pu);
+    VStore(lanes[3], pv);
+    VStore(lanes[4], VMul(VSqrt(VMulAdd(VMul(gux, gux), guy, guy)), per_pixel));
+    VStore(lanes[5], VMul(VSqrt(VMulAdd(VMul(gvx, gvx), gvy, gvy)), per_pixel));
+    VStore(lanes[6], px);
+    VStore(lanes[7], py);
+    for (int l = 0; l < 4; ++l) {
+      if (((bits >> l) & 1) == 0) continue;
+      scan->x[n] = lanes[0][l];
+      scan->y[n] = lanes[1][l];
+      scan->u0[n] = lanes[2][l];
+      scan->v0[n] = lanes[3][l];
+      scan->gu[n] = lanes[4][l];
+      scan->gv[n] = lanes[5][l];
+      scan->obs[n++] = static_cast<float>(im->data[static_cast<size_t>(lanes[7][l]) * im->stride + static_cast<size_t>(lanes[6][l])]);
+    }
+  }
+  scan->n = n;
   scan->width = W;
   std::copy(&f.cls[0][0], &f.cls[0][0] + kPad * kPad, &scan->cls[0][0]);
   scan->cx = f.cx;
@@ -1147,6 +1179,36 @@ inline void Coverage(Fit *f, const Params &p) {
   }
 }
 
+// Freeze for a scan: if no window is wider than two cells, sets all pixels up for PlainModel, which is faster.
+void FreezeScan(Fit *f, double sigma_px) {
+  const V4 reach = VSet(static_cast<float>(kKnobs.reach * sigma_px)), low = VSet(-1.0f), high = VSet(static_cast<float>(f->width)), one = VSet(1.0f);
+  for (int idx = 0; idx < f->n; idx += 4) {
+    const V4 u = VLoad(&f->u0[idx]), v = VLoad(&f->v0[idx]), ru = VMul(reach, VLoad(&f->gu[idx])), rv = VMul(reach, VLoad(&f->gv[idx]));
+    const auto cell = [&](V4 at) { return VMin(VMax(VFloor(at), low), high); };
+    const V4 ulo = cell(VSub(u, ru)), uhi = cell(VAdd(u, ru)), vlo = cell(VSub(v, rv)), vhi = cell(VAdd(v, rv));
+    const V4 narrow = VAnd(VGe(VAdd(ulo, one), uhi), VGe(VAdd(vlo, one), vhi));
+    const int lanes = std::min(f->n - idx, 4), all = (1 << lanes) - 1;
+    if ((VBits(narrow) & all) != all) return Freeze(f, sigma_px);
+    VStore(&f->bu[idx], VAdd(ulo, one));
+    VStore(&f->bv[idx], VAdd(vlo, one));
+    int i0[4], i1[4], j0[4], j1[4];
+    VStoreInt(i0, ulo);
+    VStoreInt(i1, uhi);
+    VStoreInt(j0, vlo);
+    VStoreInt(j1, vhi);
+    for (int l = 0; l < lanes; ++l) {
+      const uint8_t *lower = f->cls[j0[l] + 1] + 1, *upper = f->cls[j1[l] + 1] + 1;
+      f->corner[idx + l] = static_cast<uint8_t>(lower[i0[l]] | lower[i1[l]] << 2 | upper[i0[l]] << 4 | upper[i1[l]] << 6);
+    }
+  }
+  const size_t padded = static_cast<size_t>(f->n) + 4;
+  for (auto *v : {&f->A, &f->B, &f->C}) {
+    if (v->size() < padded) v->resize(padded);
+  }
+  f->group_end[0] = f->group_end[1] = 0;
+  f->group_end[2] = f->n;
+}
+
 // Linear least squares for the three levels at fixed mapping and blur, from the model pass. Returns the SSE.
 bool FitLevels(const Fit &f, Params *p, double *sse = nullptr) {
   double ata[3][3] = {}, atb[3] = {}, yy = 0;
@@ -1485,9 +1547,17 @@ double Optimise(Fit *f, Params *p, double kcut, int max_iter, double tol, int wi
   return cur.cost;
 }
 
-}  // namespace
+// A tag between the steps of the polish: everything before the pixels are chosen.
+struct Prepared {
+  Fit *fit;  // its cells and centre; no pixels yet
+  Params p;
+  BoxInfo box;
+  double start_corners[4][2];
+  double cell_px, window, reach;
+};
 
-bool PolishDetection(const Image *im, Detection *det) {
+// Sets up the fit from the detection and estimates the blur and levels from a sparse sample.
+bool Prepare(const Image *im, const Detection *det, Prepared *out) {
   const Family *fam = det->family;
   if (fam == nullptr || fam->reversed_border) return false;
   const int W = static_cast<int>(fam->width_at_border);
@@ -1537,14 +1607,14 @@ bool PolishDetection(const Image *im, Detection *det) {
     for (int c = 0; c < 3; ++c) gn[3 * r + c] = minv[3 * r] * tmat[c] + minv[3 * r + 1] * tmat[3 + c] + minv[3 * r + 2] * tmat[6 + c];
   }
   if (std::fabs(gn[8]) < 1e-12) return false;
-  Params p;
+  Params &p = out->p;
+  p = Params();
   for (int k = 0; k < 8; ++k) p.map.g[k] = gn[k] / gn[8];
-  const Mapping start = p.map;
-  double start_corners[4][2];
-  CellCorners(start, W, start_corners);
+  CellCorners(p.map, W, out->start_corners);
 
   const int limit = MaxPixels();
-  BoxInfo box;
+  BoxInfo &box = out->box;
+  box = BoxInfo();
   ComputeBox(fit, p.map, limit, im, &box);
   const int thin = box.thin;
   BuildScan(&scan, fit, p.map, cell_px, im);
@@ -1553,26 +1623,24 @@ bool PolishDetection(const Image *im, Detection *det) {
   double best_cost = 1e300, best_s = 1.0;
   double best_lev[3] = {p.lev[0], p.lev[1], p.lev[2]};
   for (int ci = 0; ci < 4; ++ci) {
-    if (ci == 3 && best_s < 2.0) break;
     const double s = candidates[ci];
     p.s[0] = p.s[1] = s;
-    Freeze(&scan, s);
+    FreezeScan(&scan, s);
     Coverage(&scan, p);
     double sse = 0;
     if (!FitLevels(scan, &p, &sse)) continue;
-    if (sse < best_cost) {
-      best_cost = sse;
-      best_s = s;
-      std::copy(p.lev, p.lev + 3, best_lev);
-    }
+    if (sse >= best_cost) break;  // wider only gets worse
+    best_cost = sse;
+    best_s = s;
+    std::copy(p.lev, p.lev + 3, best_lev);
   }
   p.s[0] = p.s[1] = best_s;
   std::copy(best_lev, best_lev + 3, p.lev);
   if (thin > 1 && (DevFlags() & 16) == 0) {
     // A tag too large for the working set keeps its profile fit unless it is blurred or clipped.
     size_t saturated = 0;
-    for (float v : scan.obs) saturated += v >= 255.0f;
-    if (best_s < 1.6 && saturated * 20 < scan.obs.size()) return false;
+    for (int k = 0; k < scan.n; ++k) saturated += scan.obs[k] >= 255.0f;
+    if (best_s < 1.6 && saturated * 20 < static_cast<size_t>(scan.n)) return false;
   }
   if (det->hamming > 0) {
     // A cell whose centre reads far from the level its code bit implies (covered, or a corrected bit) is left out.
@@ -1605,9 +1673,59 @@ bool PolishDetection(const Image *im, Detection *det) {
   window = std::max(window, kKnobs.min_win);
   const double reach_s = std::min(kKnobs.smax_mult * best_s, 8.0);
   if (best_s >= 1.2) box.thin = std::max(box.thin, 2);
-  BuildFit(&fit, p.map, window, kKnobs.reach * reach_s, box, im);
-  if (fit.n < 40) return false;
   p.smax = reach_s;
+  out->fit = &fit;
+  out->cell_px = cell_px;
+  out->window = window;
+  out->reach = kKnobs.reach * reach_s;
+  return true;
+}
+
+// Writes the fitted mapping to the detection, unless a corner moved too far.
+bool Finish(const Mapping &map, int W, double cx, double cy, double scale, double cell_px, const double start_corners[4][2], Detection *det) {
+  const double hw = 0.5 * W;
+  double corners[4][2];
+  CellCorners(map, W, corners);
+  const double limit_px = std::max(0.5, std::min(2.0, 0.3 * cell_px));
+  for (int k = 0; k < 4; ++k) {
+    if (!std::isfinite(corners[k][0]) || !std::isfinite(corners[k][1])) return false;
+    if (std::hypot((corners[k][0] - start_corners[k][0]) * scale, (corners[k][1] - start_corners[k][1]) * scale) > limit_px) return false;
+  }
+
+  // New tag -> pixel homography: cell -> normalised pixel -> pixel, composed with tag -> cell.
+  double cn[9];
+  if (!CellToNormalised(map, cn)) return false;
+  double mc[9];  // cell -> pixel
+  for (int r = 0; r < 3; ++r) {
+    for (int c = 0; c < 3; ++c) {
+      const double row[3] = {r == 0 ? scale : 0.0, r == 1 ? scale : 0.0, r == 0 ? cx : r == 1 ? cy : 1.0};
+      mc[3 * r + c] = row[0] * cn[c] + row[1] * cn[3 + c] + row[2] * cn[6 + c];
+    }
+  }
+  double *newH = det->H;
+  for (int r = 0; r < 3; ++r) {
+    const double c0 = mc[3 * r], c1 = mc[3 * r + 1], c2 = mc[3 * r + 2];
+    newH[3 * r + 0] = c0 * hw;
+    newH[3 * r + 1] = c1 * hw;
+    newH[3 * r + 2] = c2 + c0 * hw + c1 * hw;
+  }
+  auto project = [&](double x, double y, double *ox, double *oy) {
+    const double w = newH[6] * x + newH[7] * y + newH[8];
+    *ox = (newH[0] * x + newH[1] * y + newH[2]) / w;
+    *oy = (newH[3] * x + newH[4] * y + newH[5]) / w;
+  };
+  project(0, 0, &det->c[0], &det->c[1]);
+  for (int k = 0; k < 4; ++k) project((k == 1 || k == 2) ? 1 : -1, (k < 2) ? 1 : -1, &det->p[k][0], &det->p[k][1]);
+  return true;
+}
+
+// Chooses the pixels and fits them.
+bool Solve(const Image *im, Prepared *prepared, Detection *det) {
+  Fit &fit = *prepared->fit;
+  Params &p = prepared->p;
+  const int W = fit.width;
+  BuildFit(&fit, p.map, prepared->window, prepared->reach, prepared->box, im);
+  if (fit.n < 40) return false;
   Coverage(&fit, p);
   FitLevels(fit, &p);
 
@@ -1698,39 +1816,62 @@ bool PolishDetection(const Image *im, Detection *det) {
   }
 
   if (!moving_accepted && cost > start_cost) return false;
-  double corners[4][2];
-  CellCorners(p.map, W, corners);
-  const double limit_px = std::max(0.5, std::min(2.0, 0.3 * cell_px));
-  for (int k = 0; k < 4; ++k) {
-    if (!std::isfinite(corners[k][0]) || !std::isfinite(corners[k][1])) return false;
-    if (std::hypot((corners[k][0] - start_corners[k][0]) * fit.scale, (corners[k][1] - start_corners[k][1]) * fit.scale) > limit_px) return false;
-  }
+  return Finish(p.map, W, fit.cx, fit.cy, fit.scale, prepared->cell_px, prepared->start_corners, det);
+}
 
-  // New tag -> pixel homography: cell -> normalised pixel -> pixel, composed with tag -> cell.
-  double cn[9];
-  if (!CellToNormalised(p.map, cn)) return false;
-  double mc[9];  // cell -> pixel
-  for (int r = 0; r < 3; ++r) {
-    for (int c = 0; c < 3; ++c) {
-      const double row[3] = {r == 0 ? fit.scale : 0.0, r == 1 ? fit.scale : 0.0, r == 0 ? fit.cx : r == 1 ? fit.cy : 1.0};
-      mc[3 * r + c] = row[0] * cn[c] + row[1] * cn[3 + c] + row[2] * cn[6 + c];
-    }
-  }
-  double *newH = det->H;
-  for (int r = 0; r < 3; ++r) {
-    const double c0 = mc[3 * r], c1 = mc[3 * r + 1], c2 = mc[3 * r + 2];
-    newH[3 * r + 0] = c0 * hw;
-    newH[3 * r + 1] = c1 * hw;
-    newH[3 * r + 2] = c2 + c0 * hw + c1 * hw;
-  }
-  auto project = [&](double x, double y, double *ox, double *oy) {
-    const double w = newH[6] * x + newH[7] * y + newH[8];
-    *ox = (newH[0] * x + newH[1] * y + newH[2]) / w;
-    *oy = (newH[3] * x + newH[4] * y + newH[5]) / w;
-  };
-  project(0, 0, &det->c[0], &det->c[1]);
-  for (int k = 0; k < 4; ++k) project((k == 1 || k == 2) ? 1 : -1, (k < 2) ? 1 : -1, &det->p[k][0], &det->p[k][1]);
+}  // namespace
+
+bool PolishDetection(const Image *im, Detection *det) {
+  Prepared prepared;
+  return Prepare(im, det, &prepared) && Solve(im, &prepared, det);
+}
+
+bool PreparePolish(const Image *im, const Detection *det, PolishTask *task) {
+  Prepared prepared;
+  if (DevFlags() != 0 || !Prepare(im, det, &prepared)) return false;
+  const Fit &fit = *prepared.fit;
+  const Params &p = prepared.p;
+  const BoxInfo &box = prepared.box;
+  // Both windows must stay below one cell, so that a pixel sees at most one boundary per axis.
+  const double widest = std::max(prepared.window, prepared.reach) * box.gmax * 1.02;
+  if (2 * widest >= 1 || p.s[0] > 1.4 || box.x1 < box.x0 || box.y1 < box.y0) return false;
+  PolishTask::Gpu &g = task->gpu;
+  g = PolishTask::Gpu();
+  for (int k = 0; k < 8; ++k) g.g[k] = static_cast<float>(p.map.g[k]);
+  g.cx = static_cast<float>(fit.cx - box.x0);
+  g.cy = static_cast<float>(fit.cy - box.y0);
+  g.scale = static_cast<float>(fit.scale);
+  g.half_window = static_cast<float>(prepared.window);
+  g.reach = static_cast<float>(prepared.reach);
+  g.widest = static_cast<float>(prepared.window * box.gmax * 1.02);
+  g.smax = static_cast<float>(p.smax);
+  g.sigma = static_cast<float>(p.s[0]);
+  g.tol = static_cast<float>(kKnobs.tol);
+  g.cells = fit.width;
+  g.iterations = static_cast<int>(kKnobs.iters);
+  g.x0 = box.x0;
+  g.y0 = box.y0;
+  g.columns = box.x1 - box.x0 + 1;
+  g.rows = box.y1 - box.y0 + 1;
+  g.thin = box.thin;
+  g.shift = std::max(1, static_cast<int>(std::lround(box.thin * 0.382)));
+  for (int k = 0; k < kPad * kPad; ++k) g.cls[k / 16] |= static_cast<uint32_t>(fit.cls[k / kPad][k % kPad]) << (2 * (k % 16));
+  task->cx = fit.cx;
+  task->cy = fit.cy;
+  task->scale = fit.scale;
+  task->cell_px = prepared.cell_px;
+  std::copy(&prepared.start_corners[0][0], &prepared.start_corners[0][0] + 8, &task->start_corners[0][0]);
   return true;
+}
+
+PolishOutcome FinishPolish(const PolishTask &task, const PolishFit &fit, Detection *det) {
+  // A wide blur may be motion, which only PolishDetection fits.
+  if (fit.status != 1 || (fit.n >= 40 && std::max(fit.p[8], fit.p[9]) > 1.4f)) return PolishOutcome::kUnsuited;
+  if (fit.n < 40 || !(fit.cost <= fit.start_cost)) return PolishOutcome::kRejected;
+  Mapping map;
+  for (int k = 0; k < 8; ++k) map.g[k] = fit.p[k];
+  return Finish(map, task.gpu.cells, task.cx, task.cy, task.scale, task.cell_px, task.start_corners, det) ? PolishOutcome::kPolished
+                                                                                                          : PolishOutcome::kRejected;
 }
 
 }  // namespace apriltag_vulkan

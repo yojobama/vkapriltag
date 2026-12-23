@@ -14,6 +14,8 @@
 
 namespace apriltag_vulkan {
 
+class GpuPolisher;
+
 // Decodes CPU-computed quad candidates (DetectedQuad from QuadDecode) into tags (a port of the `apriltag`
 // library's quad_decode_index and reconcile_detections, see OwnDecode): id, hamming distance, decision margin,
 // centre and homography-refined corners. If `refine_edges` is set, each quad is refined
@@ -89,6 +91,13 @@ class TagDecoder {
   };
   const Stats &last_stats() const { return last_stats_; }
 
+  // Refines the candidates of crowded frames on the GPU as well. The frame passed to Decode() must be the one its
+  // GpuDetector (SetRefiner) was last given; any other frame is refined on the CPU alone.
+  void SetGpuRefiner(std::shared_ptr<GpuRefiner> refiner) { refiner_ = std::move(refiner); }
+
+  // Polishes the tags of frames with many of them on the GPU.
+  void SetGpuPolisher(std::shared_ptr<GpuPolisher> polisher) { polisher_ = std::move(polisher); }
+
   // Whole-tag photometric polish of decoded tags (off by default; APRILTAG_VK_POLISH=1 turns it on).
   void SetPolish(bool on) { polish_ = on; }
   bool polish() const { return polish_; }
@@ -118,6 +127,8 @@ class TagDecoder {
 
   TagDecoderConfig config_;
   std::shared_ptr<WorkerPool> pool_;
+  std::shared_ptr<GpuRefiner> refiner_;
+  std::shared_ptr<GpuPolisher> polisher_;
   RefineEdgesMethod refine_method_;
   int decimation_;
   // APRILTAG_VK_GREY_MARGIN=0 turns off: retry a quad that did not decode as its inner square.

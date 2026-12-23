@@ -3,6 +3,7 @@
 #include "vkapriltag/common/Options.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -19,6 +20,8 @@
 #include "SmallQuad.h"
 #include "TestHooks.h"
 #include "vkapriltag/PolishFit.h"
+#include "vkapriltag/gpu/GpuPolisher.h"
+#include "vkapriltag/gpu/GpuRefiner.h"
 #include "vkapriltag/common/Profiler.h"
 
 namespace apriltag_vulkan {
@@ -261,6 +264,9 @@ struct DecodeEnv : DecodeSwitches {
   int width_at_border = 0;  // the first family's, 0 if none
   int family_count = 0;
   const own::Decoder *own = nullptr;
+  GpuPolisher *polisher = nullptr;      // set while the GPU polishes the frame's tags
+  std::atomic<uint32_t> *refined = nullptr;  // counts the refined candidates, if not null
+  const GpuRefiner *refiner = nullptr;  // set while the GPU refines part of the frame's candidates
 };
 
 namespace {
@@ -322,6 +328,7 @@ struct Candidate {
   }
 
   const DetectedQuad &input;
+  size_t index = 0;  // in the frame's candidates
   OwnedQuad quad;  // refined in place; its homography is set by the decode
   DetectionList *found;  // this candidate's detections, copied to the result once merged
   DetectionList *probe;  // the thread's scratch for trial decodes
@@ -424,7 +431,9 @@ bool PreRefineRejects(const DecodeEnv &env, Candidate &c) {
 void RefineCandidate(const DecodeEnv &env, Candidate &c) {
   if (!env.refine_edges) return;
   VKA_PROF_SCOPE("tag.refine");
-  RefineEdges(env.refine_method, env.decimation, env.width_at_border, env.im, &c.quad.q);
+  if (env.refined != nullptr) env.refined->fetch_add(1, std::memory_order_relaxed);
+  RefineEdges(env.refine_method, env.decimation, env.width_at_border, env.im, &c.quad.q,
+              env.refiner != nullptr && !c.input.coarse ? env.refiner->Result(c.index) : nullptr);
   c.clock.Lap(&c.refine_ms);
 }
 
@@ -540,7 +549,9 @@ void ApplyFamilyLimits(const DecodeEnv &env, Candidate &c) {
 void PolishFound(const DecodeEnv &env, Candidate &c) {
   if (!env.polish) return;
   VKA_PROF_SCOPE("tag.polish");
-  for (Detection &det : *c.found) PolishDetection(env.im, &det);
+  for (Detection &det : *c.found) {
+    if (env.polisher == nullptr || !env.polisher->Add(env.im, &det)) PolishDetection(env.im, &det);
+  }
   c.clock.Lap(&c.refine_ms);
 }
 
@@ -575,6 +586,7 @@ Outcome RunSteps(const DecodeEnv &env, Candidate &c) {
 void TagDecoder::ProcessCandidate(const DecodeEnv &env, const DetectedQuad &q, size_t i, unsigned slot) {
   prof::Scope quad_scope("tag.quad");
   Candidate c(env, q, &per_quad_[i], &probe_[slot]);
+  c.index = i;
   const Outcome outcome = RunSteps(env, c);
   const bool decoded = !c.found->empty();
   if (outcome == Outcome::kMarginGate && env.collect_probe) slot_probe_[slot].rejected[c.probe_bin]++;
@@ -713,8 +725,18 @@ const DetectionList &TagDecoder::Decode(const std::vector<DetectedQuad> &quads, 
   const prof::Ns wall0 = timing ? prof::NowNs() : 0;
   if (timing) slot_stats_.assign(pool_->threads(), SlotStats{});
 
-  const DecodeEnv env = MakeEnv(&im, reversed_border, timing);
+  DecodeEnv env = MakeEnv(&im, reversed_border, timing);
+  // The GPU takes candidates from the end of the list while the CPU works from its start.
+  if (refiner_ != nullptr && env.refine_edges && env.refine_method == RefineEdgesMethod::kProfile && GpuRefinementMatches() &&
+      refiner_->Start(quads, im, env.decimation, env.width_at_border, reversed_border)) {
+    env.refiner = refiner_.get();
+  }
+  std::atomic<uint32_t> refined{0};
+  if (refiner_ != nullptr) env.refined = &refined;
+  if (polisher_ != nullptr && env.polish && polisher_->Begin()) env.polisher = polisher_.get();
   pool_->ParallelFor(quads.size(), [&](size_t i, unsigned slot) { ProcessCandidate(env, quads[i], i, slot); });
+  if (refiner_ != nullptr) refiner_->SetRefined(refined.load());
+  if (env.polisher != nullptr) env.polisher->End(&im, pool_.get());
 
   MergeSlotRecords();
 
@@ -723,6 +745,7 @@ const DetectionList &TagDecoder::Decode(const std::vector<DetectedQuad> &quads, 
     detections_.insert(detections_.end(), per_quad_[i].begin(), per_quad_[i].end());
   }
 
+  if (polisher_ != nullptr) polisher_->SetTags(detections_.size());
   own::Reconcile(&detections_);
   own::SortById(&detections_);
 

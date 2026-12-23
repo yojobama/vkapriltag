@@ -28,6 +28,8 @@
 
 namespace apriltag_vulkan {
 
+class GpuRefiner;
+
 
 // A detected quad's corners in full-resolution pixel coordinates.
 struct DetectedQuad {
@@ -158,7 +160,10 @@ class GpuDetector {
   void ExpectGpuFrame();
   // Threads that share the host's decimation of a large frame; without a pool Detect()'s caller does it alone.
   // The pool must be free whenever Detect() runs. Call it before the first frame.
+  vk::Lane &lane() const { return lane_; }
   void SetDecimationPool(std::shared_ptr<WorkerPool> pool) { decimation_pool_ = std::move(pool); }
+  // Hands each frame to `refiner` while the GPU works on it (see TagDecoder::SetGpuRefiner).
+  void SetRefiner(std::shared_ptr<GpuRefiner> refiner) { refiner_ = std::move(refiner); }
   void SetAutoPrewarm(bool enabled) { auto_prewarm_.store(enabled, std::memory_order_relaxed); }
 
   // Registers an external frame buffer so Detect(key) reads it in place, without the upload copy.
@@ -200,6 +205,8 @@ class GpuDetector {
   void DetectFrame(const uint8_t *gray_frame);
   void UploadThresholded(const uint8_t *gray_frame);
   void UploadDecimated(const uint8_t *gray_frame);
+  std::shared_ptr<GpuRefiner> refiner_;
+  const uint8_t *refiner_frame_ = nullptr;  // the frame to hand over at the next submission
   std::shared_ptr<WorkerPool> decimation_pool_;
   std::unique_ptr<CpuThreshold> cpu_threshold_;  // with plan_.cpu_threshold
   void DropPendingWait() noexcept;

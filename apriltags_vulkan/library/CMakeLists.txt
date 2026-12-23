@@ -56,6 +56,9 @@ set(SHADER_SOURCES
   shaders/reduce_extents_hash_x4.comp
   shaders/reduce_extents_hash_subgroup.comp
   shaders/scatter_index_points.comp
+  shaders/refine_sides.comp
+  shaders/refine_clip.comp
+  shaders/polish.comp
 )
 
 # The integer dot product decimation shader needs a glslang that knows GL_EXT_integer_dot_product (15.2
@@ -128,6 +131,8 @@ add_library(vkapriltag STATIC
   src/gpu/QuadFitF32.cpp
   src/gpu/MultiLevelDetector.cpp
   src/gpu/KeepAlive.cpp
+  src/gpu/GpuRefiner.cpp
+  src/gpu/GpuPolisher.cpp
   src/vk/CompletionFlag.cpp
   src/apriltag_family.cpp
   src/Family.cpp
