@@ -14,6 +14,7 @@
 
 #include "vkapriltag/common/Options.h"
 #include "vkapriltag/common/WorkerPool.h"
+#include "vkapriltag/gpu/CpuThreshold.h"
 #include "vkapriltag/gpu/DetectorConfig.h"
 #include "vkapriltag/gpu/KeepAlive.h"
 #include "vkapriltag/gpu/PipelinePlan.h"
@@ -194,8 +195,10 @@ class GpuDetector {
   // Detect() without its cleanup; after a throw, DropPendingWait() consumes a signalled upload
   // semaphore so the next frame's copy can signal it again.
   void DetectFrame(const uint8_t *gray_frame);
+  void UploadThresholded(const uint8_t *gray_frame);
   void UploadDecimated(const uint8_t *gray_frame);
   std::shared_ptr<WorkerPool> decimation_pool_;
+  std::unique_ptr<CpuThreshold> cpu_threshold_;  // with plan_.cpu_threshold
   void DropPendingWait() noexcept;
 
   // Grows the readback staging buffer if needed (never shrinks, so steady

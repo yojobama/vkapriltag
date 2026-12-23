@@ -122,6 +122,8 @@ const OptionDescriptor kTable[] = {
      "Replay pre-recorded command buffers; 0 records every frame."},
     {"APRILTAG_VK_CPU_DECIMATE", T::kBool, "on where the decimated buffer is mapped", C::kTuning, P::kDisableOnly, "",
      "Decimate on the CPU while uploading, instead of uploading the frame and decimating on the GPU; 0 keeps the GPU decimation."},
+    {"APRILTAG_VK_CPU_THRESHOLD", T::kBool, "off", C::kTuning, P::kEnvOnly, "",
+     "Threshold on the CPU together with the decimation (needs bit runs and CPU decimation)."},
     {"APRILTAG_VK_DOT", T::kBool, "on where supported", C::kTuning, P::kDisableOnly, "",
      "Integer dot product box decimation; 0 uses the plain shader."},
     {"APRILTAG_VK_FUSED_THRESHOLD", T::kBool, "on with 8-bit storage", C::kTuning, P::kDisableOnly, "",

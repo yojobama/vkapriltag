@@ -32,6 +32,7 @@ struct PipelinePlan {
   bool threshold_block = false;
   bool minmax_decimate = false;
   bool want_cpu_decimate = false;
+  bool want_cpu_threshold = false;
   bool adaptive_floor = false;
   uint32_t floor_scale_tenths = 0;
 
@@ -56,6 +57,7 @@ struct PipelinePlan {
   // Resolved after the buffers exist (FinalisePlan).
   bool gray_direct_write = false;
   bool cpu_decimate = false;
+  bool cpu_threshold = false;  // the host also thresholds, into the bit masks and the cell list
   bool linefit_direct_read = false;
   bool extents_direct_read = false;
   bool fused_submits = false;
@@ -75,6 +77,7 @@ struct BufferOutcome {
   bool linefit_direct_read = false;
   bool extents_direct_read = false;
   bool decimated_direct_write = false;
+  bool masks_direct_write = false;  // the thresholded buffer, the cell list and its arguments
 };
 
 // The choices that depend on the buffers: fused submits, pre-recording and the lean tail.

@@ -123,6 +123,7 @@ add_library(vkapriltag STATIC
   src/gpu/PipelinePlan.cpp
   src/gpu/StageTable.cpp
   src/gpu/CpuDecimate.cpp
+  src/gpu/CpuThreshold.cpp
   src/gpu/QuadDecode.cpp
   src/gpu/QuadFitF32.cpp
   src/gpu/MultiLevelDetector.cpp

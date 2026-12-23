@@ -24,11 +24,13 @@
 #include "TapKernels.h"
 #include "TestHooks.h"
 #include "test_check.h"
+#include "vkapriltag/PolishFit.h"
 #include "vkapriltag/RefineEdges.h"
 #include "vkapriltag/Family.h"
 #include "vkapriltag/common/Options.h"
 #include "vkapriltag/common/WorkerPool.h"
 #include "vkapriltag/gpu/CpuDecimate.h"
+#include "vkapriltag/gpu/CpuThreshold.h"
 #include "vkapriltag/gpu/PipelinePlan.h"
 #include "vkapriltag/gpu/QuadDecode.h"
 #include "vkapriltag/gpu/StageTable.h"
@@ -643,6 +645,104 @@ void TestEdges() {
   }
   TestClipBias();
   TestHostileQuads();
+}
+
+// ---------------------------------------------------------------- polish on synthetic tags
+
+// Draws a tag of `cell` pixels per cell turned by `degrees`, blurred by a Gaussian of `sigma` and along (mx, my), and
+// polishes a detection of it whose corners are off. Returns the worst corner error, and the one before in *before.
+double PolishError(double cell, double degrees, double sigma, double mx, double my, double *before) {
+  const av::Family *family = av::Family::ByName("tag36h11");
+  constexpr int kSize = 200, kFine = 4, kId = 17;
+  const int cells = family->width_at_border;
+  std::vector<uint8_t> white(size_t(cells) * cells, 0);
+  for (uint32_t b = 0; b < family->nbits; ++b) {
+    if ((family->codes[kId] >> (family->nbits - 1 - b)) & 1u) white[size_t(family->bit_y[b]) * cells + family->bit_x[b]] = 1;
+  }
+  const double a = degrees * 0.017453292519943295, ca = std::cos(a), sa = std::sin(a), centre = kSize / 2 + 0.3;
+  const int moves = mx != 0 || my != 0 ? 15 : 1;
+  std::vector<double> img(size_t(kSize) * kSize);
+  for (int y = 0; y < kSize; ++y) {
+    for (int x = 0; x < kSize; ++x) {
+      double sum = 0;
+      for (int k = 0; k < kFine * kFine * moves; ++k) {
+        const double along = moves == 1 ? 0.0 : (k / (kFine * kFine) + 0.5) / moves - 0.5;
+        const double dx = x + (k % kFine + 0.5) / kFine + along * mx - centre, dy = y + (k / kFine % kFine + 0.5) / kFine + along * my - centre;
+        const double u = (dx * ca + dy * sa) / cell + cells / 2.0, v = (dy * ca - dx * sa) / cell + cells / 2.0;
+        const bool inside = u >= 0 && v >= 0 && u < cells && v < cells;
+        sum += !inside || white[size_t(v) * cells + size_t(u)] ? 200 : 40;
+      }
+      img[size_t(y) * kSize + x] = sum / (kFine * kFine * moves);
+    }
+  }
+  if (sigma > 0) {
+    const int r = int(std::ceil(4 * sigma));
+    for (int pass = 0; pass < 2; ++pass) {
+      std::vector<double> out(img.size());
+      for (int y = 0; y < kSize; ++y) {
+        for (int x = 0; x < kSize; ++x) {
+          double sum = 0, total = 0;
+          for (int k = -r; k <= r; ++k) {
+            const int xx = std::clamp(pass == 0 ? x + k : x, 0, kSize - 1), yy = std::clamp(pass == 1 ? y + k : y, 0, kSize - 1);
+            const double w = std::exp(-0.5 * k * k / (sigma * sigma));
+            sum += w * img[size_t(yy) * kSize + xx];
+            total += w;
+          }
+          out[size_t(y) * kSize + x] = sum / total;
+        }
+      }
+      img.swap(out);
+    }
+  }
+  std::vector<uint8_t> grey(img.size());
+  for (size_t i = 0; i < img.size(); ++i) grey[i] = uint8_t(img[i] + 0.5);
+  // The tag's square [-1, 1] to pixels, for the truth and for a start that is moved, turned and too large.
+  const auto map = [&](double half, double turn, double cx, double cy, double h[9]) {
+    const double c1 = std::cos(a + turn) * half, s1 = std::sin(a + turn) * half;
+    const double m[9] = {c1, -s1, cx, s1, c1, cy, 0, 0, 1};
+    std::copy(m, m + 9, h);
+  };
+  double truth[9];
+  map(cell * cells / 2, 0, centre, centre, truth);
+  av::Detection det;
+  det.family = family;
+  det.id = kId;
+  map(cell * cells / 2 + 0.2, 0.003, centre + 0.25, centre - 0.2, det.H);
+  det.c[0] = det.H[2];
+  det.c[1] = det.H[5];
+  double error[2] = {0, 0};
+  bool polished = false;
+  for (int pass = 0; pass < 2; ++pass) {
+    if (pass == 1) {
+      const av::Image view{grey.data(), kSize, kSize, kSize};
+      polished = av::PolishDetection(&view, &det);
+    }
+    for (int k = 0; k < 4; ++k) {
+      const double x = k == 1 || k == 2 ? 1 : -1, y = k < 2 ? 1 : -1;
+      if (pass == 0) {
+        for (int i = 0; i < 2; ++i) det.p[k][i] = det.H[3 * i] * x + det.H[3 * i + 1] * y + det.H[3 * i + 2];
+      }
+      error[pass] = std::max(error[pass], std::hypot(det.p[k][0] - (truth[0] * x + truth[1] * y + truth[2]),
+                                                     det.p[k][1] - (truth[3] * x + truth[4] * y + truth[5])));
+    }
+  }
+  CHECK(polished);
+  *before = error[0];
+  return error[1];
+}
+
+void TestPolish() {
+  const struct {
+    double cell, degrees, sigma, mx, my, bound;
+  } cases[] = {{12, 0, 0.5, 0, 0, 0.12},   {12, 17, 0.5, 0, 0, 0.02}, {6, 30, 0.8, 0, 0, 0.02}, {4, 11, 0.7, 0, 0, 0.04},
+               {10, 8, 2.0, 0, 0, 0.02}, {10, 25, 0.7, 7, 3, 0.02}, {9, 0, 0.7, 0, 9, 0.1}};
+  // Edges along the pixel rows say little about where between two pixels they lie, hence the wider bounds at angle 0.
+  for (const auto &t : cases) {
+    double before = 0;
+    const double after = PolishError(t.cell, t.degrees, t.sigma, t.mx, t.my, &before);
+    std::printf("  cell %.0f angle %.0f blur %.1f motion (%.0f, %.0f): %.3f px to %.4f px\n", t.cell, t.degrees, t.sigma, t.mx, t.my, before, after);
+    CHECK(after < t.bound);
+  }
 }
 
 // ---------------------------------------------------------------- quad fit on synthetic rings
@@ -1667,6 +1767,7 @@ void TestPlan(const char *golden_dir) {
       {"no_conditional_rendering", 2, [](av::vk::DeviceCaps &c) { c.has_conditional_rendering = false; }, {}},
       {"box_decimate_off", 2, nullptr, {{"APRILTAG_VK_BOX_DECIMATE", "0"}}},
       {"cpu_decimate_off", 2, nullptr, {{"APRILTAG_VK_CPU_DECIMATE", "0"}}},
+      {"cpu_threshold_on", 2, nullptr, {{"APRILTAG_VK_CPU_THRESHOLD", "1"}}},
       {"adaptive_floor_off", 2, nullptr, {{"APRILTAG_VK_ADAPTIVE_FLOOR", "0"}}},
       {"fused_threshold_off", 2, nullptr, {{"APRILTAG_VK_FUSED_THRESHOLD", "0"}}},
       {"uf_init_scan_off", 2, nullptr, {{"APRILTAG_VK_UF_INIT_SCAN", "0"}}},
@@ -1704,7 +1805,7 @@ void TestPlan(const char *golden_dir) {
       config.height = 480;
       config.decimation = static_cast<uint32_t>(cs.decimation);
       av::PipelinePlan plan = av::ResolvePlan(caps, config, env);
-      av::FinalisePlan(plan, caps, env, false, av::BufferOutcome{true, cs.readback_direct, cs.readback_direct, true});
+      av::FinalisePlan(plan, caps, env, false, av::BufferOutcome{true, cs.readback_direct, cs.readback_direct, true, true});
       for (const auto &e : cs.env) SetEnv(e.first, nullptr);
       text += std::string("# ") + cs.name + "\n" + plan.Describe();
     }
@@ -1758,6 +1859,73 @@ void TestDecimate() {
         bool same = true;
         for (size_t i = 0; i < want.size(); ++i) same = same && wide[i] == want[i];
         CHECK(same);
+      }
+    }
+  }
+}
+
+// CpuThreshold against the shaders' steps written out pixel by pixel.
+void TestThreshold() {
+  std::mt19937 rng(11);
+  av::WorkerPool pool(3);
+  const uint32_t sizes[][3] = {{640, 480, 2}, {642, 474, 2}, {1280, 720, 2}, {132, 70, 2}, {1300, 508, 4}, {40, 24, 2}, {518, 262, 2}};
+  for (const auto &s : sizes) {
+    const uint32_t w = s[0], h = s[1], d = s[2], dw = w / d, dh = h / d, bw = (dw + 3) / 4, bh = (dh + 3) / 4;
+    for (int round = 0; round < 12; ++round) {
+      std::vector<uint8_t> src(size_t(w) * h);
+      for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+          const int noise = int(rng() % 7), edge = (x / 37 + y / 23) % 5 == 0 ? 90 : 0;
+          src[size_t(y) * w + x] = round % 4 == 0 ? uint8_t(rng()) : round % 4 == 1 ? uint8_t(100 + noise + edge) : round % 4 == 2 ? uint8_t(x > w / 2 ? 40 + edge + noise / 3 : 40) : 77;
+        }
+      }
+      const uint32_t scale = round % 3 == 0 ? 0 : round % 3 == 1 ? 20 : 35, diff = round % 2 ? 5 : 20;
+      std::vector<uint8_t> dec(size_t(dw) * dh), masks(size_t(dw + 15) / 16 * 4 * dh);
+      av::CpuDecimate(src.data(), w, h, d, true, false, dec.data());
+      std::vector<int> lo(size_t(bw) * bh, 255), hi(size_t(bw) * bh, 0), ranges;
+      for (uint32_t y = 0; y < bh * 4; ++y) {
+        for (uint32_t x = 0; x < bw * 4; ++x) {
+          const int v = dec[size_t(std::min(y, dh - 1)) * dw + std::min(x, dw - 1)];
+          const size_t b = size_t(y / 4) * bw + x / 4;
+          lo[b] = std::min(lo[b], v);
+          hi[b] = std::max(hi[b], v);
+        }
+      }
+      const uint32_t step = std::max(1u, bw * bh / 2048u);
+      for (size_t b = 0; b < lo.size(); b += step) ranges.push_back(hi[b] - lo[b]);
+      std::sort(ranges.begin(), ranges.end());
+      uint32_t floor = diff;
+      if (scale != 0) floor = std::min(255u, std::max(diff, (uint32_t(ranges[(ranges.size() + 1) / 2 - 1]) * scale + 9) / 10));
+      std::vector<uint32_t> cells;
+      for (uint32_t by = 0; by < bh; ++by) {
+        for (uint32_t bx = 0; bx < bw; ++bx) {
+          int mn = 255, mx = 0;
+          for (int j = std::max(0, int(by) - 1); j <= std::min(int(bh) - 1, int(by) + 1); ++j) {
+            for (int i = std::max(0, int(bx) - 1); i <= std::min(int(bw) - 1, int(bx) + 1); ++i) {
+              mn = std::min(mn, lo[size_t(j) * bw + i]);
+              mx = std::max(mx, hi[size_t(j) * bw + i]);
+            }
+          }
+          if (uint32_t(mx - mn) < floor) continue;
+          const uint32_t cell = by * ((bw + 15) / 16) + bx / 16;
+          if (cells.empty() || cells.back() != cell) cells.push_back(cell);
+          for (uint32_t y = by * 4; y < std::min(by * 4 + 4, dh); ++y) {
+            for (uint32_t x = bx * 4; x < std::min(bx * 4 + 4, dw); ++x) {
+              masks[size_t(y) * ((dw + 15) / 16 * 4) + bx] |= uint8_t((dec[size_t(y) * dw + x] > mn + (mx - mn) / 2 ? 1 : 16) << (x & 3));
+            }
+          }
+        }
+      }
+      av::CpuThreshold threshold({w, h, d, true, diff, scale});
+      for (uint32_t bands : {1u, 6u}) {
+        std::vector<uint8_t> got_dec(dec.size(), 0xAA), got_masks(masks.size(), 0xAA);
+        std::vector<uint32_t> list(size_t(bw + 15) / 16 * bh, 0), args(3, 9);
+        threshold.Run(src.data(), {got_dec.data(), got_masks.data(), list.data(), args.data()}, bands > 1 ? &pool : nullptr, bands);
+        CHECK(got_dec == dec);
+        CHECK(got_masks == masks);
+        CHECK(args[0] == cells.size() && args[1] == (cells.empty() ? 0u : 1u) && args[2] == args[1]);
+        list.resize(std::min<size_t>(args[0], list.size()));
+        CHECK(list == cells);
       }
     }
   }
@@ -1838,12 +2006,14 @@ int main(int argc, char **argv) {
   if (all || !std::strcmp(which, "geometry")) TestGeometry(), ran = true;
   if (all || !std::strcmp(which, "geom")) TestGeom(), ran = true;
   if (all || !std::strcmp(which, "edges")) TestEdges(), ran = true;
+  if (all || !std::strcmp(which, "polish")) TestPolish(), ran = true;
   if (all || !std::strcmp(which, "quadfit")) TestQuadFit(), ran = true;
   if (all || !std::strcmp(which, "quadfit32")) TestQuadFitF32(), ran = true;
   if (all || !std::strcmp(which, "options")) TestOptions(), ran = true;
   if (all || !std::strcmp(which, "steps")) TestSteps(), ran = true;
   if (all || !std::strcmp(which, "pool")) TestPool(), ran = true;
   if (all || !std::strcmp(which, "decimate")) TestDecimate(), ran = true;
+  if (all || !std::strcmp(which, "threshold")) TestThreshold(), ran = true;
   if (all || !std::strcmp(which, "kernels")) TestKernels(), ran = true;
   if (!std::strcmp(which, "plan")) TestPlan(argc > 2 ? argv[2] : "tests/plan"), ran = true;
   if (!ran) {
