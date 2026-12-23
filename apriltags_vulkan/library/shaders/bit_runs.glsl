@@ -1,5 +1,6 @@
 // Bit masks: a byte per 4 pixels of a row, white bits in the low half, black in the high half, none if ambiguous.
-// The union-find nodes are the runs within each word of 16 pixels, numbered 16 * word + their position in it.
+// The union-find nodes are the runs within each word of 16 pixels, numbered 16 * place + their position in the word.
+// Places number the words cell by cell, so that a cell's nodes lie together.
 
 // Needs pc.width, pc.height, MASK_BINDING and CELL_LIST_BINDING. A workgroup takes a listed cell of 4 by 4 words,
 // with 1 thread per word for each 16 threads in it.
@@ -22,10 +23,11 @@ uint Share() {
 
 uint MaskWords() { return (pc.width + 15u) / 16u; }
 
-// The left pixel and row of this thread's word; false outside the frame.
-bool ThreadWord(out uint x0, out uint y) {
+// The left pixel, row and place of this thread's word; false outside the frame.
+bool ThreadWord(out uint x0, out uint y, out uint place) {
   uint cells_x = (pc.width + 63u) / 64u;
   uint cell = cell_list[gl_WorkGroupID.x];
+  place = cell * 16u + (gl_LocalInvocationID.x & 15u);
   x0 = (cell % cells_x) * 64u + (gl_LocalInvocationID.x & 3u) * 16u;
   y = (cell / cells_x) * 4u + ((gl_LocalInvocationID.x >> 2u) & 3u);
   return x0 < pc.width && y < pc.height;
@@ -53,7 +55,15 @@ uint RunStarts(uint planes) {
 // The position among the runs of its word of the run that holds the labelled pixel `bit`.
 uint Position(uint run_starts, uint bit) { return uint(bitCount(run_starts & (bit + bit - 1u))) - 1u; }
 
+// The places next to a word's.
+uint LeftPlace(uint place) { return (place & 3u) != 0u ? place - 1u : place - 13u; }
+uint RightPlace(uint place) { return (place & 3u) != 3u ? place + 1u : place + 13u; }
+uint LowerPlace(uint place) { return (place & 12u) != 12u ? place + 4u : place + ((pc.width + 63u) / 64u) * 16u - 12u; }
+
 // parent[] and blob_size[] hold the first runs of all words, then the second ones, and so on: the entries in use lie
-// together. Nodes keep the order of the pixels.
-uint Entry(uint word, uint position) { return word + position * (MaskWords() * pc.height); }
+// together.
+uint Entry(uint place, uint position) {
+  uint places = ((pc.width + 63u) / 64u) * ((pc.height + 3u) / 4u) * 16u;
+  return place + position * places;
+}
 uint Slot(uint node) { return Entry(node >> 4u, node & 15u); }

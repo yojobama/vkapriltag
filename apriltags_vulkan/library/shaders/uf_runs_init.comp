@@ -16,8 +16,8 @@ layout(push_constant) uniform PushConstants {
 #include "bit_runs.glsl"
 
 void main() {
-  uint x0, y;
-  if (!ThreadWord(x0, y)) return;
+  uint x0, y, place;
+  if (!ThreadWord(x0, y, place)) return;
   uint word = y * MaskWords() + x0 / 16u;
   uint planes = Planes(masks[word]);
   if (planes == 0u) return;
@@ -30,14 +30,14 @@ void main() {
     uint bit = LowestBit(todo);
     uint run = RunFrom(planes, bit) & (bit > 0xFFFFu ? 0xFFFF0000u : 0xFFFFu);
     uint position = Position(run_starts, Pixel(bit));
-    uint entry = Entry(word, position);
+    uint entry = Entry(place, position);
     blob_size[entry] = min(uint(bitCount(run)), pc.min_blob_pixels);
-    uint link = word * 16u + position;
+    uint link = place * 16u + position;
     if ((bit == 1u || bit == 0x10000u) && (left & (bit << 15u)) != 0u) {
-      link = (word - 1u) * 16u + Position(left_starts, 0x8000u);
+      link = LeftPlace(place) * 16u + Position(left_starts, 0x8000u);
     } else {
       uint touching = above & run;
-      if (touching != 0u) link = (word - MaskWords()) * 16u + Position(above_starts, Pixel(LowestBit(touching)));
+      if (touching != 0u) link = (place - 4u) * 16u + Position(above_starts, Pixel(LowestBit(touching)));
     }
     parent[entry] = link;
   }
