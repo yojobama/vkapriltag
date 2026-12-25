@@ -164,6 +164,40 @@ bool HasComputeQueue(VkPhysicalDevice Dev) {
   return false;
 }
 
+// The reason a software device is refused.
+constexpr const char *kCpuRefused = "is a CPU implementation (set APRILTAG_VK_ALLOW_CPU=1 to allow it)";
+
+// Returns why a device cannot be used, or null if it can. Selection and listing both ask this.
+// Dev: the device.
+// Props: its properties.
+// AllowCpuDevice: true accepts a software implementation.
+const char *WhyUnusable(VkPhysicalDevice Dev, const VkPhysicalDeviceProperties &Props, bool AllowCpuDevice) {
+  if (!HasComputeQueue(Dev)) return "has no compute queue family";
+  if (Props.apiVersion < VK_API_VERSION_1_1) return "supports only Vulkan 1.0";
+  if (Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU && !AllowCpuDevice) return kCpuRefused;
+  return nullptr;
+}
+
+// Returns a device's UUID as 32 hexadecimal digits, or nothing if the driver reports only zeros.
+// Dev: the device, of Vulkan 1.1 or later.
+std::string DeviceUuid(VkPhysicalDevice Dev) {
+  VkPhysicalDeviceIDProperties Id{};
+  Id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+  VkPhysicalDeviceProperties2 Props{};
+  Props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+  Props.pNext = &Id;
+  vkGetPhysicalDeviceProperties2(Dev, &Props);
+  std::string Out;
+  bool Known = false;
+  for (const uint8_t Byte : Id.deviceUUID) {
+    constexpr char kDigits[] = "0123456789abcdef";
+    Out += kDigits[Byte >> 4];
+    Out += kDigits[Byte & 15];
+    Known = Known || Byte != 0;
+  }
+  return Known ? Out : std::string();
+}
+
 }  // namespace
 
 void CheckVk(VkResult Result, const char *pWhat) {
@@ -327,16 +361,7 @@ void Context::SelectPhysicalDevice(const ContextOptions &ContextSettings, const 
   };
 
   // Why device i cannot be used, or nullptr if it can.
-  static constexpr const char *kCpuRefused =
-      "is a CPU implementation (set APRILTAG_VK_ALLOW_CPU=1 to allow it)";
-  auto Unusable = [&](uint32_t i) -> const char * {
-    if (!HasComputeQueue(pDevices[i])) return "has no compute queue family";
-    if (Props[i].apiVersion < VK_API_VERSION_1_1) return "supports only Vulkan 1.0";
-    if (Props[i].deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU && !ContextSettings.AllowCpuDevice) {
-      return kCpuRefused;
-    }
-    return nullptr;
-  };
+  auto Unusable = [&](uint32_t i) { return WhyUnusable(pDevices[i], Props[i], ContextSettings.AllowCpuDevice); };
   auto UseRequested = [&](uint32_t i) {
     if (const char *pWhy = Unusable(i)) {
       throw DeviceError(std::string("Requested device '") + Props[i].deviceName + "' " +
@@ -1072,142 +1097,44 @@ void Lane::SubmitPersistentAndWait(VkCommandBuffer Cmd, VkSemaphore Wait,
   m_PersistentPending = false;
 }
 
-std::vector<DeviceCaps> Context::EnumerateDevices() {
-    VkApplicationInfo AppInfo{};
-    AppInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    AppInfo.pApplicationName = "apriltag_vulkan";
-    // 1.1 keeps older mobile drivers eligible.
-    AppInfo.apiVersion = VK_API_VERSION_1_1;
+std::vector<ListedDevice> Context::ListDevices() {
+  VkApplicationInfo AppInfo{};
+  AppInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+  AppInfo.pApplicationName = "apriltag_vulkan";
+  AppInfo.apiVersion = VK_API_VERSION_1_1;
+  VkInstanceCreateInfo CreateInfo{};
+  CreateInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+  CreateInfo.pApplicationInfo = &AppInfo;
 
-    VkInstanceCreateInfo CreateInfo{};
-    CreateInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    CreateInfo.pApplicationInfo = &AppInfo;
-
-    VkInstance Instance;
-    CheckVk(vkCreateInstance(&CreateInfo, nullptr, &Instance), "vkCreateInstance");
-    // Destroys the instance on every return and throw below.
-    struct InstanceGuard {
-        VkInstance Instance;
-        ~InstanceGuard() { vkDestroyInstance(Instance, nullptr); }
-    } Guard{Instance};
-
-    
-    uint32_t Count = 0;
-    vkEnumeratePhysicalDevices(Instance, &Count, nullptr);
-    if (Count == 0) {
-        throw DeviceError(
-            "No Vulkan physical devices found. No usable Vulkan driver (ICD) is installed - "
-            "check that a *_icd.json for your GPU exists under /usr/share/vulkan/icd.d and that "
-            "vulkaninfo --summary lists your device.");
+  // Destroys the instance on every way out.
+  struct InstanceOwner {
+    VkInstance Handle = VK_NULL_HANDLE;
+    ~InstanceOwner() {
+      if (Handle != VK_NULL_HANDLE) vkDestroyInstance(Handle, nullptr);
     }
-    std::vector<VkPhysicalDevice> pDevices(Count);
-    vkEnumeratePhysicalDevices(Instance, &Count, pDevices.data());
+  } Instance;
+  const VkResult Created = vkCreateInstance(&CreateInfo, nullptr, &Instance.Handle);
+  if (Created == VK_ERROR_INCOMPATIBLE_DRIVER) return {};  // no driver is installed
+  CheckVk(Created, "vkCreateInstance");
 
-    std::vector<VkPhysicalDeviceProperties> Props(Count);
-    for (uint32_t i = 0; i < Count; ++i) {
-        vkGetPhysicalDeviceProperties(pDevices[i], &Props[i]);
-    }
+  uint32_t Count = 0;
+  CheckVk(vkEnumeratePhysicalDevices(Instance.Handle, &Count, nullptr), "vkEnumeratePhysicalDevices");
+  if (Count == 0) return {};
+  std::vector<VkPhysicalDevice> pDevices(Count);
+  CheckVk(vkEnumeratePhysicalDevices(Instance.Handle, &Count, pDevices.data()), "vkEnumeratePhysicalDevices");
 
-	std::vector<DeviceCaps> CapsList;
-    CapsList.reserve(Count);
-
-    for (const VkPhysicalDevice& Device : pDevices) {
-		DeviceCaps Caps;
-		VkPhysicalDeviceProperties DeviceProps;
-        vkGetPhysicalDeviceProperties(Device, &DeviceProps);
-    
-        VkPhysicalDeviceProperties Props{};
-        vkGetPhysicalDeviceProperties(Device, &Props);
-        VkPhysicalDeviceFeatures Features{};
-        vkGetPhysicalDeviceFeatures(Device, &Features);
-        VkPhysicalDeviceMemoryProperties MemProps{};
-        vkGetPhysicalDeviceMemoryProperties(Device, &MemProps);
-
-        Caps.Name = Props.deviceName;
-        Caps.Type = Props.deviceType;
-        Caps.ApiVersion = Props.apiVersion;
-        Caps.VendorId = Props.vendorID;
-
-        const VkPhysicalDeviceLimits& l = Props.limits;
-        Caps.MaxWorkgroupInvocations = l.maxComputeWorkGroupInvocations;
-        for (int i = 0; i < 3; ++i) {
-            Caps.MaxWorkgroupSize[i] = l.maxComputeWorkGroupSize[i];
-            Caps.MaxWorkgroupCount[i] = l.maxComputeWorkGroupCount[i];
-        }
-        Caps.MaxSharedMemoryBytes = l.maxComputeSharedMemorySize;
-
-        Caps.HasShaderFloat64 = Features.shaderFloat64 == VK_TRUE;
-        Caps.HasShaderInt64 = Features.shaderInt64 == VK_TRUE;
-
-        // Timestamp support: needs a non-zero period and a queue family that can
-        // actually write timestamps.
-        uint32_t QfCount = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(Device, &QfCount, nullptr);
-        std::vector<VkQueueFamilyProperties> Qfs(QfCount);
-        vkGetPhysicalDeviceQueueFamilyProperties(Device, &QfCount, Qfs.data());
-
-        int QueueFamily = UINT32_MAX;
-        for (uint32_t i = 0; i < QfCount; ++i) {
-            if (Qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) {
-                QueueFamily = i;
-                break;
-            }
-        }
-        if (QueueFamily == UINT32_MAX) {
-			std::cerr << "Device " << Props.deviceName << " has no compute queue family; skipping." << std::endl;
-            continue;
-        }
-
-        const uint32_t ValidBits =
-            (QueueFamily < QfCount) ? Qfs[QueueFamily].timestampValidBits : 0;
-        Caps.TimestampPeriodNs = l.timestampPeriod;
-        Caps.TimestampsSupported = ValidBits > 0 && l.timestampPeriod > 0.0f;
-
-        // Memory topology.
-        Caps.UnifiedMemory = Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
-            Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
-        Caps.HasHostCached = false;
-        for (uint32_t i = 0; i < MemProps.memoryTypeCount; ++i) {
-            const VkMemoryPropertyFlags f = MemProps.memoryTypes[i].propertyFlags;
-            if ((f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) {
-                Caps.HasHostCached = true;
-            }
-        }
-        Caps.NonCoherentAtomSize = std::max<VkDeviceSize>(l.nonCoherentAtomSize, 1);
-
-        // --- Derived launch geometry ---
-        // 1D: 256 is a good default on desktop; Mali-class parts do better with
-        // 128, and the hard ceiling is whatever the device reports.
-        uint32_t Want1d = (Caps.Type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ? 128u : 256u;
-        Want1d = std::min(Want1d, Caps.MaxWorkgroupInvocations);
-        Want1d = std::min(Want1d, Caps.MaxWorkgroupSize[0]);
-        // bitonic_local.comp stages three uint32 arrays of one element per
-        // invocation in shared memory, so the workgroup must also fit that budget.
-        Want1d = std::min(Want1d, std::max<uint32_t>(Caps.MaxSharedMemoryBytes / 12u, 1u));
-        Caps.Wg1d = std::max(FloorPow2(Want1d), 1u);
-
-        // 2D: prefer 16x16, else 8x8 if 256 invocations are unsupported.
-        if (Caps.MaxWorkgroupInvocations >= 256 && Caps.MaxWorkgroupSize[0] >= 16 &&
-            Caps.MaxWorkgroupSize[1] >= 16) {
-            Caps.Wg2dX = 16;
-            Caps.Wg2dY = 16;
-        }
-        else {
-            Caps.Wg2dX = 8;
-            Caps.Wg2dY = 8;
-        }
-
-        // Scan: a bigger block means fewer scan levels, but it must fit both the
-        // invocation limit and the shared-memory budget (4 bytes per element).
-        uint32_t WantScan = std::min<uint32_t>(1024, Caps.MaxWorkgroupInvocations);
-        WantScan = std::min(WantScan, Caps.MaxWorkgroupSize[0]);
-        WantScan = std::min(WantScan, std::max<uint32_t>(Caps.MaxSharedMemoryBytes / 4u, 1u));
-        Caps.ScanWg = std::max(FloorPow2(WantScan), 1u);
-    
-		CapsList.push_back(Caps);
-    }
-
-    return CapsList;
+  std::vector<ListedDevice> Out;
+  for (uint32_t i = 0; i < Count; ++i) {
+    VkPhysicalDeviceProperties Props{};
+    vkGetPhysicalDeviceProperties(pDevices[i], &Props);
+    if (WhyUnusable(pDevices[i], Props, true) != nullptr) continue;
+    Out.push_back({static_cast<int>(i), Props.deviceName, Props.deviceType, DeviceUuid(pDevices[i])});
+  }
+  // The order SelectPhysicalDevice() prefers: by type, then by index.
+  std::stable_sort(Out.begin(), Out.end(), [](const ListedDevice &a, const ListedDevice &b) {
+    return ScoreDeviceType(a.Type) > ScoreDeviceType(b.Type);
+  });
+  return Out;
 }
 
 std::string Context::DescribeDevice() const {
@@ -1238,29 +1165,6 @@ std::string Context::DescribeDevice() const {
      << ", host_cached=" << (m_Caps.HasHostCached ? "yes" : "no")
      << ", timestamps=" << (m_Caps.TimestampsSupported ? "yes" : "no");
   return os.str();
-}
-
-std::string Context::DescribeDevice(const DeviceCaps &Caps) {
-    std::ostringstream os;
-    os << "apriltag_vulkan: using " << Caps.Name << " (" << DeviceTypeName(Caps.Type)
-        << ", Vulkan " << VK_API_VERSION_MAJOR(Caps.ApiVersion) << "."
-        << VK_API_VERSION_MINOR(Caps.ApiVersion) << "."
-        << VK_API_VERSION_PATCH(Caps.ApiVersion) << ")";
-    if (Caps.IsCpuDevice()) {
-        os << "\n  WARNING: this is a SOFTWARE Vulkan implementation running on the CPU. "
-            "Timings here say nothing about GPU performance.";
-    }
-    os << "\n  limits: maxComputeWorkGroupInvocations=" << Caps.MaxWorkgroupInvocations
-        << ", maxComputeWorkGroupSize.x=" << Caps.MaxWorkgroupSize[0]
-        << ", maxComputeSharedMemorySize=" << Caps.MaxSharedMemoryBytes
-        << ", float64=" << (Caps.HasShaderFloat64 ? "yes" : "no")
-        << ", int64=" << (Caps.HasShaderInt64 ? "yes" : "no");
-    os << "\n  chosen geometry: wg1d=" << Caps.Wg1d << ", wg2d=" << Caps.Wg2dX << "x"
-        << Caps.Wg2dY << ", scan_wg=" << Caps.ScanWg
-        << ", unified_memory=" << (Caps.UnifiedMemory ? "yes" : "no")
-        << ", host_cached=" << (Caps.HasHostCached ? "yes" : "no")
-        << ", timestamps=" << (Caps.TimestampsSupported ? "yes" : "no");
-    return os.str();
 }
 
 }  // namespace vkat::vk

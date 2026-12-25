@@ -55,9 +55,23 @@ struct Level {
   uint32_t MaxTagPixels = 0;  // largest tag side this level looks for (0: no limit)
 };
 
+enum class DeviceType { kDiscrete, kIntegrated, kVirtual, kCpu, kOther };
+
+// A device that detectors can run on, as listed by Device::List().
+struct DeviceInfo {
+  int Index = -1;                        // for DeviceOptions::DeviceIndex; may change with drivers, GPUs or a restart
+  std::string Name;                      // as the driver reports it
+  DeviceType Type = DeviceType::kOther;  // kCpu is a software device, which needs DeviceOptions::AllowCpuDevice
+
+  // 32 hexadecimal digits that stay the same across restarts, to store in settings and look up at the next start; empty
+  // if the driver gives none. Some drivers build them from the slot the GPU is in, and two drivers for one GPU can report
+  // the same digits: compare `Name` as well.
+  std::string Uuid;
+};
+
 // The GPU the detectors run on. Several detectors (cameras) can share one.
 struct DeviceOptions {
-  int DeviceIndex = -1;          // -1 picks the best device (discrete before integrated)
+  int DeviceIndex = -1;          // from Device::List(); -1 picks the best device (discrete before integrated)
   bool AllowCpuDevice = false;   // permit a software rasteriser such as lavapipe
   uint32_t ExpectedStreams = 1;  // detectors that will run at the same time on this device
   bool Verbose = false;          // print the device and its limits when it is opened
@@ -65,6 +79,11 @@ struct DeviceOptions {
 
 class Device {
  public:
+  // Lists the devices that can be opened, best first: the first that is not kCpu is the one DeviceIndex -1 picks. Empty
+  // if there is none or no Vulkan driver is installed. Opens no device; throws Error (kDevice) if Vulkan fails.
+  // The variable APRILTAG_VK_DEVICE, if set, overrides DeviceIndex in Create() but does not change this list.
+  static std::vector<DeviceInfo> List();
+
   // Opens a Vulkan device. Detectors share it through the returned pointer, and it is closed when the last owner lets
   // go. Throws Error if no suitable device can be opened.
   // DeviceSettings: which device to take and how it will be used.

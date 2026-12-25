@@ -375,6 +375,47 @@ void TestCrowded() {
 // Checks that opening a device without a Vulkan driver is a device error.
 void TestNoDevice() {
   CHECK(Throws(av::ErrorCode::kDevice, [] { av::Device::Create(); }));
+  CHECK(av::Device::List().empty());
+}
+
+// Checks the list of devices: each entry opens by its index, the first is the automatic choice, and listing does not
+// disturb a detector at work.
+void TestDevices() {
+  const std::vector<av::DeviceInfo> List = av::Device::List();
+  CHECK(!List.empty());
+  std::set<int> Indices;
+  const av::DeviceInfo *pAutomatic = nullptr;
+  for (const av::DeviceInfo &Info : List) {
+    std::printf("device %d: %s, type %d, uuid %s\n", Info.Index, Info.Name.c_str(), static_cast<int>(Info.Type), Info.Uuid.c_str());
+    CHECK(Info.Index >= 0 && Indices.insert(Info.Index).second && !Info.Name.empty());
+    CHECK(Info.Uuid.empty() || (Info.Uuid.size() == 32 && Info.Uuid.find_first_not_of("0123456789abcdef") == std::string::npos));
+    if (pAutomatic == nullptr && Info.Type != av::DeviceType::kCpu) pAutomatic = &Info;
+    av::DeviceOptions o;
+    o.DeviceIndex = Info.Index;
+    o.AllowCpuDevice = Info.Type == av::DeviceType::kCpu;
+    CHECK(av::Device::Create(o)->Describe().find(Info.Name) != std::string::npos);
+  }
+  if (pAutomatic != nullptr) CHECK(av::Device::Create()->Describe().find(pAutomatic->Name) != std::string::npos);
+
+  const auto InputFrames = Frames("one-tag");
+  av::Detector TagDetector(Options(InputFrames[0]));
+  std::atomic<bool> Stop{false};
+  std::atomic<int> Different{0};
+  std::thread Lister([&] {
+    do {
+      const std::vector<av::DeviceInfo> Again = av::Device::List();
+      bool Same = Again.size() == List.size();
+      for (size_t i = 0; Same && i < List.size(); ++i) {
+        Same = Again[i].Index == List[i].Index && Again[i].Name == List[i].Name && Again[i].Uuid == List[i].Uuid && Again[i].Type == List[i].Type;
+      }
+      if (!Same) ++Different;
+    } while (!Stop);
+  });
+  int Found = 0;
+  for (int i = 0; i < 20; ++i) Found += static_cast<int>(Ids(TagDetector.Detect(InputFrames[0].Grey.data())).count(316));
+  Stop = true;
+  Lister.join();
+  CHECK(Found == 20 && Different == 0);
 }
 
 // Checks that tracking mode keeps finding the tag over repeated frames.
@@ -805,6 +846,7 @@ int main(int Argc, char **pArgv) {
     if (All || Which.rfind("threads", 0) == 0) TestSharedDeviceThreads(Which.size() > 8 ? Which.substr(8) : "");
     if (All || Which == "filters") TestFilters(), TestFilterLevels();
     if (All || Which == "errors") TestErrors();
+    if (All || Which == "devices") TestDevices();
     if (All || Which == "options") TestOptions();
     if (Which == "trace") TestTrace();
   } catch (const std::exception &e) {

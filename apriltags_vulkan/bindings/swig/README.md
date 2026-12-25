@@ -29,6 +29,8 @@ later and the Python development files.
 - Detections, poses and timings are copied out of a result, so they stay valid after the result is dropped. Assign a
   `DetectorOptions` member such as `options.Intrinsics` through the options object (`options.Intrinsics.fx = 600`).
 - The Python call releases the GIL while it runs.
+- `vk.Device.List()` lists the GPUs (`Index`, `Name`, `Type`, `Uuid`). Put an `Index` in `vk.DeviceOptions().DeviceIndex` and
+  pass `vk.Device.Create(settings)` as the second argument of `vk.Detector`.
 - Errors become exceptions: an invalid option is a `ValueError`, a Vulkan failure an `IOError`, anything else a
   `RuntimeError`, each with the library's message.
 - Enumerations are `vk.Mode_kSync`, `vk.Mode_kPipelined`, `vk.Mode_kTracking` and, for `PollForCompletion`,

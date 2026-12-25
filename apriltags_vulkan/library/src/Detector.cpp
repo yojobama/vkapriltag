@@ -74,6 +74,27 @@ Device::~Device() {
   if (--g_LiveDevices == 0 && !prof::EnvTracePath().empty()) prof::WriteTrace(prof::EnvTracePath());
 }
 
+std::vector<DeviceInfo> Device::List() {
+  return Guard([] {
+    std::vector<DeviceInfo> Out;
+    for (vk::ListedDevice &d : vk::Context::ListDevices()) {
+      DeviceInfo Info;
+      Info.Index = d.Index;
+      Info.Name = std::move(d.Name);
+      Info.Uuid = std::move(d.Uuid);
+      switch (d.Type) {
+        case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: Info.Type = DeviceType::kDiscrete; break;
+        case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: Info.Type = DeviceType::kIntegrated; break;
+        case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: Info.Type = DeviceType::kVirtual; break;
+        case VK_PHYSICAL_DEVICE_TYPE_CPU: Info.Type = DeviceType::kCpu; break;
+        default: break;
+      }
+      Out.push_back(std::move(Info));
+    }
+    return Out;
+  });
+}
+
 std::shared_ptr<Device> Device::Create(const DeviceOptions &DeviceSettings) {
   return Guard([&] {
     prof::EnableFromEnv();

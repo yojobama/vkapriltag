@@ -52,6 +52,7 @@
 %naturalvar vkat::Result::FrameTiming;
 
 %template(StringVector) std::vector<std::string>;
+%template(DeviceInfoVector) std::vector<vkat::DeviceInfo>;
 %template(LevelVector) std::vector<vkat::Level>;
 %template(DetectionVector) std::vector<vkat::Detection>;
 %template(PoseVector) std::vector<vkat::TagPose>;

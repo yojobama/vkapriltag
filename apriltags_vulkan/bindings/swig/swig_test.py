@@ -62,6 +62,13 @@ assert min(xs) < tag.GetCentreX() < max(xs)
 assert any(tag.GetHomography(i) != 0.0 for i in range(9))
 assert result.FrameTiming.TotalMs > 0 and result.FrameTiming.Candidates >= 1
 
+# The list of devices; its first entry can be opened by index.
+devices = vk.Device.List()
+assert len(devices) > 0 and devices[0].Index >= 0 and devices[0].Name
+settings = vk.DeviceOptions()
+settings.DeviceIndex, settings.AllowCpuDevice = devices[0].Index, devices[0].Type == vk.DeviceType_kCpu
+assert devices[0].Name in vk.Device.Create(settings).Describe()
+
 # The result is a copy: it survives the next call.
 again = detector.DetectBuffer(bytearray(frame))
 assert again.Detections[0].Id == 316 and tag.Id == 316

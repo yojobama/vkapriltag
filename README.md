@@ -107,6 +107,17 @@ and `Polish` trade time for recall and precision; `Options.MinWhiteBlackDiff`, `
 Corners, pixel coordinates and ids are described in `vkapriltag/Detection.h`. A frame that the GPU did not finish, for example after a
 driver reset, throws `Error` with `ErrorCode::kDevice`; make a new `Detector` then. `ImportHostFrame` is experimental.
 
+To choose a GPU, list them and open one by its index:
+
+```cpp
+for (const vkat::DeviceInfo &Gpu : vkat::Device::List()) std::cout << Gpu.Index << ": " << Gpu.Name << "\n";  // best first
+vkat::DeviceOptions Settings;
+Settings.DeviceIndex = 1;
+vkat::Detector TagDetector(Options, vkat::Device::Create(Settings));
+```
+
+An index can change when drivers or GPUs do. To remember a choice, store `Gpu.Uuid` and `Gpu.Name` and look the index up at the next start.
+
 Python, and through the same SWIG interface Java and C# (experimental), are in [apriltags_vulkan/bindings/swig](apriltags_vulkan/bindings/swig/README.md).
 
 ## Install and use from CMake

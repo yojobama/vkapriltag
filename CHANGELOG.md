@@ -65,6 +65,8 @@ All notable changes to vkapriltag. The current measurements are in
   15.5 to 8.9 ms per frame. Which tags the GPU takes depends on timing, so corners can differ by a few ten-thousandths of a pixel between runs.
 - **Corner refinement on the GPU** (`DetectorOptions::GpuRefine`, off by default), for crowded frames on integrated GPUs: 10 to 17% less time per
   frame with one to three CPU threads, at most 2% with four.
+- **`Device::List()`** lists the GPUs that can be opened, best first, with the index for `DeviceOptions::DeviceIndex`, name, type and UUID. The sample
+  app has `--list-gpus` and `--gpu`.
 
 ### Changed
 

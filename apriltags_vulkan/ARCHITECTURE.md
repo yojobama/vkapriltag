@@ -402,7 +402,7 @@ Only these headers are installed (`deps_lint` enforces it, and that they include
 
 | Header | Contents |
 | --- | --- |
-| `Detector.h` | `Detector` (pimpl; `Detect`, `DetectCopy`, `Flush`, `ImportHostFrame`, `ImportDmaBufFrame`, `Reset`, `Describe`), `DetectorOptions`, `Mode`, `Toggle`, `Level`, `Result`, `Timing`, `Device`, `DeviceOptions`, `Error`, `ErrorCode` |
+| `Detector.h` | `Detector` (pimpl; `Detect`, `DetectCopy`, `Flush`, `ImportHostFrame`, `ImportDmaBufFrame`, `Reset`, `Describe`), `DetectorOptions`, `Mode`, `Toggle`, `Level`, `Result`, `Timing`, `Device` (`Create`, `List`), `DeviceInfo`, `DeviceType`, `DeviceOptions`, `Error`, `ErrorCode` |
 | `Detection.h` | `Detection` (`pFamily`, `Id`, `Hamming`, `DecisionMargin`, `H[9]`, centre `c`, corners `p`), `DetectionList` |
 | `Family.h` | `Family` (`ByName`, `All`) |
 | `Pose.h` | `CameraIntrinsics`, `TagPose`, `TagPosePair` |
