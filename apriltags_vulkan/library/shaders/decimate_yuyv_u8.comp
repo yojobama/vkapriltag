@@ -1,5 +1,5 @@
 #version 450
-// decimate_yuyv.comp with a uint8_t DecimatedImage.
+// decimate_yuyv.comp with a uint8_t Decimated[].
 #extension GL_EXT_shader_8bit_storage : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
 
@@ -7,23 +7,24 @@ layout(local_size_x_id = 0, local_size_x = 16, local_size_y_id = 1, local_size_y
 // Specialisation constant, resolved at pipeline creation.
 layout(constant_id = 3) const uint kDecimation = 2u;
 
-layout(std430, binding = 0) readonly buffer YuyvImage { uint yuyv_packed[]; };
-layout(std430, binding = 1) writeonly buffer DecimatedImage { uint8_t decimated[]; };
+layout(std430, binding = 0) readonly buffer YuyvImageBlock { uint YuyvPacked[]; };
+layout(std430, binding = 1) writeonly buffer DecimatedImageBlock { uint8_t Decimated[]; };
 
 layout(push_constant) uniform PushConstants {
-  uint decimated_width;
-  uint decimated_height;
-} pc;
+  uint DecimatedWidth;
+  uint DecimatedHeight;
+} Pc;
 
+// Down-samples the luma of a YUYV frame, copying one pixel per block. Reads YuyvPacked[] and writes Decimated[].
 void main() {
   uint dx = gl_GlobalInvocationID.x;
   uint dy = gl_GlobalInvocationID.y;
-  if (dx >= pc.decimated_width || dy >= pc.decimated_height) return;
+  if (dx >= Pc.DecimatedWidth || dy >= Pc.DecimatedHeight) return;
 
   uint sx = dx * kDecimation;
   uint sy = dy * kDecimation;
 
-  uint byte_offset = 2u * (sy * (pc.decimated_width * kDecimation) + sx);
-  uint word = yuyv_packed[byte_offset >> 2u];
-  decimated[dy * pc.decimated_width + dx] = uint8_t((word >> ((byte_offset & 3u) * 8u)) & 0xFFu);
+  uint ByteOffset = 2u * (sy * (Pc.DecimatedWidth * kDecimation) + sx);
+  uint Word = YuyvPacked[ByteOffset >> 2u];
+  Decimated[dy * Pc.DecimatedWidth + dx] = uint8_t((Word >> ((ByteOffset & 3u) * 8u)) & 0xFFu);
 }

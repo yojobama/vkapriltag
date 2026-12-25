@@ -1,11 +1,5 @@
-// Shared body for sort_points_local.comp / sort_points_local_u8.comp; the wrapper declares
-// DecimatedImage and DECIMATED_AT(i).
-//
-// Sorts each selected blob's points by theta_key and writes their RawLineFitPoints in that order.
-// Mode 0: one workgroup per blob; sorts blobs above kCountMin by counting, lists blobs of more than one
-// run (kLocalCap points) for modes 1 and 2 and writes blobs above kLargeCap unsorted. Mode 1: sorts one
-// run of a listed blob. Mode 2: places each point of a listed blob by ranking it against the blob's other
-// runs.
+// Shared body for sort_points_local.comp / sort_points_local_u8.comp; the wrapper declares Decimated[]
+// and DECIMATED_AT(i).
 layout(local_size_x_id = 0, local_size_x = 256) in;
 // Shared-memory slots per workgroup (one word per point), independent of the workgroup size; see
 // local_sort_split_ in GpuDetector.cpp.
@@ -24,47 +18,47 @@ layout(constant_id = 8) const uint kListLarge = 1;
 layout(constant_id = 9) const uint kCountMin = 0xFFFFFFFFu;
 #include "sort_runs.glsl"
 
-layout(std430, binding = 0) readonly buffer Selected { MinMaxExtentsGpu selected[]; };
-layout(std430, binding = 1) readonly buffer BlobPointOffsets { uint blob_point_offsets[]; };
-layout(std430, binding = 2) readonly buffer Src { IPoint src[]; };
-layout(std430, binding = 4) writeonly buffer Output { RawLineFitPoint output_points[]; };
+layout(std430, binding = 0) readonly buffer SelectedBlock { MinMaxExtentsGpu Selected[]; };
+layout(std430, binding = 1) readonly buffer BlobPointOffsetsBlock { uint BlobPointOffsets[]; };
+layout(std430, binding = 2) readonly buffer SrcBlock { IPoint Src[]; };
+layout(std430, binding = 4) writeonly buffer OutputBlock { RawLineFitPoint OutputPoints[]; };
 // Incremented once per blob that exceeds kLargeCap.
-layout(std430, binding = 5) buffer OversizedBlobs { uint oversized_blobs; };
-// Point count read from this buffer when count_from_buffer is set, otherwise from the push
+layout(std430, binding = 5) buffer OversizedBlobsBlock { uint OversizedBlobs; };
+// Point count read from this buffer when CountFromBuffer is set, otherwise from the push
 // constant.
-layout(std430, binding = 6) readonly buffer CountBuf { uint count_buf; };
-// Blobs of more than one run: [0..2] mode 1's dispatch, [3..5] mode 2's, [6] the count,
-// then the blobs. Zeroed each frame. Read-only in the modes 1 and 2 build
-// (sort_points_large*.comp), which the validation layer's shader-access analysis relies on.
+layout(std430, binding = 6) readonly buffer CountBufBlock { uint CountBuf; };
+// Blobs of more than one run: [0..2] mode 1's dispatch, [3..5] mode 2's, [6] the count, then the blobs.
+// Zeroed each frame; read-only in sort_points_large*.comp, which the validation layer's access analysis relies on.
 #ifdef SORT_LARGE_ONLY
-layout(std430, binding = 7) readonly buffer LargeBlobs {
+layout(std430, binding = 7) readonly buffer LargeBlobsBlock {
 #else
-layout(std430, binding = 7) buffer LargeBlobs {
+layout(std430, binding = 7) buffer LargeBlobsBlock {
 #endif
-  uint large_args[8];
-  LargeBlob large_blobs[];
+  uint LargeArgs[8];
+  LargeBlob LargeBlobs[];
 };
 // Mode 1's sorted runs, or the counting sort's keys by bin, indexed like Output: packed keys whose low
 // bits index into the run or the blob.
 #ifdef SORT_LARGE_ONLY
-layout(std430, binding = 8) buffer SortScratch { uint scratch_keys[]; };
+layout(std430, binding = 8) buffer SortScratchBlock { uint ScratchKeys[]; };
 #else
-layout(std430, binding = 8) coherent buffer SortScratch { uint scratch_keys[]; };
+layout(std430, binding = 8) coherent buffer SortScratchBlock { uint ScratchKeys[]; };
 // The counting sort's bins; a blob's bins start where its points do and are no more than them.
-layout(std430, binding = 9) coherent buffer SortBins { uint sort_bins[]; };
+layout(std430, binding = 9) coherent buffer SortBinsBlock { uint SortBins[]; };
 #endif
 
 layout(push_constant) uniform PushConstants {
-  uint num_selected_blobs;
-  uint count_from_buffer;
-  // Clamps the device-side count, which can exceed max_blobs.
-  uint max_blobs;
-  int decimated_width;
-  int decimated_height;
-} pc;
+  uint NumSelectedBlobs;
+  uint CountFromBuffer;
+  // Clamps the device-side count, which can exceed MaxBlobs.
+  uint MaxBlobs;
+  int DecimatedWidth;
+  int DecimatedHeight;
+} Pc;
 
-// TransformLineFitPoint's gradient-weight computation; emits only (x2, y2, W, blob_index),
-// see RawLineFitPoint in common.glsl.
+// Makes a point's line-fit record (x2, y2, W, BlobIndex), the weight W coming from the image gradient as in
+// TransformLineFitPoint; see RawLineFitPoint in common.glsl.
+// p: the point.
 RawLineFitPoint ComputeLineFitPoint(IPoint p) {
   int ix2 = int(UnpackX(p.xy)) + 1;
   int iy2 = int(UnpackY(p.xy)) + 1;
@@ -72,139 +66,153 @@ RawLineFitPoint ComputeLineFitPoint(IPoint p) {
   int iy = iy2 / 2;
 
   int W = 1;
-  if (ix > 0 && ix + 1 < pc.decimated_width && iy > 0 && iy + 1 < pc.decimated_height) {
-    int grad_x = int(DECIMATED_AT(iy * pc.decimated_width + ix + 1)) -
-                 int(DECIMATED_AT(iy * pc.decimated_width + ix - 1));
-    int grad_y = int(DECIMATED_AT((iy + 1) * pc.decimated_width + ix)) -
-                 int(DECIMATED_AT((iy - 1) * pc.decimated_width + ix));
-    W = int(sqrt(float(grad_x * grad_x + grad_y * grad_y))) + 1;
+  if (ix > 0 && ix + 1 < Pc.DecimatedWidth && iy > 0 && iy + 1 < Pc.DecimatedHeight) {
+    int GradX = int(DECIMATED_AT(iy * Pc.DecimatedWidth + ix + 1)) -
+                 int(DECIMATED_AT(iy * Pc.DecimatedWidth + ix - 1));
+    int GradY = int(DECIMATED_AT((iy + 1) * Pc.DecimatedWidth + ix)) -
+                 int(DECIMATED_AT((iy - 1) * Pc.DecimatedWidth + ix));
+    W = int(sqrt(float(GradX * GradX + GradY * GradY))) + 1;
   }
 
-  RawLineFitPoint out_pt;
-  out_pt.xy2 = PackLineFitXY2(ix2, iy2);
-  out_pt.w_blob = PackLineFitWBlob(W, p.blob_index);
-  return out_pt;
+  RawLineFitPoint OutPt;
+  OutPt.xy2 = PackLineFitXY2(ix2, iy2);
+  OutPt.WBlob = PackLineFitWBlob(W, p.BlobIndex);
+  return OutPt;
 }
 
-// Packs theta_key (20 bits) in the high bits and the point's index within the sorted range
+// Packs ThetaKey (20 bits) in the high bits and the point's index within the sorted range
 // (12 bits) in the low bits, so comparing packed words sorts by key. kLocalCap is at most 1 << 12.
 const uint kLocalIndexBits = 12u;
 const uint kLocalIndexMask = (1u << kLocalIndexBits) - 1u;
 const uint kMaxThetaKey = (1u << (32u - kLocalIndexBits)) - 1u;
 
-shared uint s_packed[kLocalCap];
-// Ping-pong partner of s_packed for the rank-merge sort.
-shared uint s_merge[kLocalCap];
+shared uint g_Packed[kLocalCap];
+// Ping-pong partner of g_Packed for the rank-merge sort.
+shared uint g_Merge[kLocalCap];
 // The keys of a blob of at most kRankAll points, 4 to an entry, padded with 0xFFFFFFFF.
-shared uvec4 s_rank[kRankAll != 0u ? kRankAll / 4u : 1u];
+shared uvec4 g_Rank[kRankAll != 0u ? kRankAll / 4u : 1u];
 
-uint SortedAt(bool from_merge, uint i) { return from_merge ? s_merge[i] : s_packed[i]; }
+// Reads a packed key from one of the two ping-pong arrays.
+// FromMerge: whether to read g_Merge.
+// i: the index.
+uint SortedAt(bool FromMerge, uint i) { return FromMerge ? g_Merge[i] : g_Packed[i]; }
 
-// The packed key of the point `index` places after `first` in the blob.
-uint PackedKey(uint base, uint first, uint index) {
-  return (min(src[base + first + index].theta_key, kMaxThetaKey) << kLocalIndexBits) | index;
+// Gives the packed key of one point of a blob's range: its angle key above its index in the range.
+// Base: the blob's first point.
+// First: the range's first point in the blob.
+// Index: the point's place after First.
+uint PackedKey(uint Base, uint First, uint Index) {
+  return (min(Src[Base + First + Index].ThetaKey, kMaxThetaKey) << kLocalIndexBits) | Index;
 }
 
-// Places the packed key at position `pos` of the range starting at `first`: mode 0 (whose range is
-// the whole blob) writes the point's RawLineFitPoint, mode 1 the key itself.
-void Emit(uint base, uint first, uint pos, uint packed) {
+// Places a packed key at its sorted position: mode 0, whose range is the whole blob, writes the point's
+// RawLineFitPoint; mode 1 writes the key itself.
+// Base: the blob's first point.
+// First: the range's first point in the blob.
+// Pos: the position in the range.
+// Packed: the packed key.
+void Emit(uint Base, uint First, uint Pos, uint Packed) {
   if (kMode == 0u) {
-    output_points[base + pos] = ComputeLineFitPoint(src[base + (packed & kLocalIndexMask)]);
+    OutputPoints[Base + Pos] = ComputeLineFitPoint(Src[Base + (Packed & kLocalIndexMask)]);
   } else {
-    scratch_keys[base + first + pos] = packed;
+    ScratchKeys[Base + First + Pos] = Packed;
   }
 }
 
-// Sorts the blob's points [first, first + count) in shared memory (count <= kLocalCap) and emits
-// them at positions first .. first + count - 1. Uniform across the workgroup.
-void SortRange(uint base, uint first, uint count) {
-  uint tid = gl_LocalInvocationID.x;
-  uint threads = gl_WorkGroupSize.x;
+// Sorts part of a blob's points in shared memory and emits them in order. Count is at most kLocalCap,
+// and the call is uniform across the workgroup.
+// Base: the blob's first point.
+// First: the range's first point in the blob.
+// Count: the number of points in the range.
+void SortRange(uint Base, uint First, uint Count) {
+  uint Tid = gl_LocalInvocationID.x;
+  uint Threads = gl_WorkGroupSize.x;
 
-  if (kRankAll != 0u && count <= kRankAll) {
-    uint padded = (count + 3u) & ~3u;
-    for (uint idx = tid; idx < padded; idx += threads) {
-      s_rank[idx >> 2u][idx & 3u] = (idx < count) ? PackedKey(base, first, idx) : 0xFFFFFFFFu;
+  if (kRankAll != 0u && Count <= kRankAll) {
+    uint Padded = (Count + 3u) & ~3u;
+    for (uint Idx = Tid; Idx < Padded; Idx += Threads) {
+      g_Rank[Idx >> 2u][Idx & 3u] = (Idx < Count) ? PackedKey(Base, First, Idx) : 0xFFFFFFFFu;
     }
     memoryBarrierShared();
     barrier();
-    for (uint idx = tid; idx < count; idx += threads) {
-      uint v = s_rank[idx >> 2u][idx & 3u];
-      uvec4 ranks = uvec4(0u);
-      for (uint j = 0u; j < padded / 4u; ++j) ranks += uvec4(lessThan(s_rank[j], uvec4(v)));
-      Emit(base, first, ranks.x + ranks.y + ranks.z + ranks.w, v);
+    for (uint Idx = Tid; Idx < Count; Idx += Threads) {
+      uint v = g_Rank[Idx >> 2u][Idx & 3u];
+      uvec4 Ranks = uvec4(0u);
+      for (uint j = 0u; j < Padded / 4u; ++j) Ranks += uvec4(lessThan(g_Rank[j], uvec4(v)));
+      Emit(Base, First, Ranks.x + Ranks.y + Ranks.z + Ranks.w, v);
     }
     return;
   }
 
-  for (uint idx = tid; idx < count; idx += threads) {
-    s_packed[idx] = PackedKey(base, first, idx);
+  for (uint Idx = Tid; Idx < Count; Idx += Threads) {
+    g_Packed[Idx] = PackedKey(Base, First, Idx);
   }
   memoryBarrierShared();
   barrier();
 
-  if (count <= kChunk) {
-    for (uint idx = tid; idx < count; idx += threads) {
-      uint v = s_packed[idx];
-      uint rank = 0u;
-      for (uint j = 0u; j < count; ++j) rank += uint(s_packed[j] < v);
-      Emit(base, first, rank, v);
+  if (Count <= kChunk) {
+    for (uint Idx = Tid; Idx < Count; Idx += Threads) {
+      uint v = g_Packed[Idx];
+      uint Rank = 0u;
+      for (uint j = 0u; j < Count; ++j) Rank += uint(g_Packed[j] < v);
+      Emit(Base, First, Rank, v);
     }
     return;
   }
 
-  // Sorts each run of kChunk points by ranking, into s_merge.
-  for (uint idx = tid; idx < count; idx += threads) {
-    uint run_start = idx & ~(kChunk - 1u);
-    uint run_end = min(run_start + kChunk, count);
-    uint v = s_packed[idx];
-    uint rank = 0u;
-    for (uint j = run_start; j < run_end; ++j) rank += uint(s_packed[j] < v);
-    s_merge[run_start + rank] = v;
+  // Sorts each run of kChunk points by ranking, into g_Merge.
+  for (uint Idx = Tid; Idx < Count; Idx += Threads) {
+    uint RunStart = Idx & ~(kChunk - 1u);
+    uint RunEnd = min(RunStart + kChunk, Count);
+    uint v = g_Packed[Idx];
+    uint Rank = 0u;
+    for (uint j = RunStart; j < RunEnd; ++j) Rank += uint(g_Packed[j] < v);
+    g_Merge[RunStart + Rank] = v;
   }
   memoryBarrierShared();
   barrier();
 
   // Merges pairs of runs, doubling the run length each round; the last round emits.
-  bool in_merge = true;
-  for (uint run = kChunk; run < count; run <<= 1u) {
-    const bool last = (run << 1u) >= count;
-    for (uint idx = tid; idx < count; idx += threads) {
-      uint v = SortedAt(in_merge, idx);
-      uint pair_start = idx & ~((run << 1u) - 1u);
-      bool left = (idx - pair_start) < run;
-      uint own_start = left ? pair_start : pair_start + run;
-      uint other_start = left ? pair_start + run : pair_start;
+  bool InMerge = true;
+  for (uint Run = kChunk; Run < Count; Run <<= 1u) {
+    const bool Last = (Run << 1u) >= Count;
+    for (uint Idx = Tid; Idx < Count; Idx += Threads) {
+      uint v = SortedAt(InMerge, Idx);
+      uint PairStart = Idx & ~((Run << 1u) - 1u);
+      bool Left = (Idx - PairStart) < Run;
+      uint OwnStart = Left ? PairStart : PairStart + Run;
+      uint OtherStart = Left ? PairStart + Run : PairStart;
       // The right run of the last pair can be short or empty; the left run is always full.
-      uint other_len = other_start < count ? min(run, count - other_start) : 0u;
+      uint OtherLen = OtherStart < Count ? min(Run, Count - OtherStart) : 0u;
       uint lo = 0u;
-      uint hi = other_len;
+      uint hi = OtherLen;
       while (lo < hi) {
-        uint mid = (lo + hi) >> 1u;
-        if (SortedAt(in_merge, other_start + mid) < v) {
-          lo = mid + 1u;
+        uint Mid = (lo + hi) >> 1u;
+        if (SortedAt(InMerge, OtherStart + Mid) < v) {
+          lo = Mid + 1u;
         } else {
-          hi = mid;
+          hi = Mid;
         }
       }
-      uint pos = pair_start + (idx - own_start) + lo;
-      if (last) {
-        Emit(base, first, pos, v);
-      } else if (in_merge) {
-        s_packed[pos] = v;
+      uint Pos = PairStart + (Idx - OwnStart) + lo;
+      if (Last) {
+        Emit(Base, First, Pos, v);
+      } else if (InMerge) {
+        g_Packed[Pos] = v;
       } else {
-        s_merge[pos] = v;
+        g_Merge[Pos] = v;
       }
     }
-    if (!last) {
+    if (!Last) {
       memoryBarrierShared();
       barrier();
-      in_merge = !in_merge;
+      InMerge = !InMerge;
     }
   }
 }
 
 #ifndef SORT_LARGE_ONLY
+// Makes the writes to shared and buffer memory visible to the workgroup and waits for all its threads.
 void Sync() {
   memoryBarrierShared();
   memoryBarrierBuffer();
@@ -212,181 +220,186 @@ void Sync() {
 }
 
 // The counting sort's sums per thread and per 16 threads, for at most 1024 threads. Faster than reusing
-// s_packed and s_merge.
-shared uint s_sums[kCountMin != 0xFFFFFFFFu ? 1024u : 1u];
-shared uint s_totals[kCountMin != 0xFFFFFFFFu ? 64u : 1u];
-// Sorts a whole blob: counts its points per bin of the angle, places their keys bin by bin, then ranks
-// each point among those of its bin. Equal keys keep the order of the input.
-void CountSort(uint base, uint count) {
-  const uint tid = gl_LocalInvocationID.x, threads = gl_WorkGroupSize.x;
-  const uint bin_bits = uint(findMSB(count)), bins = 1u << bin_bits;
-  const uint bin_shift = 20u - bin_bits;
-  for (uint b = tid; b < bins; b += threads) sort_bins[base + b] = 0u;
+// g_Packed and g_Merge.
+shared uint g_Sums[kCountMin != 0xFFFFFFFFu ? 1024u : 1u];
+shared uint g_Totals[kCountMin != 0xFFFFFFFFu ? 64u : 1u];
+// Sorts a whole blob by counting its points per bin of the angle, placing their keys bin by bin and ranking each
+// within its bin; equal keys keep the input order. Writes the RawLineFitPoints.
+// Base: the blob's first point.
+// Count: the blob's number of points.
+void CountSort(uint Base, uint Count) {
+  const uint Tid = gl_LocalInvocationID.x, Threads = gl_WorkGroupSize.x;
+  const uint BinBits = uint(findMSB(Count)), Bins = 1u << BinBits;
+  const uint BinShift = 20u - BinBits;
+  for (uint b = Tid; b < Bins; b += Threads) SortBins[Base + b] = 0u;
   Sync();
-  for (uint i = tid; i < count; i += threads) {
-    atomicAdd(sort_bins[base + (min(src[base + i].theta_key, kMaxThetaKey) >> bin_shift)], 1u);
+  for (uint i = Tid; i < Count; i += Threads) {
+    atomicAdd(SortBins[Base + (min(Src[Base + i].ThetaKey, kMaxThetaKey) >> BinShift)], 1u);
   }
   Sync();
 
   // Exclusive prefix sum: each thread takes consecutive bins.
-  const uint per_thread = (bins + threads - 1u) / threads;
-  const uint first_bin = min(tid * per_thread, bins), last_bin = min(first_bin + per_thread, bins);
-  uint sum = 0u;
-  for (uint b = first_bin; b < last_bin; ++b) sum += sort_bins[base + b];
-  s_sums[tid] = sum;
+  const uint PerThread = (Bins + Threads - 1u) / Threads;
+  const uint FirstBin = min(Tid * PerThread, Bins), LastBin = min(FirstBin + PerThread, Bins);
+  uint Sum = 0u;
+  for (uint b = FirstBin; b < LastBin; ++b) Sum += SortBins[Base + b];
+  g_Sums[Tid] = Sum;
   Sync();
-  if ((tid & 15u) == 0u) {
-    uint total = 0u;
-    for (uint t = tid; t < min(tid + 16u, threads); ++t) total += s_sums[t];
-    s_totals[tid >> 4u] = total;
+  if ((Tid & 15u) == 0u) {
+    uint Total = 0u;
+    for (uint t = Tid; t < min(Tid + 16u, Threads); ++t) Total += g_Sums[t];
+    g_Totals[Tid >> 4u] = Total;
   }
   Sync();
   uint at = 0u;
-  for (uint g = 0u; g < tid >> 4u; ++g) at += s_totals[g];
-  for (uint t = tid & ~15u; t < tid; ++t) at += s_sums[t];
-  for (uint b = first_bin; b < last_bin; ++b) {
-    uint n = sort_bins[base + b];
-    sort_bins[base + b] = at;
+  for (uint g = 0u; g < Tid >> 4u; ++g) at += g_Totals[g];
+  for (uint t = Tid & ~15u; t < Tid; ++t) at += g_Sums[t];
+  for (uint b = FirstBin; b < LastBin; ++b) {
+    uint n = SortBins[Base + b];
+    SortBins[Base + b] = at;
     at += n;
   }
   Sync();
 
   // An entry is the key above the point's index. A 16-bit index pushes out the key's top 4 bits, which
   // all points of a bin share.
-  const uint index_bits = count <= 4096u ? 12u : 16u;
-  for (uint i = tid; i < count; i += threads) {
-    uint key = min(src[base + i].theta_key, kMaxThetaKey);
-    uint pos = atomicAdd(sort_bins[base + (key >> bin_shift)], 1u);
-    scratch_keys[base + pos] = (key << index_bits) | i;
+  const uint IndexBits = Count <= 4096u ? 12u : 16u;
+  for (uint i = Tid; i < Count; i += Threads) {
+    uint Key = min(Src[Base + i].ThetaKey, kMaxThetaKey);
+    uint Pos = atomicAdd(SortBins[Base + (Key >> BinShift)], 1u);
+    ScratchKeys[Base + Pos] = (Key << IndexBits) | i;
   }
   Sync();
   // A bin's entry is now its end.
-  for (uint i = tid; i < count; i += threads) {
-    IPoint p = src[base + i];
-    uint key = min(p.theta_key, kMaxThetaKey);
-    uint bin = key >> bin_shift;
-    uint v = (key << index_bits) | i;
-    const uint start = bin == 0u ? 0u : sort_bins[base + bin - 1u], end = sort_bins[base + bin];
-    uint pos = start;
-    if (end - start > 1u) {
-      for (uint j = start; j < end; ++j) pos += uint(scratch_keys[base + j] < v);
+  for (uint i = Tid; i < Count; i += Threads) {
+    IPoint p = Src[Base + i];
+    uint Key = min(p.ThetaKey, kMaxThetaKey);
+    uint Bin = Key >> BinShift;
+    uint v = (Key << IndexBits) | i;
+    const uint Start = Bin == 0u ? 0u : SortBins[Base + Bin - 1u], End = SortBins[Base + Bin];
+    uint Pos = Start;
+    if (End - Start > 1u) {
+      for (uint j = Start; j < End; ++j) Pos += uint(ScratchKeys[Base + j] < v);
     }
-    output_points[base + pos] = ComputeLineFitPoint(p);
+    OutputPoints[Base + Pos] = ComputeLineFitPoint(p);
   }
 }
 #endif
 
 const uint kNone = 0xFFFFFFFFu;
-shared uint s_large_slot;
+shared uint g_LargeSlot;
 
-// The listed blob whose share of mode 1 (`runs`) or mode 2 holds workgroup `group`, or kNone.
-// Every invocation calls it.
-uint FindLargeBlob(uint group, bool runs) {
-  uint tid = gl_LocalInvocationID.x;
-  uint threads = gl_WorkGroupSize.x;
-  if (tid == 0u) s_large_slot = kNone;
+// Gives the listed blob whose share of mode 1 or mode 2 holds a workgroup, or kNone. Every invocation calls it.
+// Group: the workgroup's index.
+// Runs: true for mode 1, false for mode 2.
+uint FindLargeBlob(uint Group, bool Runs) {
+  uint Tid = gl_LocalInvocationID.x;
+  uint Threads = gl_WorkGroupSize.x;
+  if (Tid == 0u) g_LargeSlot = kNone;
   barrier();
-  uint n = large_args[6];
-  for (uint s = tid; s < n; s += threads) {
-    LargeBlob e = large_blobs[s];
-    uint count = selected[e.blob].count;
-    uint first = runs ? e.first_run_group : e.first_merge_group;
-    uint groups = runs ? (count + kLocalCap - 1u) / kLocalCap : (count + threads - 1u) / threads;
-    if (group >= first && group < first + groups) s_large_slot = s;
+  uint n = LargeArgs[6];
+  for (uint s = Tid; s < n; s += Threads) {
+    LargeBlob e = LargeBlobs[s];
+    uint Count = Selected[e.Blob].Count;
+    uint First = Runs ? e.FirstRunGroup : e.FirstMergeGroup;
+    uint Groups = Runs ? (Count + kLocalCap - 1u) / kLocalCap : (Count + Threads - 1u) / Threads;
+    if (Group >= First && Group < First + Groups) g_LargeSlot = s;
   }
   barrier();
-  return s_large_slot;
+  return g_LargeSlot;
 }
 
+// Sorts each selected blob's points by ThetaKey and writes their RawLineFitPoints in that order; mode 0 takes a
+// blob per workgroup (listing large ones), mode 1 sorts one run of a listed blob, mode 2 ranks across its runs.
 void main() {
-  uint tid = gl_LocalInvocationID.x;
-  uint threads = gl_WorkGroupSize.x;
+  uint Tid = gl_LocalInvocationID.x;
+  uint Threads = gl_WorkGroupSize.x;
 
   if (kMode == 0u) {
-    uint blob = gl_WorkGroupID.x;
-    if (blob >= (pc.count_from_buffer != 0u ? min(count_buf, pc.max_blobs)
-                                            : pc.num_selected_blobs)) return;
-    uint count = selected[blob].count;
-    uint base = blob_point_offsets[blob] - count;
+    uint Blob = gl_WorkGroupID.x;
+    if (Blob >= (Pc.CountFromBuffer != 0u ? min(CountBuf, Pc.MaxBlobs)
+                                            : Pc.NumSelectedBlobs)) return;
+    uint Count = Selected[Blob].Count;
+    uint Base = BlobPointOffsets[Blob] - Count;
 
-    if (count > kLargeCap) {
+    if (Count > kLargeCap) {
       // One bump per blob.
-      if (tid == 0u) atomicAdd(oversized_blobs, 1u);
-      for (uint idx = tid; idx < count; idx += threads) {
-        output_points[base + idx] = ComputeLineFitPoint(src[base + idx]);
+      if (Tid == 0u) atomicAdd(OversizedBlobs, 1u);
+      for (uint Idx = Tid; Idx < Count; Idx += Threads) {
+        OutputPoints[Base + Idx] = ComputeLineFitPoint(Src[Base + Idx]);
       }
       return;
     }
 #ifndef SORT_LARGE_ONLY
-    if (count > kCountMin) {
-      CountSort(base, count);
+    if (Count > kCountMin) {
+      CountSort(Base, Count);
       return;
     }
 #endif
-    if (count > kLocalCap) {
+    if (Count > kLocalCap) {
       // Listed for modes 1 and 2 with its own share of their workgroups; the y and z group counts
       // are 1 whenever x is non-zero.
 #ifndef SORT_LARGE_ONLY
-      if (kListLarge != 0u && tid == 0u) {
+      if (kListLarge != 0u && Tid == 0u) {
         LargeBlob e;
-        e.blob = blob;
-        e.first_run_group = atomicAdd(large_args[0], (count + kLocalCap - 1u) / kLocalCap);
-        e.first_merge_group = atomicAdd(large_args[3], (count + threads - 1u) / threads);
-        large_blobs[atomicAdd(large_args[6], 1u)] = e;
-        large_args[1] = 1u;
-        large_args[2] = 1u;
-        large_args[4] = 1u;
-        large_args[5] = 1u;
+        e.Blob = Blob;
+        e.FirstRunGroup = atomicAdd(LargeArgs[0], (Count + kLocalCap - 1u) / kLocalCap);
+        e.FirstMergeGroup = atomicAdd(LargeArgs[3], (Count + Threads - 1u) / Threads);
+        LargeBlobs[atomicAdd(LargeArgs[6], 1u)] = e;
+        LargeArgs[1] = 1u;
+        LargeArgs[2] = 1u;
+        LargeArgs[4] = 1u;
+        LargeArgs[5] = 1u;
       }
 #endif
       return;
     }
-    SortRange(base, 0u, count);
+    SortRange(Base, 0u, Count);
     return;
   }
 
   if (kMode == 1u) {
-    uint slot = FindLargeBlob(gl_WorkGroupID.x, true);
-    if (slot == kNone) return;
-    LargeBlob e = large_blobs[slot];
-    uint count = selected[e.blob].count;
-    uint base = blob_point_offsets[e.blob] - count;
-    uint first = (gl_WorkGroupID.x - e.first_run_group) * kLocalCap;
-    SortRange(base, first, min(kLocalCap, count - first));
+    uint Slot = FindLargeBlob(gl_WorkGroupID.x, true);
+    if (Slot == kNone) return;
+    LargeBlob e = LargeBlobs[Slot];
+    uint Count = Selected[e.Blob].Count;
+    uint Base = BlobPointOffsets[e.Blob] - Count;
+    uint First = (gl_WorkGroupID.x - e.FirstRunGroup) * kLocalCap;
+    SortRange(Base, First, min(kLocalCap, Count - First));
     return;
   }
 
   // Mode 2: a point's position is its rank in its own run plus, in every other run, the number of
   // smaller keys; earlier runs hold lower indices, so their equal keys also come first.
-  uint slot = FindLargeBlob(gl_WorkGroupID.x, false);
-  if (slot == kNone) return;
-  LargeBlob e = large_blobs[slot];
-  uint count = selected[e.blob].count;
-  uint base = blob_point_offsets[e.blob] - count;
-  uint idx = (gl_WorkGroupID.x - e.first_merge_group) * threads + tid;
-  if (idx >= count) return;
+  uint Slot = FindLargeBlob(gl_WorkGroupID.x, false);
+  if (Slot == kNone) return;
+  LargeBlob e = LargeBlobs[Slot];
+  uint Count = Selected[e.Blob].Count;
+  uint Base = BlobPointOffsets[e.Blob] - Count;
+  uint Idx = (gl_WorkGroupID.x - e.FirstMergeGroup) * Threads + Tid;
+  if (Idx >= Count) return;
 
-  uint run = idx / kLocalCap;
-  uint v = scratch_keys[base + idx];
-  uint key = v >> kLocalIndexBits;
-  uint pos = idx - run * kLocalCap;
-  uint runs = (count + kLocalCap - 1u) / kLocalCap;
-  for (uint r = 0u; r < runs; ++r) {
-    if (r == run) continue;
-    uint start = r * kLocalCap;
+  uint Run = Idx / kLocalCap;
+  uint v = ScratchKeys[Base + Idx];
+  uint Key = v >> kLocalIndexBits;
+  uint Pos = Idx - Run * kLocalCap;
+  uint Runs = (Count + kLocalCap - 1u) / kLocalCap;
+  for (uint r = 0u; r < Runs; ++r) {
+    if (r == Run) continue;
+    uint Start = r * kLocalCap;
     uint lo = 0u;
-    uint hi = min(kLocalCap, count - start);
+    uint hi = min(kLocalCap, Count - Start);
     while (lo < hi) {
-      uint mid = (lo + hi) >> 1u;
-      uint k = scratch_keys[base + start + mid] >> kLocalIndexBits;
-      if (r < run ? k <= key : k < key) {
-        lo = mid + 1u;
+      uint Mid = (lo + hi) >> 1u;
+      uint k = ScratchKeys[Base + Start + Mid] >> kLocalIndexBits;
+      if (r < Run ? k <= Key : k < Key) {
+        lo = Mid + 1u;
       } else {
-        hi = mid;
+        hi = Mid;
       }
     }
-    pos += lo;
+    Pos += lo;
   }
-  output_points[base + pos] =
-      ComputeLineFitPoint(src[base + run * kLocalCap + (v & kLocalIndexMask)]);
+  OutputPoints[Base + Pos] =
+      ComputeLineFitPoint(Src[Base + Run * kLocalCap + (v & kLocalIndexMask)]);
 }

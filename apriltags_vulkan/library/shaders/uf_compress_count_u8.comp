@@ -5,7 +5,9 @@
 #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
 #include "common.glsl"
 
-layout(std430, binding = 2) readonly buffer Thresholded { uint8_t thresholded[]; };
-#define THRESHOLDED_AT(i) (thresholded[(i)])
+layout(std430, binding = 2) readonly buffer ThresholdedBlock { uint8_t Thresholded[]; };
+// Reads the threshold value of one pixel from Thresholded.
+// i: the pixel's index.
+#define THRESHOLDED_AT(i) (Thresholded[(i)])
 
 #include "uf_compress_count_body.glsl"

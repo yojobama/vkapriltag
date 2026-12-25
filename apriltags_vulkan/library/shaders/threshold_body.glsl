@@ -1,45 +1,44 @@
-// Shared body for threshold.comp / threshold_u8.comp; the wrapper declares DecimatedImage,
+// Shared body for threshold.comp / threshold_u8.comp; the wrapper declares Decimated[],
 // Thresholded, DECIMATED_AT(i) and STORE_THRESHOLDED(i, v).
-//
-// Final adaptive threshold: writes 127 (ambiguous), 0 (black) or 255 (white) per decimated pixel
-// (InternalThreshold). Each thread covers kRun consecutive pixels of one row. Dispatched 2D.
 layout(local_size_x_id = 0, local_size_x = 16, local_size_y_id = 1, local_size_y = 16) in;
 layout(constant_id = 3) const uint kRun = 4;
 
-layout(std430, binding = 1) readonly buffer FilteredMinMax { uint minmax_filtered[]; };
+layout(std430, binding = 1) readonly buffer FilteredMinMaxBlock { uint MinMaxFiltered[]; };
 
 layout(push_constant) uniform PushConstants {
-  uint decimated_width;
-  uint decimated_height;
-  uint min_white_black_diff;
-  uint block_width;
-} pc;
+  uint DecimatedWidth;
+  uint DecimatedHeight;
+  uint MinWhiteBlackDiff;
+  uint BlockWidth;
+} Pc;
 
+// Final adaptive threshold (InternalThreshold): writes 127 (ambiguous), 0 (black) or 255 (white) for kRun pixels
+// of a row. Reads MinMaxFiltered[] and the decimated image.
 void main() {
   uint x0 = gl_GlobalInvocationID.x * kRun;
   uint y = gl_GlobalInvocationID.y;
-  if (x0 >= pc.decimated_width || y >= pc.decimated_height) return;
-  uint x_end = min(x0 + kRun, pc.decimated_width);
-  uint row = y * pc.decimated_width;
-  // block_width is the host's ceil-rounded block grid (decimated_width need not be a multiple of 4).
-  uint block_row = (y / 4u) * pc.block_width;
+  if (x0 >= Pc.DecimatedWidth || y >= Pc.DecimatedHeight) return;
+  uint XEnd = min(x0 + kRun, Pc.DecimatedWidth);
+  uint Row = y * Pc.DecimatedWidth;
+  // BlockWidth is the host's ceil-rounded block grid (DecimatedWidth need not be a multiple of 4).
+  uint BlockRow = (y / 4u) * Pc.BlockWidth;
 
-  uint block = 0xffffffffu;
+  uint Block = 0xffffffffu;
   uint mn = 0u, mx = 0u;
-  for (uint x = x0; x < x_end; ++x) {
-    if (x / 4u != block) {
-      block = x / 4u;
-      uint packed = minmax_filtered[block + block_row];
-      mn = packed & 0xffu;
-      mx = (packed >> 8u) & 0xffu;
+  for (uint x = x0; x < XEnd; ++x) {
+    if (x / 4u != Block) {
+      Block = x / 4u;
+      uint Packed = MinMaxFiltered[Block + BlockRow];
+      mn = Packed & 0xffu;
+      mx = (Packed >> 8u) & 0xffu;
     }
-    uint result;
-    if (mx - mn < pc.min_white_black_diff) {
-      result = 127u;
+    uint Result;
+    if (mx - mn < Pc.MinWhiteBlackDiff) {
+      Result = 127u;
     } else {
-      uint thresh = mn + (mx - mn) / 2u;
-      result = (uint(DECIMATED_AT(row + x)) > thresh) ? 255u : 0u;
+      uint Thresh = mn + (mx - mn) / 2u;
+      Result = (uint(DECIMATED_AT(Row + x)) > Thresh) ? 255u : 0u;
     }
-    STORE_THRESHOLDED(row + x, result);
+    STORE_THRESHOLDED(Row + x, Result);
   }
 }

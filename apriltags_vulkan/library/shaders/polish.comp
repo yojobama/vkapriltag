@@ -6,8 +6,8 @@
 #extension GL_KHR_shader_subgroup_vote : require
 #extension GL_KHR_shader_subgroup_shuffle : require
 
-// One workgroup per tag: PolishFit.cpp BuildFit and Optimise for tags whose pixels see at most one cell boundary per
-// axis, in 32-bit floats. Parameters: g0..g7, blur along u and v, levels black, white and outside, two slopes.
+// PolishFit.cpp's BuildFit and Optimise in 32-bit floats, for tags whose pixels see at most one cell boundary per axis.
+// Parameters: g0..g7, blur along u and v, levels black, white and outside, two slopes.
 layout(local_size_x_id = 0) in;
 
 const int kParams = 15, kPad = 18;
@@ -18,239 +18,286 @@ const uint kAlongU = 0, kAlongV = 1, kBoth = 2;
 
 struct Task {
   float g[8];
-  float cx, cy, scale, half_window;  // the centre is relative to (x0, y0)
-  float reach, widest, smax, sigma;
-  float tol, pad0;
-  int cells, iterations;
-  int x0, y0, columns, rows;  // the box, in pixels
-  int thin, shift;            // the lattice: every thin-th pixel, moved by shift per row
-  uint pixels, stride;        // the box's first byte and its bytes per row
-  uint points, capacity;      // the capacity is per kind of point
-  uint cls[21];               // two bits per cell, kPad cells per row
-  uint pad;
+  float cx, cy, Scale, HalfWindow;  // the centre is relative to (x0, y0)
+  float Reach, Widest, Smax, Sigma;
+  float Tol, Pad0;
+  int Cells, Iterations;
+  int x0, y0, Columns, Rows;  // the box, in pixels
+  int Thin, Shift;            // the lattice: every Thin-th pixel, moved by Shift per row
+  uint Pixels, Stride;        // the box's first byte and its bytes per row
+  uint Points, Capacity;      // the capacity is per kind of point
+  uint Cls[21];               // two bits per cell, kPad cells per row
+  uint Pad;
 };
-struct Result { float p[kParams]; float cost, start_cost; int n; uint status, evaluations; };
+struct Result { float p[kParams]; float Cost, StartCost; int n; uint Status, Evaluations; };
 
-layout(std430, binding = 0) readonly buffer Tasks { Task tasks[]; };
-layout(std430, binding = 1) readonly buffer Order { uint order[]; };
-layout(std430, binding = 2) readonly buffer Pixels { uint pixels[]; };
-layout(std430, binding = 3) buffer Points { uvec4 points[]; };  // x, y, packed boundaries and grey value, scales
-layout(std430, binding = 4) buffer Rows { uvec2 rows[]; };      // four per point (Evaluate), as 16-bit floats
-layout(std430, binding = 5) writeonly buffer Results { Result results[]; };
-layout(push_constant) uniform Pc { uint base; };
+layout(std430, binding = 0) readonly buffer TasksBlock { Task Tasks[]; };
+layout(std430, binding = 1) readonly buffer OrderBlock { uint Order[]; };
+layout(std430, binding = 2) readonly buffer PixelsBlock { uint Pixels[]; };
+layout(std430, binding = 3) buffer PointsBlock { uvec4 Points[]; };  // x, y, packed boundaries and grey value, scales
+layout(std430, binding = 4) buffer RowsBlock { uvec2 Rows[]; };      // four per point (Evaluate), as 16-bit floats
+layout(std430, binding = 5) writeonly buffer ResultsBlock { Result Results[]; };
+layout(push_constant) uniform Pc { uint Base; };
 
-shared uint counts[3], candidates;
-shared vec4 part[kSums][4];
-shared uint tile_parts[16], parts;  // tile_parts: a bit per partial sum of the tile
-shared uint work[256];  // the normal equations as float bits, the residual last; before that a histogram of the residuals
-shared float best[kParams], trial[kParams];
-shared mat4x2 corner_now;
-shared float kcut, lambda, cost_now, cost_trial, cost_start;
-shared int used_trial, state, accepted, attempt, evaluations;
+shared uint g_Counts[3], g_Candidates;
+shared vec4 g_Part[kSums][4];
+shared uint g_TileParts[16], g_Parts;  // TileParts: a bit per partial sum of the tile
+shared uint g_Work[256];  // the normal equations as float bits, the residual last; before that a histogram of the residuals
+shared float g_Best[kParams], g_Trial[kParams];
+shared mat4x2 g_CornerNow;
+shared float g_KCut, g_Lambda, g_CostNow, g_CostTrial, g_CostStart;
+shared int g_UsedTrial, g_State, g_Accepted, g_Attempt, g_Evaluations;
 
-uint task;
-int cells;
-float unit;  // cells per pixel: the derivatives by the mapping are scaled by it to fit 16-bit floats
+uint g_Task;
+int g_Cells;
+float g_Unit;  // cells per pixel: the derivatives by the mapping are scaled by it to fit 16-bit floats
 
-uint ClassOf(int row, int col) {
-  const uint at = uint(row + 1) * kPad + uint(col + 1);
-  return (tasks[task].cls[at >> 4] >> (2u * (at & 15u))) & 3u;
+// Gives the class of one cell of the current task's tag, unpacked from Cls[];
+// the ring of cells around the tag is included.
+// CellRow: the cell's row, from -1.
+// CellColumn: the cell's column, from -1.
+uint ClassOf(int CellRow, int CellColumn) {
+  const uint at = uint(CellRow + 1) * kPad + uint(CellColumn + 1);
+  return (Tasks[g_Task].Cls[at >> 4] >> (2u * (at & 15u))) & 3u;
 }
-ivec2 CellAt(vec2 p) { return clamp(ivec2(floor(p)), ivec2(-1), ivec2(cells)); }
 
+// Restricts a cell position to the tag and the ring of cells around it. The result is in -1 to the tag's width.
+// p: in cells from the tag's corner.
+ivec2 CellAt(vec2 p) { return clamp(ivec2(floor(p)), ivec2(-1), ivec2(g_Cells)); }
+
+// Adds a value over the subgroup and stores the sum as this subgroup's part.
+// at: which of the four sums.
+// v: this thread's value.
 void Put(uint at, vec4 v) {
   const vec4 s = subgroupAdd(v);
-  if (subgroupElect()) part[gl_SubgroupID][at] = s;
+  if (subgroupElect()) g_Part[gl_SubgroupID][at] = s;
 }
+
+// Adds up the subgroups' parts of one sum that Put stored.
+// at: which of the four sums.
 vec4 Take(uint at) {
   vec4 s = vec4(0);
-  for (uint i = 0; i < gl_NumSubgroups; ++i) s += part[i][at];
+  for (uint i = 0; i < gl_NumSubgroups; ++i) s += g_Part[i][at];
   return s;
 }
 
+// Packs four floats as 16-bit floats into two words.
+// v: the values.
 uvec2 Pack(vec4 v) { return uvec2(packHalf2x16(v.xy), packHalf2x16(v.zw)); }
-// Where row k of point i is: the rows of 16 neighbouring points lie together.
-uint RowAt(uint i, uint k) { return ((i & ~15u) << 2) + (k << 4) + (i & 15u); }
-vec4 Row(uint at) { const uvec2 v = rows[at]; return vec4(unpackHalf2x16(v.x), unpackHalf2x16(v.y)); }
 
-// Collects the pixels whose window holds more than one known class: first those near a cell boundary, into rows[], so that
-// the closer look runs with all threads busy.
+// Gives where one row of a point is in Rows[]: the rows of 16 neighbouring points lie together.
+// i: the point.
+// k: the row, 0 to 3.
+uint RowAt(uint i, uint k) { return ((i & ~15u) << 2) + (k << 4) + (i & 15u); }
+
+// Reads one row from Rows[] as four floats.
+// at: the index from RowAt.
+vec4 Row(uint at) { const uvec2 v = Rows[at]; return vec4(unpackHalf2x16(v.x), unpackHalf2x16(v.y)); }
+
+// Collects the pixels whose window holds more than one known class into Points[], by kind; first those near a
+// cell boundary into Rows[], so that the closer look runs with all threads busy.
 void Build() {
-  const float g0 = tasks[task].g[0], g1 = tasks[task].g[1], g2 = tasks[task].g[2], g3 = tasks[task].g[3];
-  const float g4 = tasks[task].g[4], g5 = tasks[task].g[5], g6 = tasks[task].g[6], g7 = tasks[task].g[7];
-  const vec2 centre = vec2(tasks[task].cx, tasks[task].cy);
-  const float inv_scale = 1.0 / tasks[task].scale;
-  const uint points_at = tasks[task].points, capacity = tasks[task].capacity;
+  const float g0 = Tasks[g_Task].g[0], g1 = Tasks[g_Task].g[1], g2 = Tasks[g_Task].g[2], g3 = Tasks[g_Task].g[3];
+  const float g4 = Tasks[g_Task].g[4], g5 = Tasks[g_Task].g[5], g6 = Tasks[g_Task].g[6], g7 = Tasks[g_Task].g[7];
+  const vec2 Centre = vec2(Tasks[g_Task].cx, Tasks[g_Task].cy);
+  const float InvScale = 1.0 / Tasks[g_Task].Scale;
+  const uint PointsAt = Tasks[g_Task].Points, Capacity = Tasks[g_Task].Capacity;
   {
-    const float widest = tasks[task].widest, limit = cells + 0.8, inside = 1.0 - 2.0 * widest;
-    const int y0 = tasks[task].y0, x0 = tasks[task].x0, thin = tasks[task].thin, shift = tasks[task].shift;
-    const int columns = tasks[task].columns, height = tasks[task].rows;
-    for (int row = int(gl_SubgroupID); row < height; row += int(gl_NumSubgroups)) {
-      const int start = thin > 1 ? int(uint(thin * 65536 - (y0 + row) * shift - x0) % uint(thin)) : 0;
-      const float y = (row + 0.5 - centre.y) * inv_scale;
-      const vec3 at_row = vec3(g1 * y + g2, g4 * y + g5, g7 * y + 1.0);
-      const int stride = int(gl_SubgroupSize) * thin, stop = columns + int(gl_SubgroupInvocationID) * thin;
-      for (int column = start + int(gl_SubgroupInvocationID) * thin; column < stop; column += stride) {
-        const float x = (column + 0.5 - centre.x) * inv_scale;
-        const vec2 uv = (vec2(g0, g3) * x + at_row.xy) / (g6 * x + at_row.z);
-        const bool near = column < columns && all(greaterThanEqual(uv, vec2(-0.8))) && all(lessThanEqual(uv, vec2(limit))) &&
-                          any(greaterThan(fract(uv - widest), vec2(inside)));
-        const uvec4 which = subgroupBallot(near);
-        const uint found = subgroupBallotBitCount(which);
-        if (found == 0u) continue;
-        uint slot = 0;
-        if (subgroupElect()) slot = atomicAdd(candidates, found);
-        slot = subgroupBroadcastFirst(slot) + subgroupBallotExclusiveBitCount(which);
-        if (near && slot < 24u * capacity) rows[4u * points_at + (slot >> 1)][slot & 1u] = uint(row) << 16 | uint(column);
+    const float Widest = Tasks[g_Task].Widest, Limit = g_Cells + 0.8, Inside = 1.0 - 2.0 * Widest;
+    const int y0 = Tasks[g_Task].y0, x0 = Tasks[g_Task].x0, Thin = Tasks[g_Task].Thin, Shift = Tasks[g_Task].Shift;
+    const int Columns = Tasks[g_Task].Columns, Height = Tasks[g_Task].Rows;
+    for (int BoxRow = int(gl_SubgroupID); BoxRow < Height; BoxRow += int(gl_NumSubgroups)) {
+      const int FirstColumn = Thin > 1 ? int(uint(Thin * 65536 - (y0 + BoxRow) * Shift - x0) % uint(Thin)) : 0;
+      const float y = (BoxRow + 0.5 - Centre.y) * InvScale;
+      const vec3 AtRow = vec3(g1 * y + g2, g4 * y + g5, g7 * y + 1.0);
+      const int Stride = int(gl_SubgroupSize) * Thin, Stop = Columns + int(gl_SubgroupInvocationID) * Thin;
+      for (int Column = FirstColumn + int(gl_SubgroupInvocationID) * Thin; Column < Stop; Column += Stride) {
+        const float x = (Column + 0.5 - Centre.x) * InvScale;
+        const vec2 uv = (vec2(g0, g3) * x + AtRow.xy) / (g6 * x + AtRow.z);
+        const bool Near = Column < Columns && all(greaterThanEqual(uv, vec2(-0.8))) && all(lessThanEqual(uv, vec2(Limit))) &&
+                          any(greaterThan(fract(uv - Widest), vec2(Inside)));
+        const uvec4 Which = subgroupBallot(Near);
+        const uint Found = subgroupBallotBitCount(Which);
+        if (Found == 0u) continue;
+        uint Slot = 0;
+        if (subgroupElect()) Slot = atomicAdd(g_Candidates, Found);
+        Slot = subgroupBroadcastFirst(Slot) + subgroupBallotExclusiveBitCount(Which);
+        if (Near && Slot < 24u * Capacity) Rows[4u * PointsAt + (Slot >> 1)][Slot & 1u] = uint(BoxRow) << 16 | uint(Column);
       }
     }
   }
   memoryBarrierBuffer();
   barrier();
-  const float hw = tasks[task].half_window, reach = tasks[task].reach;
-  const uint first = tasks[task].pixels, stride = tasks[task].stride, total = min(candidates, 24u * capacity);
-  for (uint i = gl_LocalInvocationIndex; i < total; i += gl_WorkGroupSize.x) {
-    const uint where = rows[4u * points_at + (i >> 1)][i & 1u], row = where >> 16, column = where & 65535u;
-    const vec2 at = (vec2(column, row) + 0.5 - centre) * inv_scale;
+  const float hw = Tasks[g_Task].HalfWindow, Reach = Tasks[g_Task].Reach;
+  const uint First = Tasks[g_Task].Pixels, Stride = Tasks[g_Task].Stride, Total = min(g_Candidates, 24u * Capacity);
+  for (uint i = gl_LocalInvocationIndex; i < Total; i += gl_WorkGroupSize.x) {
+    const uint Where = Rows[4u * PointsAt + (i >> 1)][i & 1u], BoxRow = Where >> 16, Column = Where & 65535u;
+    const vec2 at = (vec2(Column, BoxRow) + 0.5 - Centre) * InvScale;
     const float iw = 1.0 / (g6 * at.x + g7 * at.y + 1.0);
     const vec2 uv = vec2(g0 * at.x + g1 * at.y + g2, g3 * at.x + g4 * at.y + g5) * iw;
-    const vec2 along = vec2(length(vec2(g0 - uv.x * g6, g1 - uv.x * g7)), length(vec2(g3 - uv.y * g6, g4 - uv.y * g7))) * (iw * inv_scale);
-    const ivec2 lo = CellAt(uv - reach * along), hi = CellAt(uv + reach * along);
+    const vec2 Along = vec2(length(vec2(g0 - uv.x * g6, g1 - uv.x * g7)), length(vec2(g3 - uv.y * g6, g4 - uv.y * g7))) * (iw * InvScale);
+    const ivec2 lo = CellAt(uv - Reach * Along), hi = CellAt(uv + Reach * Along);
     const uvec4 c = uvec4(ClassOf(lo.y, lo.x), ClassOf(lo.y, hi.x), ClassOf(hi.y, lo.x), ClassOf(hi.y, hi.x));
     // The narrower window lies within that one, so its corners have the same classes or their neighbours'.
-    const bvec2 low_same = greaterThanEqual(CellAt(uv - hw * along), hi), high_same = lessThanEqual(CellAt(uv + hw * along), lo);
+    const bvec2 LowSame = greaterThanEqual(CellAt(uv - hw * Along), hi), HighSame = lessThanEqual(CellAt(uv + hw * Along), lo);
     uvec4 n = c;
-    if (low_same.x) n.xz = n.yw;
-    if (high_same.x) n.yw = n.xz;
-    if (low_same.y) n.xy = n.zw;
-    if (high_same.y) n.zw = n.xy;
+    if (LowSame.x) n.xz = n.yw;
+    if (HighSame.x) n.yw = n.xz;
+    if (LowSame.y) n.xy = n.zw;
+    if (HighSame.y) n.zw = n.xy;
     if (n.x == n.y && n.x == n.z && n.x == n.w || any(equal(n, uvec4(3)))) continue;
-    const uint code = c.x | c.y << 2 | c.z << 4 | c.w << 6, down = code >> 4, right = code >> 2;
-    const uint kind = down == (code & 15u) ? kAlongU : (code & 0x33u) == (right & 0x33u) ? kAlongV : kBoth;
-    const uint slot = atomicAdd(counts[kind], 1u);
-    if (slot >= capacity) continue;
-    const uint byte_at = first + row * stride + column;
-    const uint grey = (pixels[byte_at >> 2] >> (8u * (byte_at & 3u))) & 255u;
-    points[points_at + kind * capacity + slot] = uvec4(floatBitsToUint(at.x), floatBitsToUint(at.y),
-                                     grey | code << 8 | uint(lo.x + 1) << 16 | uint(lo.y + 1) << 21, packHalf2x16(along));
+    const uint Code = c.x | c.y << 2 | c.z << 4 | c.w << 6, Down = Code >> 4, Right = Code >> 2;
+    const uint Kind = Down == (Code & 15u) ? kAlongU : (Code & 0x33u) == (Right & 0x33u) ? kAlongV : kBoth;
+    const uint Slot = atomicAdd(g_Counts[Kind], 1u);
+    if (Slot >= Capacity) continue;
+    const uint ByteAt = First + BoxRow * Stride + Column;
+    const uint Grey = (Pixels[ByteAt >> 2] >> (8u * (ByteAt & 3u))) & 255u;
+    Points[PointsAt + Kind * Capacity + Slot] = uvec4(floatBitsToUint(at.x), floatBitsToUint(at.y),
+                                     Grey | Code << 8 | uint(lo.x + 1) << 16 | uint(lo.y + 1) << 21, packHalf2x16(Along));
   }
 }
 
-// The normal distribution and density (Abramowitz and Stegun 26.2.17).
-void Normal(float z, out float cdf, out float pdf) {
+// The normal distribution and density, after Abramowitz and Stegun 26.2.17, with z restricted to -4 to 4.
+// z: the standardised value.
+// Cdf: receives the distribution.
+// Pdf: receives the density.
+void Normal(float z, out float Cdf, out float Pdf) {
   z = clamp(z, -4.0, 4.0);
-  pdf = 0.3989422804 * exp(-0.5 * z * z);
+  Pdf = 0.3989422804 * exp(-0.5 * z * z);
   const float t = 1.0 / (1.0 + 0.2316419 * abs(z));
-  const float tail = pdf * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
-  cdf = z >= 0.0 ? 1.0 - tail : tail;
+  const float Tail = Pdf * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  Cdf = z >= 0.0 ? 1.0 - Tail : Tail;
 }
 
+// Gives the share of one level in a cell of a class: 1 for that class, a half for class 3, else 0.
+// c: the cell's class.
+// of: the level's class.
 float ShareOf(uint c, uint of) { return c == of ? 1.0 : c == 3u ? 0.5 : 0.0; }
 
-struct Pixel { vec2 at; float grey; vec3 share; vec2 uv, slope, z; float iw; };  // slope: of the level, by u and v
+struct Pixel { vec2 at; float Grey; vec3 Share; vec2 uv, Slope, z; float iw; };  // slope: of the level, by u and v
 
-// The parameters a point needs: for the points along one axis `along_v` is unused and `along_u` is that axis's.
-struct Mapping { vec3 along_u, along_v; vec2 lean, sigma; vec3 levels; vec2 slopes; };
+// The parameters a point needs: for the points along one axis AlongV is unused and AlongU is that axis's.
+struct Mapping { vec3 AlongU, AlongV; vec2 Lean, Sigma; vec3 Levels; vec2 Slopes; };
 
-Mapping MappingOf(uint axis, bool at_trial) {
+// Gathers the mapping, blur, levels and slopes that the points of one kind need, from g_Trial or g_Best.
+// Axis: the kind of point.
+// AtTrial: whether to take g_Trial.
+Mapping MappingOf(uint Axis, bool AtTrial) {
   Mapping m;
   float q[kParams];
-  [[unroll]] for (int k = 0; k < kParams; ++k) q[k] = at_trial ? trial[k] : best[k];
+  [[unroll]] for (int k = 0; k < kParams; ++k) q[k] = AtTrial ? g_Trial[k] : g_Best[k];
   const vec3 u = vec3(q[0], q[1], q[2]), v = vec3(q[3], q[4], q[5]);
-  m.along_u = axis == kAlongV ? v : u;
-  m.along_v = v;
-  m.lean = vec2(q[6], q[7]);
-  m.sigma = vec2(axis == kAlongV ? q[9] : q[8], q[9]);
-  m.levels = vec3(q[10], q[11], q[12]);
-  m.slopes = vec2(q[13], q[14]);
+  m.AlongU = Axis == kAlongV ? v : u;
+  m.AlongV = v;
+  m.Lean = vec2(q[6], q[7]);
+  m.Sigma = vec2(Axis == kAlongV ? q[9] : q[8], q[9]);
+  m.Levels = vec3(q[10], q[11], q[12]);
+  m.Slopes = vec2(q[13], q[14]);
   return m;
 }
 
-// The model of a point along one axis; its values are in x.
-Pixel ModelSingle(uint index, uint axis, Mapping m) {
-  const uvec4 raw = points[index];
+// Evaluates the model at a point whose classes change along one axis only; the values along that axis are in x.
+// Index: the point's index in Points[].
+// Axis: 0 for u, 1 for v.
+// m: the parameters.
+Pixel ModelSingle(uint Index, uint Axis, Mapping m) {
+  const uvec4 Raw = Points[Index];
   Pixel o;
-  o.at = vec2(uintBitsToFloat(raw.x), uintBitsToFloat(raw.y));
-  o.grey = float(raw.z & 255u);
-  const float along = unpackHalf2x16(raw.w >> (16u * axis)).x;
-  o.iw = 1.0 / (dot(m.lean, o.at) + 1.0);
-  const float uv = (dot(m.along_u.xy, o.at) + m.along_u.z) * o.iw;
-  const float inv_s = 1.0 / (m.sigma.x * along), z = (float((raw.z >> (16u + 5u * axis)) & 31u) - uv) * inv_s;
-  float a, density;
-  Normal(z, a, density);
-  const uint low = (raw.z >> 8) & 3u, high = (raw.z >> (10u + 2u * axis)) & 3u;
-  o.share.x = mix(ShareOf(high, 0u), ShareOf(low, 0u), a);
-  o.share.y = mix(ShareOf(high, 1u), ShareOf(low, 1u), a);
-  o.share.z = 1.0 - o.share.x - o.share.y;
-  const vec2 jump = vec2(ShareOf(low, 0u) - ShareOf(high, 0u), ShareOf(low, 1u) - ShareOf(high, 1u));
-  o.slope = vec2(-density * inv_s * dot(jump, m.levels.xy - m.levels.z), 0);
+  o.at = vec2(uintBitsToFloat(Raw.x), uintBitsToFloat(Raw.y));
+  o.Grey = float(Raw.z & 255u);
+  const float Along = unpackHalf2x16(Raw.w >> (16u * Axis)).x;
+  o.iw = 1.0 / (dot(m.Lean, o.at) + 1.0);
+  const float uv = (dot(m.AlongU.xy, o.at) + m.AlongU.z) * o.iw;
+  const float InvS = 1.0 / (m.Sigma.x * Along), z = (float((Raw.z >> (16u + 5u * Axis)) & 31u) - uv) * InvS;
+  float a, Density;
+  Normal(z, a, Density);
+  const uint Low = (Raw.z >> 8) & 3u, High = (Raw.z >> (10u + 2u * Axis)) & 3u;
+  o.Share.x = mix(ShareOf(High, 0u), ShareOf(Low, 0u), a);
+  o.Share.y = mix(ShareOf(High, 1u), ShareOf(Low, 1u), a);
+  o.Share.z = 1.0 - o.Share.x - o.Share.y;
+  const vec2 Jump = vec2(ShareOf(Low, 0u) - ShareOf(High, 0u), ShareOf(Low, 1u) - ShareOf(High, 1u));
+  o.Slope = vec2(-Density * InvS * dot(Jump, m.Levels.xy - m.Levels.z), 0);
   o.uv = vec2(uv, 0);
-  o.z = vec2(z * along, 0);
+  o.z = vec2(z * Along, 0);
   return o;
 }
 
-Pixel ModelBoth(uint index, Mapping m) {
-  const uvec4 raw = points[index];
+// Evaluates the model at a point whose classes change along both axes, with the slopes of its level by u and v.
+// Index: the point's index in Points[].
+// m: the parameters.
+Pixel ModelBoth(uint Index, Mapping m) {
+  const uvec4 Raw = Points[Index];
   Pixel o;
-  o.at = vec2(uintBitsToFloat(raw.x), uintBitsToFloat(raw.y));
-  o.grey = float(raw.z & 255u);
-  const vec2 along = unpackHalf2x16(raw.w);
-  o.iw = 1.0 / (dot(m.lean, o.at) + 1.0);
-  o.uv = vec2(dot(m.along_u.xy, o.at) + m.along_u.z, dot(m.along_v.xy, o.at) + m.along_v.z) * o.iw;
-  const vec2 inv_s = 1.0 / (m.sigma * along);
-  const vec2 z = (vec2((raw.z >> 16) & 31u, (raw.z >> 21) & 31u) - o.uv) * inv_s;
-  o.z = z * along;
-  vec2 a, density;
-  Normal(z.x, a.x, density.x);
-  Normal(z.y, a.y, density.y);
+  o.at = vec2(uintBitsToFloat(Raw.x), uintBitsToFloat(Raw.y));
+  o.Grey = float(Raw.z & 255u);
+  const vec2 Along = unpackHalf2x16(Raw.w);
+  o.iw = 1.0 / (dot(m.Lean, o.at) + 1.0);
+  o.uv = vec2(dot(m.AlongU.xy, o.at) + m.AlongU.z, dot(m.AlongV.xy, o.at) + m.AlongV.z) * o.iw;
+  const vec2 InvS = 1.0 / (m.Sigma * Along);
+  const vec2 z = (vec2((Raw.z >> 16) & 31u, (Raw.z >> 21) & 31u) - o.uv) * InvS;
+  o.z = z * Along;
+  vec2 a, Density;
+  Normal(z.x, a.x, Density.x);
+  Normal(z.y, a.y, Density.y);
   // The shares of black and white at low and high v, blended along u, and their change along u.
-  const uint code = raw.z >> 8;
-  const vec4 at_low = vec4(ShareOf(code & 3u, 0u), ShareOf(code & 3u, 1u), ShareOf((code >> 4) & 3u, 0u), ShareOf((code >> 4) & 3u, 1u));
-  vec4 change = vec4(ShareOf((code >> 2) & 3u, 0u), ShareOf((code >> 2) & 3u, 1u), ShareOf((code >> 6) & 3u, 0u), ShareOf((code >> 6) & 3u, 1u));
-  const vec4 blend = mix(change, at_low, a.x);
-  change = at_low - change;
-  o.share.xy = mix(blend.zw, blend.xy, a.y);
-  o.share.z = 1.0 - o.share.x - o.share.y;
-  const vec2 step_by = m.levels.xy - m.levels.z;
-  o.slope = -density * inv_s * vec2(dot(mix(change.zw, change.xy, a.y), step_by), dot(blend.xy - blend.zw, step_by));
+  const uint Code = Raw.z >> 8;
+  const vec4 AtLow = vec4(ShareOf(Code & 3u, 0u), ShareOf(Code & 3u, 1u), ShareOf((Code >> 4) & 3u, 0u), ShareOf((Code >> 4) & 3u, 1u));
+  vec4 Change = vec4(ShareOf((Code >> 2) & 3u, 0u), ShareOf((Code >> 2) & 3u, 1u), ShareOf((Code >> 6) & 3u, 0u), ShareOf((Code >> 6) & 3u, 1u));
+  const vec4 Blend = mix(Change, AtLow, a.x);
+  Change = AtLow - Change;
+  o.Share.xy = mix(Blend.zw, Blend.xy, a.y);
+  o.Share.z = 1.0 - o.Share.x - o.Share.y;
+  const vec2 StepBy = m.Levels.xy - m.Levels.z;
+  o.Slope = -Density * InvS * vec2(dot(mix(Change.zw, Change.xy, a.y), StepBy), dot(Blend.xy - Blend.zw, StepBy));
   return o;
 }
 
-// Blocks of one point per thread of a subgroup.
-uint Blocks(uint size) { return (size + gl_SubgroupSize - 1u) / gl_SubgroupSize; }
-// This thread's first point of a kind; the subgroups take turns through the blocks of all kinds.
-uint FirstPoint(uint blocks_before) {
-  return (gl_SubgroupID + gl_NumSubgroups - blocks_before % gl_NumSubgroups) % gl_NumSubgroups * gl_SubgroupSize + gl_SubgroupInvocationID;
+// Gives the number of blocks of one point per thread of a subgroup that hold the points.
+// Size: the number of points.
+uint Blocks(uint Size) { return (Size + gl_SubgroupSize - 1u) / gl_SubgroupSize; }
+
+// Gives this thread's first point of a kind; the subgroups take turns through the blocks of all kinds.
+// BlocksBefore: the blocks of the kinds before it.
+uint FirstPoint(uint BlocksBefore) {
+  return (gl_SubgroupID + gl_NumSubgroups - BlocksBefore % gl_NumSubgroups) % gl_NumSubgroups * gl_SubgroupSize + gl_SubgroupInvocationID;
 }
-// Runs BODY for this thread's points o, number p, of the parameters in best or trial.
+
+// Runs BODY for this thread's points o, number p, of the parameters in g_Best or g_Trial.
+// The caller declares Sizes and KindFirst.
+// AT_TRIAL: whether to take g_Trial.
+// BODY: called with whether the point is of both axes.
 #define FOR_POINTS(AT_TRIAL, BODY) { \
-  const uint stride = gl_NumSubgroups * gl_SubgroupSize; \
-  for (uint axis = 0u; axis < 2u; ++axis) { \
-    const Mapping m = MappingOf(axis, AT_TRIAL); \
-    const uint size = axis == 0u ? sizes.x : sizes.y, first = axis == 0u ? first_point.x : first_point.y; \
-    for (uint i = FirstPoint(axis * Blocks(sizes.x)); i < size; i += stride) { \
-      const uint p = first + i; \
-      const Pixel o = ModelSingle(p, axis, m); \
+  const uint Stride = gl_NumSubgroups * gl_SubgroupSize; \
+  for (uint Axis = 0u; Axis < 2u; ++Axis) { \
+    const Mapping m = MappingOf(Axis, AT_TRIAL); \
+    const uint Size = Axis == 0u ? Sizes.x : Sizes.y, First = Axis == 0u ? KindFirst.x : KindFirst.y; \
+    for (uint i = FirstPoint(Axis * Blocks(Sizes.x)); i < Size; i += Stride) { \
+      const uint p = First + i; \
+      const Pixel o = ModelSingle(p, Axis, m); \
       BODY(false) \
     } \
   } \
   const Mapping m = MappingOf(kBoth, AT_TRIAL); \
-  for (uint i = FirstPoint(Blocks(sizes.x) + Blocks(sizes.y)); i < sizes.z; i += stride) { \
-    const uint p = first_point.z + i; \
+  for (uint i = FirstPoint(Blocks(Sizes.x) + Blocks(Sizes.y)); i < Sizes.z; i += Stride) { \
+    const uint p = KindFirst.z + i; \
     const Pixel o = ModelBoth(p, m); \
     BODY(true) \
   } }
 
-// The levels by linear least squares and the Huber threshold from the median residual.
+// Fits the three levels by linear least squares and sets the Huber threshold from the median residual.
+// Uses the points collected by Build.
+// n: the number of points.
 void Start(uint n) {
-  const uint cap = tasks[task].capacity;
-  const uvec3 sizes = uvec3(counts[0], counts[1], counts[2]), first_point = tasks[task].points + uvec3(0, cap, 2 * cap);
+  const uint Cap = Tasks[g_Task].Capacity;
+  const uvec3 Sizes = uvec3(g_Counts[0], g_Counts[1], g_Counts[2]), KindFirst = Tasks[g_Task].Points + uvec3(0, Cap, 2 * Cap);
   vec4 s0 = vec4(0), s1 = vec4(0);
   float s2 = 0;
+// Adds one point's share of the normal equations of the levels to s0, s1 and s2.
+// BOTH: unused.
 #define ADD_LEVELS(BOTH) \
-  s0 += vec4(o.share * o.share.x, o.share.x * o.grey); \
-  s1 += vec4(o.share.y * o.share.yz, o.share.y * o.grey, o.share.z * o.share.z); \
-  s2 += o.share.z * o.grey;
+  s0 += vec4(o.Share * o.Share.x, o.Share.x * o.Grey); \
+  s1 += vec4(o.Share.y * o.Share.yz, o.Share.y * o.Grey, o.Share.z * o.Share.z); \
+  s2 += o.Share.z * o.Grey;
   FOR_POINTS(false, ADD_LEVELS)
   Put(0, s0);
   Put(1, s1);
@@ -258,128 +305,136 @@ void Start(uint n) {
   barrier();
   if (gl_LocalInvocationIndex == 0) {
     const vec4 a = Take(0) / n, b = Take(1) / n;
-    const float c = Take(2).x / n, more = 1e-6 * (a.x + b.x + b.w) + 1e-9;
-    const mat3 m = mat3(a.x + more, a.y, a.z, a.y, b.x + more, b.y, a.z, b.y, b.w + more);
-    const vec3 level = inverse(m) * vec3(a.w, b.z, c);
-    for (int k = 0; k < 3; ++k) best[10 + k] = level[k];
+    const float c = Take(2).x / n, More = 1e-6 * (a.x + b.x + b.w) + 1e-9;
+    const mat3 m = mat3(a.x + More, a.y, a.z, a.y, b.x + More, b.y, a.z, b.y, b.w + More);
+    const vec3 Level = inverse(m) * vec3(a.w, b.z, c);
+    for (int k = 0; k < 3; ++k) g_Best[10 + k] = Level[k];
   }
   barrier();
-  const vec3 level = vec3(best[10], best[11], best[12]);
-#define ADD_RESIDUAL(BOTH) atomicAdd(work[min(255u, uint(4.0 * abs(o.grey - dot(o.share, level))))], 1u);
+  const vec3 Level = vec3(g_Best[10], g_Best[11], g_Best[12]);
+// Counts one point's residual, in quarter grey levels, in the histogram in g_Work[].
+// BOTH: unused.
+#define ADD_RESIDUAL(BOTH) atomicAdd(g_Work[min(255u, uint(4.0 * abs(o.Grey - dot(o.Share, Level))))], 1u);
   FOR_POINTS(false, ADD_RESIDUAL)
   barrier();
   if (gl_LocalInvocationIndex == 0) {
-    uint below = 0, bin = 0;
-    while (bin < 255u && 2u * (below + work[bin]) <= n) below += work[bin++];
-    const float median = (bin + (0.5 * n - below) / max(1.0, float(work[bin]))) / 4.0;
-    kcut = max(6.0, 4.0 * 1.4826 * median);
+    uint Below = 0, Bin = 0;
+    while (Bin < 255u && 2u * (Below + g_Work[Bin]) <= n) Below += g_Work[Bin++];
+    const float Median = (Bin + (0.5 * n - Below) / max(1.0, float(g_Work[Bin]))) / 4.0;
+    g_KCut = max(6.0, 4.0 * 1.4826 * Median);
   }
   barrier();
 }
 
 // Sums a tile over the subgroup: threads swap halves of what they hold, so thread i of 16 ends with element i.
+// s: this thread's 4 by 4 products.
 float AddTile(mat4 s) {
   const uint id = gl_SubgroupInvocationID;
-  bool high = (id & 8u) != 0u;
-  const vec4 a = (high ? s[2] : s[0]) + subgroupShuffleXor(high ? s[0] : s[2], 8u);
-  const vec4 b = (high ? s[3] : s[1]) + subgroupShuffleXor(high ? s[1] : s[3], 8u);
-  high = (id & 4u) != 0u;
-  const vec4 c = (high ? b : a) + subgroupShuffleXor(high ? a : b, 4u);
-  high = (id & 2u) != 0u;
-  const vec2 d = (high ? c.zw : c.xy) + subgroupShuffleXor(high ? c.xy : c.zw, 2u);
-  high = (id & 1u) != 0u;
-  float e = (high ? d.y : d.x) + subgroupShuffleXor(high ? d.x : d.y, 1u);
+  bool High = (id & 8u) != 0u;
+  const vec4 a = (High ? s[2] : s[0]) + subgroupShuffleXor(High ? s[0] : s[2], 8u);
+  const vec4 b = (High ? s[3] : s[1]) + subgroupShuffleXor(High ? s[1] : s[3], 8u);
+  High = (id & 4u) != 0u;
+  const vec4 c = (High ? b : a) + subgroupShuffleXor(High ? a : b, 4u);
+  High = (id & 2u) != 0u;
+  const vec2 d = (High ? c.zw : c.xy) + subgroupShuffleXor(High ? c.xy : c.zw, 2u);
+  High = (id & 1u) != 0u;
+  float e = (High ? d.y : d.x) + subgroupShuffleXor(High ? d.x : d.y, 1u);
   if (gl_SubgroupSize > 16u) e += subgroupShuffleXor(e, 16u);
   if (gl_SubgroupSize > 32u) e += subgroupShuffleXor(e, 32u);
   return e;
 }
 
-// Sums the products of the points' rows into work[]. The matrix is made of 4 by 4 tiles, the columns in the order of kOrder;
-// a task is one tile for one kind of point, and every subgroup takes an equal share of all tasks' blocks.
+// Sums the products of the points' rows into g_Work[], in 4 by 4 tiles with the columns in the order of kOrder.
+// A task is one tile for one kind of point; every subgroup takes an equal share of all tasks' blocks.
 void Products() {
-  const uint cap = tasks[task].capacity;
-  const uvec3 sizes = uvec3(counts[0], counts[1], counts[2]), first_point = tasks[task].points + uvec3(0, cap, 2 * cap);
+  const uint Cap = Tasks[g_Task].Capacity;
+  const uvec3 Sizes = uvec3(g_Counts[0], g_Counts[1], g_Counts[2]), KindFirst = Tasks[g_Task].Points + uvec3(0, Cap, 2 * Cap);
   // The row and column of a tile, for points along one axis (their geometry row is at 0) and along both.
   const uint kSingle[6] = uint[6](0x00u, 0x20u, 0x30u, 0x22u, 0x32u, 0x33u);
   const uint kDouble[10] = uint[10](0x00u, 0x10u, 0x20u, 0x30u, 0x11u, 0x21u, 0x31u, 0x22u, 0x32u, 0x33u);
-  const uint nu = Blocks(sizes.x), nv = Blocks(sizes.y), nb = Blocks(sizes.z), total = 6u * (nu + nv) + 10u * nb;
-  uint begin = gl_SubgroupID * total / gl_NumSubgroups;
-  const uint end = (gl_SubgroupID + 1u) * total / gl_NumSubgroups;
-  while (begin < end) {
-    uint at = begin, blocks = nu, size = sizes.x, first = first_point.x, own = 0x00u;
-    bool both = false;
-    if (at >= 6u * nu) { at -= 6u * nu; blocks = nv; size = sizes.y; first = first_point.y; own = 1u; }
-    if (own == 1u && at >= 6u * nv) { at -= 6u * nv; blocks = nb; size = sizes.z; first = first_point.z; own = 0u; both = true; }
-    const uint job = uint((float(at) + 0.5) / float(blocks)), tile = both ? kDouble[job] : kSingle[job], row = tile & 15u, column = tile >> 4;
-    at -= job * blocks;
-    const uint stop = min(blocks, at + (end - begin));
-    begin += stop - at;
+  const uint nu = Blocks(Sizes.x), nv = Blocks(Sizes.y), nb = Blocks(Sizes.z), Total = 6u * (nu + nv) + 10u * nb;
+  uint Begin = gl_SubgroupID * Total / gl_NumSubgroups;
+  const uint End = (gl_SubgroupID + 1u) * Total / gl_NumSubgroups;
+  while (Begin < End) {
+    uint at = Begin, KindBlocks = nu, Size = Sizes.x, First = KindFirst.x, Own = 0x00u;
+    bool Both = false;
+    if (at >= 6u * nu) { at -= 6u * nu; KindBlocks = nv; Size = Sizes.y; First = KindFirst.y; Own = 1u; }
+    if (Own == 1u && at >= 6u * nv) { at -= 6u * nv; KindBlocks = nb; Size = Sizes.z; First = KindFirst.z; Own = 0u; Both = true; }
+    const uint Job = uint((float(at) + 0.5) / float(KindBlocks)), Tile = Both ? kDouble[Job] : kSingle[Job],
+               TileRow = Tile & 15u, TileColumn = Tile >> 4;
+    at -= Job * KindBlocks;
+    const uint Stop = min(KindBlocks, at + (End - Begin));
+    Begin += Stop - at;
     mat4 s = mat4(0);
-    const uint last = first + min(size, stop * gl_SubgroupSize);
-    for (uint p = first + at * gl_SubgroupSize + gl_SubgroupInvocationID; p < last; p += gl_SubgroupSize) {
-      s += outerProduct(Row(RowAt(p, column)), Row(RowAt(p, row)));
+    const uint Last = First + min(Size, Stop * gl_SubgroupSize);
+    for (uint p = First + at * gl_SubgroupSize + gl_SubgroupInvocationID; p < Last; p += gl_SubgroupSize) {
+      s += outerProduct(Row(RowAt(p, TileColumn)), Row(RowAt(p, TileRow)));
     }
-    const float element = AddTile(s);
-    uint slot = 0;
+    const float Element = AddTile(s);
+    uint Slot = 0;
     if (subgroupElect()) {
-      slot = atomicAdd(parts, 1u);
-      atomicOr(tile_parts[(row == 0u ? own : row) * 4u + (column == 0u ? own : column)], 1u << slot);
+      Slot = atomicAdd(g_Parts, 1u);
+      atomicOr(g_TileParts[(TileRow == 0u ? Own : TileRow) * 4u + (TileColumn == 0u ? Own : TileColumn)], 1u << Slot);
     }
-    slot = subgroupBroadcastFirst(slot);
-    if (gl_SubgroupInvocationID < 16u) part[slot][gl_SubgroupInvocationID >> 2][gl_SubgroupInvocationID & 3u] = element;
+    Slot = subgroupBroadcastFirst(Slot);
+    if (gl_SubgroupInvocationID < 16u) g_Part[Slot][gl_SubgroupInvocationID >> 2][gl_SubgroupInvocationID & 3u] = Element;
   }
   barrier();
   for (uint e = gl_LocalInvocationIndex; e < 64u; e += gl_WorkGroupSize.x) {
-    const uint tile = e >> 2, k = e & 3u;
-    if ((tile & 3u) < tile >> 2) continue;
+    const uint Tile = e >> 2, k = e & 3u;
+    if ((Tile & 3u) < Tile >> 2) continue;
     vec4 v = vec4(0);
-    for (uint left = tile_parts[tile]; left != 0u; left &= left - 1u) v += part[findLSB(left)][k];
-    const uint at = ((tile & 12u) + k) * 16u + 4u * (tile & 3u);
-    for (uint c = 0; c < 4u; ++c) work[at + c] = floatBitsToUint(v[c]);
+    for (uint Left = g_TileParts[Tile]; Left != 0u; Left &= Left - 1u) v += g_Part[findLSB(Left)][k];
+    const uint at = ((Tile & 12u) + k) * 16u + 4u * (Tile & 3u);
+    for (uint c = 0; c < 4u; ++c) g_Work[at + c] = floatBitsToUint(v[c]);
   }
   barrier();
 }
 
-// The cost at `trial` and, with `matrix` and if the cost fell, the normal equations.
-void Evaluate(bool matrix) {
-  const uint cap = tasks[task].capacity;
-  const uvec3 sizes = uvec3(counts[0], counts[1], counts[2]), first_point = tasks[task].points + uvec3(0, cap, 2 * cap);
-  const float limit = kcut;
-  vec2 sums = vec2(0);  // the cost and the points that count
+// Finds the cost at g_Trial over the points and, if Matrix is set and the cost fell, the normal equations in g_Work[].
+// Matrix: whether to write the points' rows and sum them.
+void Evaluate(bool Matrix) {
+  const uint Cap = Tasks[g_Task].Capacity;
+  const uvec3 Sizes = uvec3(g_Counts[0], g_Counts[1], g_Counts[2]), KindFirst = Tasks[g_Task].Points + uvec3(0, Cap, 2 * Cap);
+  const float Limit = g_KCut;
+  vec2 Sums = vec2(0);  // the cost and the points that count
+// Adds one point's cost to Sums and, if Matrix is set, writes its rows of derivatives to Rows[].
+// BOTH: whether the point is of both axes.
 #define ADD_POINT(BOTH) { \
-    const float level = dot(o.share, m.levels), gain = 1.0 + dot(m.slopes, o.at); \
-    const float predicted = gain * level, residual = o.grey - predicted, size = abs(residual); \
-    const bool skip = (o.grey >= 255.0 && predicted >= 255.0) || (o.grey <= 0.0 && predicted <= 0.0); \
-    const float weight = skip ? 0.0 : size <= limit ? 1.0 : sqrt(limit / size); \
-    if (!skip) sums += vec2(size <= limit ? residual * residual : limit * (2.0 * size - limit), 1.0); \
-    if (matrix) { \
-      const float g = gain * weight, b = level * weight; \
-      const vec3 to = vec3(o.at, 1.0) * (o.iw * g * unit); \
-      rows[RowAt(p, 3)] = Pack(vec4(g * o.share.z, b * o.at, weight * residual)); \
-      rows[RowAt(p, 2)] = Pack(vec4(-dot(o.slope, o.uv) * to.xy, g * o.share.xy)); \
-      rows[RowAt(p, 0)] = Pack(o.slope.x * vec4(to, o.z.x * g)); \
-      if (BOTH) rows[RowAt(p, 1)] = Pack(o.slope.y * vec4(to, o.z.y * g)); \
+    const float Level = dot(o.Share, m.Levels), Gain = 1.0 + dot(m.Slopes, o.at); \
+    const float Predicted = Gain * Level, Residual = o.Grey - Predicted, Size = abs(Residual); \
+    const bool Skip = (o.Grey >= 255.0 && Predicted >= 255.0) || (o.Grey <= 0.0 && Predicted <= 0.0); \
+    const float Weight = Skip ? 0.0 : Size <= Limit ? 1.0 : sqrt(Limit / Size); \
+    if (!Skip) Sums += vec2(Size <= Limit ? Residual * Residual : Limit * (2.0 * Size - Limit), 1.0); \
+    if (Matrix) { \
+      const float g = Gain * Weight, b = Level * Weight; \
+      const vec3 to = vec3(o.at, 1.0) * (o.iw * g * g_Unit); \
+      Rows[RowAt(p, 3)] = Pack(vec4(g * o.Share.z, b * o.at, Weight * Residual)); \
+      Rows[RowAt(p, 2)] = Pack(vec4(-dot(o.Slope, o.uv) * to.xy, g * o.Share.xy)); \
+      Rows[RowAt(p, 0)] = Pack(o.Slope.x * vec4(to, o.z.x * g)); \
+      if (BOTH) Rows[RowAt(p, 1)] = Pack(o.Slope.y * vec4(to, o.z.y * g)); \
     } \
   }
   FOR_POINTS(true, ADD_POINT)
-  Put(0, vec4(sums, 0, 0));
+  Put(0, vec4(Sums, 0, 0));
   memoryBarrierBuffer();
   barrier();
   if (gl_LocalInvocationIndex == 0u) {
     const vec4 v = Take(0);
-    cost_trial = v.x;
-    used_trial = int(v.y + 0.5);
-    parts = 0;
-    [[unroll]] for (int k = 0; k < 16; ++k) tile_parts[k] = 0;
+    g_CostTrial = v.x;
+    g_UsedTrial = int(v.y + 0.5);
+    g_Parts = 0;
+    [[unroll]] for (int k = 0; k < 16; ++k) g_TileParts[k] = 0;
   }
   barrier();
-  if (matrix && used_trial > 0 && cost_trial < cost_now) Products();
+  if (Matrix && g_UsedTrial > 0 && g_CostTrial < g_CostNow) Products();
 }
 
-// The corners in the parameters q, x and y in turn.
+// Gives the tag's four corners for a set of parameters, one per column.
+// q: the parameters.
 mat4x2 CornersOf(float q[kParams]) {
   const vec3 a = vec3(q[0], q[1], q[2]), b = vec3(q[3], q[4], q[5]), c = vec3(q[6], q[7], 1.0);
-  const vec3 r0 = cross(b, c) * cells, r1 = cross(c, a) * cells, r2 = cross(a, b);  // the columns of the inverse, scaled
+  const vec3 r0 = cross(b, c) * g_Cells, r1 = cross(c, a) * g_Cells, r2 = cross(a, b);  // the columns of the inverse, scaled
   const vec3 p0 = r2, p1 = r0 + r2, p2 = r0 + r1 + r2, p3 = r1 + r2;
   return mat4x2(p0.xy / p0.z, p1.xy / p1.z, p2.xy / p2.z, p3.xy / p3.z);
 }
@@ -387,121 +442,126 @@ mat4x2 CornersOf(float q[kParams]) {
 // The parameter of each column of the normal equations.
 const int kOrder[kParams] = int[kParams](0, 1, 2, 8, 3, 4, 5, 9, 6, 7, 10, 11, 12, 13, 14);
 
-// Eliminates column K from the other threads' rows; the thread to broadcast from must be a literal.
+// Eliminates column K from the other threads' rows of m. The thread to broadcast from must be a literal.
+// K: the column.
 #define ELIMINATE(K) { \
-    const float inverse = 1.0 / subgroupBroadcast(m[K / 4][K % 4], K), f = id == K ? 0.0 : m[K / 4][K % 4] * inverse; \
-    if (id == K) pivot = inverse; \
+    const float Inverse = 1.0 / subgroupBroadcast(m[K / 4][K % 4], K), f = id == K ? 0.0 : m[K / 4][K % 4] * Inverse; \
+    if (id == K) Pivot = Inverse; \
     [[unroll]] for (int c = K / 4; c < 4; ++c) m[c] -= f * subgroupBroadcast(m[c], K); \
   }
 
-// Solves the damped normal equations by Gauss-Jordan elimination, one row per thread of the first subgroup, and sets
-// `trial`; state becomes 1 when the corners move less than the tolerance.
+// Solves the damped normal equations by Gauss-Jordan elimination, one row per thread of the first subgroup, and
+// sets g_Trial; g_State becomes 1 when the corners move less than the tolerance, 2 if the step is not finite.
 void Step() {
   const uint id = gl_SubgroupInvocationID;
   if (gl_SubgroupID == 0u) {
     const uint r = min(id, 14u);
-    const float own = inversesqrt(max(uintBitsToFloat(work[r * 17u]), 1e-9));
+    const float Own = inversesqrt(max(uintBitsToFloat(g_Work[r * 17u]), 1e-9));
     mat4 m;
     [[unroll]] for (uint c = 0; c < 15u; ++c) {
-      const float other = inversesqrt(max(uintBitsToFloat(work[c * 17u]), 1e-9));
-      m[c >> 2][c & 3u] = c == r ? 1.0 + lambda : uintBitsToFloat(work[min(r, c) * 16u + max(r, c)]) * own * other;
+      const float Other = inversesqrt(max(uintBitsToFloat(g_Work[c * 17u]), 1e-9));
+      m[c >> 2][c & 3u] = c == r ? 1.0 + g_Lambda : uintBitsToFloat(g_Work[min(r, c) * 16u + max(r, c)]) * Own * Other;
     }
-    m[3][3] = uintBitsToFloat(work[r * 16u + 15u]) * own;
-    float pivot = 1.0;
+    m[3][3] = uintBitsToFloat(g_Work[r * 16u + 15u]) * Own;
+    float Pivot = 1.0;
     ELIMINATE(0) ELIMINATE(1) ELIMINATE(2) ELIMINATE(3) ELIMINATE(4) ELIMINATE(5) ELIMINATE(6) ELIMINATE(7)
     ELIMINATE(8) ELIMINATE(9) ELIMINATE(10) ELIMINATE(11) ELIMINATE(12) ELIMINATE(13) ELIMINATE(14)
-    const float step = m[3][3] * pivot * own;
-    const bool ok = subgroupAll(id >= 15u || !(isnan(step) || isinf(step)));
+    const float Delta = m[3][3] * Pivot * Own;
+    const bool ok = subgroupAll(id >= 15u || !(isnan(Delta) || isinf(Delta)));
     if (id < 15u) {
       const int k = kOrder[id];
-      const float value = best[k] + (k < 8 ? unit * step : step);
-      trial[k] = k == 8 || k == 9 ? clamp(value, 0.35, tasks[task].smax) : value;
+      const float Value = g_Best[k] + (k < 8 ? g_Unit * Delta : Delta);
+      g_Trial[k] = k == 8 || k == 9 ? clamp(Value, 0.35, Tasks[g_Task].Smax) : Value;
     }
-    if (id == 0u) state = ok ? 0 : 2;
+    if (id == 0u) g_State = ok ? 0 : 2;
   }
   barrier();
   if (gl_LocalInvocationIndex == 0u) {
     float q[kParams];
-    [[unroll]] for (int k = 0; k < kParams; ++k) q[k] = trial[k];
-    const mat4x2 moved = CornersOf(q) - corner_now;
-    const float move = sqrt(max(max(dot(moved[0], moved[0]), dot(moved[1], moved[1])), max(dot(moved[2], moved[2]), dot(moved[3], moved[3])))) * tasks[task].scale;
-    if (state == 0 && move < tasks[task].tol) state = 1;
+    [[unroll]] for (int k = 0; k < kParams; ++k) q[k] = g_Trial[k];
+    const mat4x2 Moved = CornersOf(q) - g_CornerNow;
+    const float Move = sqrt(max(max(dot(Moved[0], Moved[0]), dot(Moved[1], Moved[1])),
+                                max(dot(Moved[2], Moved[2]), dot(Moved[3], Moved[3])))) * Tasks[g_Task].Scale;
+    if (g_State == 0 && Move < Tasks[g_Task].Tol) g_State = 1;
   }
   barrier();
 }
 
+// Takes g_Trial as the best parameters, with its corners and cost.
 void Accept() {
   float q[kParams];
-  [[unroll]] for (int k = 0; k < kParams; ++k) best[k] = q[k] = trial[k];
-  corner_now = CornersOf(q);
-  cost_now = cost_trial;
+  [[unroll]] for (int k = 0; k < kParams; ++k) g_Best[k] = q[k] = g_Trial[k];
+  g_CornerNow = CornersOf(q);
+  g_CostNow = g_CostTrial;
 }
 
+// Fits one tag per workgroup: collects its pixels, fits the levels, then optimises the 15 parameters by damped
+// Gauss-Newton steps. Reads Tasks[], Order[] and Pixels[]; works in Points[] and Rows[]; writes Results[].
 void main() {
   const uint id = gl_LocalInvocationIndex;
-  task = order[base + gl_WorkGroupID.x];
-  cells = tasks[task].cells;
-  unit = 0.5 * cells / tasks[task].scale;
+  g_Task = Order[Base + gl_WorkGroupID.x];
+  g_Cells = Tasks[g_Task].Cells;
+  g_Unit = 0.5 * g_Cells / Tasks[g_Task].Scale;
   if (id == 0u) {
-    counts[0] = counts[1] = counts[2] = candidates = 0;
-    state = 0;
-    lambda = 1e-3;
-    cost_now = 1e30;
-    for (int k = 0; k < 8; ++k) best[k] = tasks[task].g[k];
-    best[8] = best[9] = tasks[task].sigma;
-    best[13] = best[14] = 0;
+    g_Counts[0] = g_Counts[1] = g_Counts[2] = g_Candidates = 0;
+    g_State = 0;
+    g_Lambda = 1e-3;
+    g_CostNow = 1e30;
+    for (int k = 0; k < 8; ++k) g_Best[k] = Tasks[g_Task].g[k];
+    g_Best[8] = g_Best[9] = Tasks[g_Task].Sigma;
+    g_Best[13] = g_Best[14] = 0;
   }
-  for (uint k = id; k < 256u; k += gl_WorkGroupSize.x) work[k] = 0;
+  for (uint k = id; k < 256u; k += gl_WorkGroupSize.x) g_Work[k] = 0;
   barrier();
   Build();
   memoryBarrierBuffer();
   barrier();
-  bool fits, enough;
+  bool Fits, Enough;
   {
-    const uint n = counts[0] + counts[1] + counts[2];
-    fits = max(max(counts[0], counts[1]), counts[2]) <= tasks[task].capacity;
-    enough = fits && n >= 40u;
-    if (enough) Start(n);
+    const uint n = g_Counts[0] + g_Counts[1] + g_Counts[2];
+    Fits = max(max(g_Counts[0], g_Counts[1]), g_Counts[2]) <= Tasks[g_Task].Capacity;
+    Enough = Fits && n >= 40u;
+    if (Enough) Start(n);
   }
-  if (enough) {
+  if (Enough) {
     if (id == 0u) {
-      [[unroll]] for (int k = 0; k < kParams; ++k) trial[k] = best[k];
-      accepted = attempt = 0;
-      evaluations = 1;
+      [[unroll]] for (int k = 0; k < kParams; ++k) g_Trial[k] = g_Best[k];
+      g_Accepted = g_Attempt = 0;
+      g_Evaluations = 1;
     }
     barrier();
     Evaluate(true);
     if (id == 0u) {
-      cost_start = cost_trial;
+      g_CostStart = g_CostTrial;
       Accept();
     }
     barrier();
-    while (accepted < tasks[task].iterations && attempt < 6) {
+    while (g_Accepted < Tasks[g_Task].Iterations && g_Attempt < 6) {
       Step();
-      if (state == 0) Evaluate(accepted + 1 < tasks[task].iterations);  // the last step needs only its cost
+      if (g_State == 0) Evaluate(g_Accepted + 1 < Tasks[g_Task].Iterations);  // the last step needs only its cost
       barrier();
       if (id == 0u) {
-        const bool good = state == 1 || (state == 0 && used_trial > 0 && cost_trial < cost_now);
-        evaluations += state == 0 ? 1 : 0;
-        if (state == 1) {
-          [[unroll]] for (int k = 0; k < kParams; ++k) best[k] = trial[k];
-          attempt = 6;
+        const bool Good = g_State == 1 || (g_State == 0 && g_UsedTrial > 0 && g_CostTrial < g_CostNow);
+        g_Evaluations += g_State == 0 ? 1 : 0;
+        if (g_State == 1) {
+          [[unroll]] for (int k = 0; k < kParams; ++k) g_Best[k] = g_Trial[k];
+          g_Attempt = 6;
         } else {
-          if (good) Accept();
-          lambda = good ? max(lambda * 0.25, 1e-6) : lambda * (state == 0 ? 5.0 : 10.0);
-          accepted += good ? 1 : 0;
-          attempt = good ? 0 : attempt + 1;
+          if (Good) Accept();
+          g_Lambda = Good ? max(g_Lambda * 0.25, 1e-6) : g_Lambda * (g_State == 0 ? 5.0 : 10.0);
+          g_Accepted += Good ? 1 : 0;
+          g_Attempt = Good ? 0 : g_Attempt + 1;
         }
       }
       barrier();
     }
   }
   if (id == 0u) {
-    [[unroll]] for (int k = 0; k < kParams; ++k) results[task].p[k] = best[k];
-    results[task].cost = cost_now;
-    results[task].start_cost = cost_start;
-    results[task].n = int(counts[0] + counts[1] + counts[2]);
-    results[task].evaluations = enough ? evaluations : 0;
-    results[task].status = fits ? 1u : 2u;
+    [[unroll]] for (int k = 0; k < kParams; ++k) Results[g_Task].p[k] = g_Best[k];
+    Results[g_Task].Cost = g_CostNow;
+    Results[g_Task].StartCost = g_CostStart;
+    Results[g_Task].n = int(g_Counts[0] + g_Counts[1] + g_Counts[2]);
+    Results[g_Task].Evaluations = Enough ? g_Evaluations : 0;
+    Results[g_Task].Status = Fits ? 1u : 2u;
   }
 }

@@ -2,164 +2,182 @@
 #extension GL_GOOGLE_include_directive : require
 #include "refine_common.glsl"
 
-// One workgroup per quad: the corners from the fitted sides, then RefineEdges.cpp ClipBias and PayloadShrink.
-shared float value[64];   // samples; below -500 when outside the image
-shared float level[2];    // black, white
-shared vec2 seg[64];
-shared float cell_value[64];
-shared vec3 edge_fit[64];
-shared float delta_s;
+// RefineEdges.cpp's ClipBias and PayloadShrink, on the corners from the fitted sides.
+shared float g_Value[64];   // samples; below -500 when outside the image
+shared float g_Level[2];    // black, white
+shared vec2 g_Seg[64];
+shared float g_CellValue[64];
+shared vec3 g_EdgeFit[64];
+shared float g_DeltaS;
 
 vec2 ga, gb, gc;
 float gg, gh;
+// Sets the mapping ga, gb, gc, gg, gh from the unit square to a quad.
+// p: the quad's corners.
 void SetMap(vec2 p[4]) {
   const vec2 d1 = p[1] - p[2], d2 = p[3] - p[2], s = p[0] - p[1] + p[2] - p[3];
-  const float den = d1.x * d2.y - d2.x * d1.y;
-  gg = den != 0 ? (s.x * d2.y - d2.x * s.y) / den : 0;
-  gh = den != 0 ? (d1.x * s.y - s.x * d1.y) / den : 0;
+  const float Den = d1.x * d2.y - d2.x * d1.y;
+  gg = Den != 0 ? (s.x * d2.y - d2.x * s.y) / Den : 0;
+  gh = Den != 0 ? (d1.x * s.y - s.x * d1.y) / Den : 0;
   ga = p[1] - p[0] + gg * p[1];
   gb = p[3] - p[0] + gh * p[3];
   gc = p[0];
 }
+
+// Maps a point of the unit square into the image with the mapping that SetMap made.
+// u: across the tag.
+// v: down the tag.
 vec2 Map(float u, float v) { return (ga * u + gb * v + gc) / (gg * u + gh * v + 1); }
 
-float Lobe(float prof[33], int from, int to, float sgn) {
-  float best = 0;
+// Finds the gradient peak of one sign in a stretch of a profile, to sub-sample precision. Returns -1 if there is none.
+// Prof: the profile.
+// From: the first sample of the stretch.
+// to: the last sample of the stretch.
+// Sgn: 1 for a rising edge, -1 for a falling one.
+float Lobe(float Prof[33], int From, int to, float Sgn) {
+  float Best = 0;
   int bj = -1;
-  const int taps = to - from + 3, b = from - 1;
-  for (int j = 1; j < taps - 1; ++j) {
-    const float g = sgn * (prof[b + j + 1] - prof[b + j - 1]);
-    if (g > best) { best = g; bj = j; }
+  const int Taps = to - From + 3, b = From - 1;
+  for (int j = 1; j < Taps - 1; ++j) {
+    const float g = Sgn * (Prof[b + j + 1] - Prof[b + j - 1]);
+    if (g > Best) { Best = g; bj = j; }
   }
   if (bj < 0) return -1;
   int jl = bj, jr = bj;
-  while (jl > 1 && sgn * (prof[b + jl] - prof[b + jl - 2]) > 0.05 * best) --jl;
-  while (jr < taps - 2 && sgn * (prof[b + jr + 2] - prof[b + jr]) > 0.05 * best) ++jr;
+  while (jl > 1 && Sgn * (Prof[b + jl] - Prof[b + jl - 2]) > 0.05 * Best) --jl;
+  while (jr < Taps - 2 && Sgn * (Prof[b + jr + 2] - Prof[b + jr]) > 0.05 * Best) ++jr;
   float sg = 0, sj = 0;
-  for (int j = jl; j <= jr; ++j) { const float g = sgn * (prof[b + j + 1] - prof[b + j - 1]); sg += g; sj += g * j; }
+  for (int j = jl; j <= jr; ++j) { const float g = Sgn * (Prof[b + j + 1] - Prof[b + j - 1]); sg += g; sj += g * j; }
   return b + sj / sg;
 }
 
-bool Segment(vec2 a, vec2 b, int n, out float prof[33]) {
+// Samples the frame at even steps along a segment. Returns false if either end is outside the frame.
+// a: the start.
+// b: the end.
+// n: the number of samples.
+// Prof: receives the samples.
+bool Segment(vec2 a, vec2 b, int n, out float Prof[33]) {
   float t;
   if (!Sample(a, t) || !Sample(b, t)) return false;
-  for (int k = 0; k < n; ++k) Sample(mix(a, b, float(k) / float(n - 1)), prof[k]);
+  for (int k = 0; k < n; ++k) Sample(mix(a, b, float(k) / float(n - 1)), Prof[k]);
   return true;
 }
 
+// One workgroup per quad: intersects the fitted Sides[] into corners, then measures the clipping bias (Delta)
+// and the payload shrink (Shrink) from samples of the frame. Writes Results[].
 void main() {
-  const uint id = gl_WorkGroupID.x + uint(base);
+  const uint id = gl_WorkGroupID.x + uint(Base);
   const int me = int(gl_LocalInvocationIndex);
-  const QuadIn q = quads[id];
-  const vec2 centre = Centre(q);
-  const float cell = MeanSide(q) / cells;
+  const QuadIn q = Quads[id];
+  const vec2 QuadCentre = Centre(q);
+  const float Cell = MeanSide(q) / Cells;
   vec2 c[4] = q.p;
-  float touching = 0, width_sum = 0, width_n = 0, rows_total = 0;
+  float Touching = 0, WidthSum = 0, WidthN = 0, RowsTotal = 0;
   for (int i = 0; i < 4; ++i) {
-    const SideOut s = sides[id * 4u + i];
-    const vec4 li = s.line, lj = sides[id * 4u + ((i + 1) & 3)].line;
-    touching += s.touching; width_sum += s.width_sum; width_n += s.width_n;
-    const float det = li.w * lj.z - li.z * lj.w;
-    if (abs(det) > 0.001) {
+    const SideOut s = Sides[id * 4u + i];
+    const vec4 li = s.Line, lj = Sides[id * 4u + ((i + 1) & 3)].Line;
+    Touching += s.Touching; WidthSum += s.WidthSum; WidthN += s.WidthN;
+    const float Det = li.w * lj.z - li.z * lj.w;
+    if (abs(Det) > 0.001) {
       const vec2 e = lj.xy - li.xy;
-      c[(i + 1) & 3] = centre + li.xy + (lj.z * e.x + lj.w * e.y) / det * vec2(li.w, -li.z);
+      c[(i + 1) & 3] = QuadCentre + li.xy + (lj.z * e.x + lj.w * e.y) / Det * vec2(li.w, -li.z);
     }
   }
-  const bool ok = !(width_n == 0 || touching > 0.1 * width_n || width_sum > 0.6 * cell * width_n);
-  if (me == 0) { results[id].p = c; results[id].ok = ok ? 1 : 0; results[id].delta = 0; results[id].shrink = 0; }
+  const bool ok = !(WidthN == 0 || Touching > 0.1 * WidthN || WidthSum > 0.6 * Cell * WidthN);
+  if (me == 0) { Results[id].p = c; Results[id].ok = ok ? 1 : 0; Results[id].Delta = 0; Results[id].Shrink = 0; }
   if (!ok) return;
   SetMap(c);
 
-  const float w = cells;
-  if (me == 0) { level[0] = 5; level[1] = 0; }  // no clipping, unless both levels can be measured
+  const float w = Cells;
+  if (me == 0) { g_Level[0] = 5; g_Level[1] = 0; }  // no clipping, unless both levels can be measured
   barrier();
-  if (me < 4 * cells) {
-    const float v = me < 2 * cells ? 0.5 : -0.5;
-    if (!Sample(Map((float((me >> 1) % cells) + 0.5) / w, ((me & 1) == 0 ? v : w - v) / w), value[me])) value[me] = -1000;
+  if (me < 4 * Cells) {
+    const float v = me < 2 * Cells ? 0.5 : -0.5;
+    if (!Sample(Map((float((me >> 1) % Cells) + 0.5) / w, ((me & 1) == 0 ? v : w - v) / w), g_Value[me])) g_Value[me] = -1000;
   }
   barrier();
-  if (me < 4 * cells && value[me] > -500) {
-    const int from = me < 2 * cells ? 0 : 2 * cells;
-    int rank = 0, n = 0;
-    for (int k = from; k < from + 2 * cells; ++k) {
-      if (value[k] < -500) continue;
+  if (me < 4 * Cells && g_Value[me] > -500) {
+    const int From = me < 2 * Cells ? 0 : 2 * Cells;
+    int Rank = 0, n = 0;
+    for (int k = From; k < From + 2 * Cells; ++k) {
+      if (g_Value[k] < -500) continue;
       ++n;
-      if (value[k] < value[me] || (value[k] == value[me] && k < me)) ++rank;
+      if (g_Value[k] < g_Value[me] || (g_Value[k] == g_Value[me] && k < me)) ++Rank;
     }
-    if (rank == n / 2) level[from == 0 ? 0 : 1] = n < 4 ? (from == 0 ? 5.0 : 0.0) : value[me];
+    if (Rank == n / 2) g_Level[From == 0 ? 0 : 1] = n < 4 ? (From == 0 ? 5.0 : 0.0) : g_Value[me];
   }
   barrier();
-  const float black = level[0], white = level[1], mid = 0.5 * (black + white);
-  if (white < 250 && black > 4) return;
+  const float Black = g_Level[0], White = g_Level[1], Mid = 0.5 * (Black + White);
+  if (White < 250 && Black > 4) return;
 
-  seg[me] = vec2(-1000);
-  float prof[33];
-  const int inner = cells - 2;
-  if (me < 4 * inner) {
-    const int side = me / inner;
-    const float a = (me % inner + 1.5) / w;
-    const vec2 dir = side == 0 ? vec2(0, 1) : side == 1 ? vec2(-1, 0) : side == 2 ? vec2(0, -1) : vec2(1, 0);
-    const vec2 o = side == 0 ? vec2(a, 0) : side == 1 ? vec2(1, a) : side == 2 ? vec2(a, 1) : vec2(0, a);
-    const vec2 p1 = Map(o.x + dir.x * 1.5 / w, o.y + dir.y * 1.5 / w), p0 = Map(o.x - dir.x * 0.5 / w, o.y - dir.y * 0.5 / w);
+  g_Seg[me] = vec2(-1000);
+  float Prof[33];
+  const int Inner = Cells - 2;
+  if (me < 4 * Inner) {
+    const int Side = me / Inner;
+    const float a = (me % Inner + 1.5) / w;
+    const vec2 Dir = Side == 0 ? vec2(0, 1) : Side == 1 ? vec2(-1, 0) : Side == 2 ? vec2(0, -1) : vec2(1, 0);
+    const vec2 o = Side == 0 ? vec2(a, 0) : Side == 1 ? vec2(1, a) : Side == 2 ? vec2(a, 1) : vec2(0, a);
+    const vec2 p1 = Map(o.x + Dir.x * 1.5 / w, o.y + Dir.y * 1.5 / w), p0 = Map(o.x - Dir.x * 0.5 / w, o.y - Dir.y * 0.5 / w);
     float v;
-    if (Sample(p1, v) && v >= mid && Segment(p0, p1, 33, prof)) {
-      const float jo = Lobe(prof, 1, 15, -1), ji = Lobe(prof, 17, 31, 1);
+    if (Sample(p1, v) && v >= Mid && Segment(p0, p1, 33, Prof)) {
+      const float jo = Lobe(Prof, 1, 15, -1), ji = Lobe(Prof, 17, 31, 1);
       if (jo >= 0 && ji >= 0) {
-        const float cell_px = distance(Map(o.x, o.y), Map(o.x + dir.x / w, o.y + dir.y / w));
-        seg[me] = vec2((cell_px - (ji - jo) * distance(p0, p1) / 32.0) / (2.0 * (1.0 - 1.0 / w)), side);
+        const float CellPx = distance(Map(o.x, o.y), Map(o.x + Dir.x / w, o.y + Dir.y / w));
+        g_Seg[me] = vec2((CellPx - (ji - jo) * distance(p0, p1) / 32.0) / (2.0 * (1.0 - 1.0 / w)), Side);
       }
     }
   }
   barrier();
   if (me == 0) {
-    float sum = 0, n = 0;
+    float Sum = 0, n = 0;
     vec4 ss = vec4(0), sn = vec4(0);
-    for (int k = 0; k < 4 * inner; ++k) {
-      if (seg[k].x < -500) continue;
-      sum += seg[k].x; n += 1; ss[int(seg[k].y)] += seg[k].x; sn[int(seg[k].y)] += 1;
+    for (int k = 0; k < 4 * Inner; ++k) {
+      if (g_Seg[k].x < -500) continue;
+      Sum += g_Seg[k].x; n += 1; ss[int(g_Seg[k].y)] += g_Seg[k].x; sn[int(g_Seg[k].y)] += 1;
     }
-    float d = n < 4 ? 0 : sum / n;
+    float d = n < 4 ? 0 : Sum / n;
     for (int k = 0; k < 4; ++k) if (sn[k] > 0 && abs(ss[k] / sn[k] - d) > 0.05 + 0.25 * abs(d)) d = 0;
-    delta_s = abs(d) <= 0.02 || abs(d) >= 1.5 ? 0 : d;
+    g_DeltaS = abs(d) <= 0.02 || abs(d) >= 1.5 ? 0 : d;
   }
   barrier();
-  if (delta_s == 0) return;
+  if (g_DeltaS == 0) return;
 
-  if (me < inner * inner) {
-    if (!Sample(Map((me % inner + 1.5) / w, (me / inner + 1.5) / w), cell_value[me])) cell_value[me] = -1000;
+  if (me < Inner * Inner) {
+    if (!Sample(Map((me % Inner + 1.5) / w, (me / Inner + 1.5) / w), g_CellValue[me])) g_CellValue[me] = -1000;
   }
   barrier();
-  edge_fit[me] = vec3(0);
-  const int per = inner * (inner - 1);
-  if (me < 2 * per) {
-    const int axis = me / per, row = (me % per) / (inner - 1), col = (me % per) % (inner - 1);
-    const ivec2 ca = axis == 0 ? ivec2(col, row) : ivec2(row, col), cb = axis == 0 ? ivec2(col + 1, row) : ivec2(row, col + 1);
-    const float va = cell_value[ca.y * inner + ca.x], vb = cell_value[cb.y * inner + cb.x];
-    const bool light = va >= mid;
-    if (va > -500 && vb > -500 && (vb >= mid) != light) {
+  g_EdgeFit[me] = vec3(0);
+  const int Per = Inner * (Inner - 1);
+  if (me < 2 * Per) {
+    const int Axis = me / Per, Row = (me % Per) / (Inner - 1), Col = (me % Per) % (Inner - 1);
+    const ivec2 ca = Axis == 0 ? ivec2(Col, Row) : ivec2(Row, Col), cb = Axis == 0 ? ivec2(Col + 1, Row) : ivec2(Row, Col + 1);
+    const float va = g_CellValue[ca.y * Inner + ca.x], vb = g_CellValue[cb.y * Inner + cb.x];
+    const bool Light = va >= Mid;
+    if (va > -500 && vb > -500 && (vb >= Mid) != Light) {
       const vec2 pa = Map((ca.x + 1.5) / w, (ca.y + 1.5) / w), pb = Map((cb.x + 1.5) / w, (cb.y + 1.5) / w);
-      if (Segment(pa, pb, 17, prof)) {
-        const float j = Lobe(prof, 1, 15, light ? -1 : 1);
+      if (Segment(pa, pb, 17, Prof)) {
+        const float j = Lobe(Prof, 1, 15, Light ? -1 : 1);
         if (j >= 0) {
-          const float line = (col + 2) / w, cross_ = (row + 1.5) / w;
-          const vec2 l = axis == 0 ? Map(line, cross_) : Map(cross_, line);
-          edge_fit[me] = vec3(light ? 1 : -1, (col + 2) - 0.5 * w, j * distance(pa, pb) / 16.0 - distance(l, pa));
+          const float Line = (Col + 2) / w, Cross = (Row + 1.5) / w;
+          const vec2 l = Axis == 0 ? Map(Line, Cross) : Map(Cross, Line);
+          g_EdgeFit[me] = vec3(Light ? 1 : -1, (Col + 2) - 0.5 * w, j * distance(pa, pb) / 16.0 - distance(l, pa));
         }
       }
     }
   }
   barrier();
   if (me == 0) {
-    float spp = 0, spk = 0, skk = 0, sps = 0, sks = 0, rising = 0, falling = 0;
-    for (int k = 0; k < 2 * per; ++k) {
-      const vec3 e = edge_fit[k];
+    float Spp = 0, Spk = 0, Skk = 0, Sps = 0, Sks = 0, Rising = 0, Falling = 0;
+    for (int k = 0; k < 2 * Per; ++k) {
+      const vec3 e = g_EdgeFit[k];
       if (e.x == 0) continue;
-      spp += 1; spk += e.x * e.y; skk += e.y * e.y; sps += e.x * e.z; sks += e.y * e.z;
-      if (e.x > 0) falling += 1; else rising += 1;
+      Spp += 1; Spk += e.x * e.y; Skk += e.y * e.y; Sps += e.x * e.z; Sks += e.y * e.z;
+      if (e.x > 0) Falling += 1; else Rising += 1;
     }
-    const float det = spp * skk - spk * spk;
-    const float shrink = rising < 3 || falling < 3 || det <= 1e-9 ? 0 : (sps * skk - sks * spk) / det;
-    results[id].shrink = shrink;
-    results[id].delta = shrink / delta_s < 1.0 / 3.0 ? 0 : delta_s;
+    const float Det = Spp * Skk - Spk * Spk;
+    const float Shrink = Rising < 3 || Falling < 3 || Det <= 1e-9 ? 0 : (Sps * Skk - Sks * Spk) / Det;
+    Results[id].Shrink = Shrink;
+    Results[id].Delta = Shrink / g_DeltaS < 1.0 / 3.0 ? 0 : g_DeltaS;
   }
 }

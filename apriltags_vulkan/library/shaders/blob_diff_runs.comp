@@ -1,124 +1,143 @@
 #version 450
-// blob_diff_u8.comp on bit masks: finds the boundary pixels of a word by bit operations and reads parent[] and
-// blob_size[] only for these.
+// blob_diff_u8.comp on bit masks: reads Parent[] and BlobSize[] only for boundary pixels.
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 
-layout(std430, binding = 0) readonly buffer Parent { uint parent[]; };
-layout(std430, binding = 1) writeonly buffer Compacted { uint compacted[]; };
-layout(std430, binding = 2) buffer Counter { uint counter; };
-layout(std430, binding = 3) writeonly buffer Keys { uvec2 keys[]; };
-layout(std430, binding = 5) readonly buffer BlobSize { uint blob_size[]; };
+layout(std430, binding = 0) readonly buffer ParentBlock { uint Parent[]; };
+layout(std430, binding = 1) writeonly buffer CompactedBlock { uint Compacted[]; };
+layout(std430, binding = 2) buffer CounterBlock { uint Counter; };
+layout(std430, binding = 3) writeonly buffer KeysBlock { uvec2 Keys[]; };
+layout(std430, binding = 5) readonly buffer BlobSizeBlock { uint BlobSize[]; };
 layout(push_constant) uniform PushConstants {
-  uint width;
-  uint height;
-  uint capacity;
-  uint honour_changed_flag;
-  // Must equal uf_runs_count.comp's min_blob_pixels.
-  uint min_blob_pixels;
-} pc;
+  uint Width;
+  uint Height;
+  uint Capacity;
+  uint HonourChangedFlag;
+  // Must equal uf_runs_count.comp's MinBlobPixels.
+  uint MinBlobPixels;
+} Pc;
 #define MASK_BINDING 6
 #define CELL_LIST_BINDING 7
 #include "bit_runs.glsl"
 
 // The pixels -1 to 16 of a row relative to this thread's word, at bits 0 to 17.
 struct Row {
-  uint white, black;
-  uint starts;      // where the runs of the word start
-  uint place;
-  uint left_entry;  // of pixel -1
+  uint White, Black;
+  uint Starts;      // where the runs of the word start
+  uint Place;
+  uint LeftEntry;  // of pixel -1
 };
 
-Row LoadRow(uint word, uint place, bool has_left, bool has_right) {
+// Loads the pixels around this thread's word in one row of masks, with where its runs start.
+// Word: the mask word's index.
+// Place: the word's place.
+// HasLeft: whether to read the word to the left.
+// HasRight: whether to read the word to the right.
+Row LoadRow(uint Word, uint Place, bool HasLeft, bool HasRight) {
   Row r;
-  uint left = has_left ? Planes(masks[word - 1u]) : 0u;
-  uint mid = Planes(masks[word]);
-  uint right = has_right ? Planes(masks[word + 1u]) : 0u;
-  r.white = ((left >> 15u) & 1u) | ((mid & 0xFFFFu) << 1u) | ((right & 1u) << 17u);
-  r.black = (left >> 31u) | ((mid >> 16u) << 1u) | (((right >> 16u) & 1u) << 17u);
-  r.starts = RunStarts(mid) << 1u;
-  r.place = place;
-  r.left_entry = has_left ? Entry(LeftPlace(place), Position(RunStarts(left), 0x8000u)) : 0u;
+  uint Left = HasLeft ? Planes(Masks[Word - 1u]) : 0u;
+  uint Mid = Planes(Masks[Word]);
+  uint Right = HasRight ? Planes(Masks[Word + 1u]) : 0u;
+  r.White = ((Left >> 15u) & 1u) | ((Mid & 0xFFFFu) << 1u) | ((Right & 1u) << 17u);
+  r.Black = (Left >> 31u) | ((Mid >> 16u) << 1u) | (((Right >> 16u) & 1u) << 17u);
+  r.Starts = RunStarts(Mid) << 1u;
+  r.Place = Place;
+  r.LeftEntry = HasLeft ? Entry(LeftPlace(Place), Position(RunStarts(Left), 0x8000u)) : 0u;
   return r;
 }
 
-// The root of the blob of the labelled pixel `bit` of `r`.
-uint Root(Row r, uint bit) {
-  uint entry = Entry(r.place, Position(r.starts, bit));
-  if (bit == 1u) entry = r.left_entry;
-  if (bit == 0x20000u) entry = RightPlace(r.place);
-  return parent[entry];
+// Gives the root of the blob of one labelled pixel, looked up in Parent[].
+// r: the loaded row.
+// Bit: the pixel's bit.
+uint Root(Row r, uint Bit) {
+  uint RunEntry = Entry(r.Place, Position(r.Starts, Bit));
+  if (Bit == 1u) RunEntry = r.LeftEntry;
+  if (Bit == 0x20000u) RunEntry = RightPlace(r.Place);
+  return Parent[RunEntry];
 }
 
-// The pixels of `need` whose blob is large enough to matter, with one lookup per run; may hold others of those runs.
-uint Usable(Row r, uint need) {
-  uint usable = 0u;
-  need &= r.white | r.black;
-  while (need != 0u) {
-    uint bit = LowestBit(need);
-    uint run = RunFrom((r.white & bit) != 0u ? r.white : r.black, bit);
-    if (blob_size[Slot(Root(r, bit))] >= pc.min_blob_pixels) usable |= run;
-    need &= ~run;
+// Gives the pixels of those asked for whose blob is large enough to matter, with one lookup per run;
+// the result may hold other pixels of those runs.
+// r: the loaded row.
+// Need: the pixels asked about.
+uint Usable(Row r, uint Need) {
+  uint UsableBits = 0u;
+  Need &= r.White | r.Black;
+  while (Need != 0u) {
+    uint Bit = LowestBit(Need);
+    uint Run = RunFrom((r.White & Bit) != 0u ? r.White : r.Black, Bit);
+    if (BlobSize[Slot(Root(r, Bit))] >= Pc.MinBlobPixels) UsableBits |= Run;
+    Need &= ~Run;
   }
-  return usable;
+  return UsableBits;
 }
 
-void put(uint pos, uint rep_a, uint rep_b, uint px, uint py, int gx, int gy) {
-  if (pos >= pc.capacity) return;
-  compacted[pos] = PackQBPoint(px, py, gx, gy);
-  keys[pos] = uvec2(min(rep_a, rep_b), max(rep_a, rep_b));
+// Stores one boundary point and its (rep0, rep1) grouping key, dropping it when the output is full.
+// Pos: the slot in the output.
+// RepA: one blob's root.
+// RepB: the other blob's root.
+// px: the point's x.
+// py: the point's y.
+// gx: the gradient sign along x.
+// gy: the gradient sign along y.
+void Put(uint Pos, uint RepA, uint RepB, uint px, uint py, int gx, int gy) {
+  if (Pos >= Pc.Capacity) return;
+  Compacted[Pos] = PackQBPoint(px, py, gx, gy);
+  Keys[Pos] = uvec2(min(RepA, RepB), max(RepA, RepB));
 }
 
+// Finds the boundary points of this thread's word by bit operations on the masks of two rows.
+// Reads Masks[], Parent[] and BlobSize[]; appends to Compacted[] and Keys[].
 void main() {
-  uint x0, y, place;
-  if (!ThreadWord(x0, y, place) || y < 1u || y + 1u >= pc.height) return;
-  uint row_words = MaskWords();
-  uint word = y * row_words + x0 / 16u;
-  if (masks[word] == 0u) return;
+  uint x0, y, Place;
+  if (!ThreadWord(x0, y, Place) || y < 1u || y + 1u >= Pc.Height) return;
+  uint RowWords = MaskWords();
+  uint Word = y * RowWords + x0 / 16u;
+  if (Masks[Word] == 0u) return;
   // Only the threads whose pixels touch a neighbouring word read it.
-  bool has_left = x0 > 0u && (Share() & 1u) != 0u;
-  bool has_right = x0 + 16u < pc.width && (Share() & 0x8000u) != 0u;
-  Row t = LoadRow(word, place, has_left, has_right);
-  Row d = LoadRow(word + row_words, LowerPlace(place), has_left, has_right);
+  bool HasLeft = x0 > 0u && (Share() & 1u) != 0u;
+  bool HasRight = x0 + 16u < Pc.Width && (Share() & 0x8000u) != 0u;
+  Row t = LoadRow(Word, Place, HasLeft, HasRight);
+  Row d = LoadRow(Word + RowWords, LowerPlace(Place), HasLeft, HasRight);
 
   // Bit b of each is set when pixel b and its E, SE, S or SW neighbour have opposite colours.
-  uint east = (t.white & (t.black >> 1u)) | (t.black & (t.white >> 1u));
-  uint south_east = (t.white & (d.black >> 1u)) | (t.black & (d.white >> 1u));
-  uint south = (t.white & d.black) | (t.black & d.white);
-  uint south_west = (t.white & (d.black << 1u)) | (t.black & (d.white << 1u));
+  uint East = (t.White & (t.Black >> 1u)) | (t.Black & (t.White >> 1u));
+  uint SouthEast = (t.White & (d.Black >> 1u)) | (t.Black & (d.White >> 1u));
+  uint South = (t.White & d.Black) | (t.Black & d.White);
+  uint SouthWest = (t.White & (d.Black << 1u)) | (t.Black & (d.White << 1u));
   // Without SW where W and S are labelled and differ: W's own SE connection covers that edge.
-  uint covered = ((t.white << 1u) & d.black) | ((t.black << 1u) & d.white);
-  if (x0 == 0u) covered &= ~4u;  // but the first column emits nothing
+  uint Covered = ((t.White << 1u) & d.Black) | ((t.Black << 1u) & d.White);
+  if (x0 == 0u) Covered &= ~4u;  // but the first column emits nothing
   // This word's pixels, without the frame's first and last column.
-  uint own = (Share() & 0xFFFFu) << 1u;
-  if (x0 == 0u) own &= ~2u;
-  if (x0 + 17u > pc.width - 1u) own &= (1u << (pc.width - x0)) - 1u;
+  uint Own = (Share() & 0xFFFFu) << 1u;
+  if (x0 == 0u) Own &= ~2u;
+  if (x0 + 17u > Pc.Width - 1u) Own &= (1u << (Pc.Width - x0)) - 1u;
 
-  east &= own;
-  south_east &= own;
-  south &= own;
-  south_west &= own & ~covered;
-  if ((east | south_east | south | south_west) == 0u) return;
+  East &= Own;
+  SouthEast &= Own;
+  South &= Own;
+  SouthWest &= Own & ~Covered;
+  if ((East | SouthEast | South | SouthWest) == 0u) return;
 
-  uint here = Usable(t, east | (east << 1u) | south_east | south | south_west);
-  uint down = Usable(d, south | (south_east << 1u) | (south_west >> 1u));
-  east &= here & (here >> 1u);
-  south_east &= here & (down >> 1u);
-  south &= here & down;
-  south_west &= here & (down << 1u);
-  uint count = uint(bitCount(east) + bitCount(south_east) + bitCount(south) + bitCount(south_west));
-  if (count == 0u) return;
+  uint Here = Usable(t, East | (East << 1u) | SouthEast | South | SouthWest);
+  uint Down = Usable(d, South | (SouthEast << 1u) | (SouthWest >> 1u));
+  East &= Here & (Here >> 1u);
+  SouthEast &= Here & (Down >> 1u);
+  South &= Here & Down;
+  SouthWest &= Here & (Down << 1u);
+  uint Count = uint(bitCount(East) + bitCount(SouthEast) + bitCount(South) + bitCount(SouthWest));
+  if (Count == 0u) return;
 
   // One block of the list for the thread keeps the points along an edge together, which the later passes merge.
-  uint pos = atomicAdd(counter, count);
-  for (uint todo = east | south_east | south | south_west; todo != 0u; todo &= todo - 1u) {
-    uint bit = LowestBit(todo);
-    uint x = x0 + uint(findMSB(bit)) - 1u;
-    int g = (t.white & bit) != 0u ? -1 : 1;
-    uint rep0 = Root(t, bit);
-    if ((east & bit) != 0u) put(pos++, rep0, Root(t, bit + bit), x * 2u + 1u, y * 2u, g, 0);
-    if ((south_east & bit) != 0u) put(pos++, rep0, Root(d, bit + bit), x * 2u + 1u, y * 2u + 1u, g, g);
-    if ((south & bit) != 0u) put(pos++, rep0, Root(d, bit), x * 2u, y * 2u + 1u, 0, g);
-    if ((south_west & bit) != 0u) put(pos++, rep0, Root(d, bit >> 1u), x * 2u - 1u, y * 2u + 1u, -g, g);
+  uint Pos = atomicAdd(Counter, Count);
+  for (uint Todo = East | SouthEast | South | SouthWest; Todo != 0u; Todo &= Todo - 1u) {
+    uint Bit = LowestBit(Todo);
+    uint x = x0 + uint(findMSB(Bit)) - 1u;
+    int g = (t.White & Bit) != 0u ? -1 : 1;
+    uint Rep0 = Root(t, Bit);
+    if ((East & Bit) != 0u) Put(Pos++, Rep0, Root(t, Bit + Bit), x * 2u + 1u, y * 2u, g, 0);
+    if ((SouthEast & Bit) != 0u) Put(Pos++, Rep0, Root(d, Bit + Bit), x * 2u + 1u, y * 2u + 1u, g, g);
+    if ((South & Bit) != 0u) Put(Pos++, Rep0, Root(d, Bit), x * 2u, y * 2u + 1u, 0, g);
+    if ((SouthWest & Bit) != 0u) Put(Pos++, Rep0, Root(d, Bit >> 1u), x * 2u - 1u, y * 2u + 1u, -g, g);
   }
 }

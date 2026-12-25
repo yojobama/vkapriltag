@@ -1,32 +1,33 @@
 #version 450
-// Blurs the per-block min/max with a 3x3 neighbourhood min/max (InternalBlockFilter).
 layout(local_size_x_id = 0, local_size_x = 16, local_size_y_id = 1, local_size_y = 16) in;
 
-layout(std430, binding = 0) readonly buffer UnfilteredMinMax { uint minmax_unfiltered[]; };
-layout(std430, binding = 1) writeonly buffer FilteredMinMax { uint minmax_filtered[]; };
+layout(std430, binding = 0) readonly buffer UnfilteredMinMaxBlock { uint MinMaxUnfiltered[]; };
+layout(std430, binding = 1) writeonly buffer FilteredMinMaxBlock { uint MinMaxFiltered[]; };
 
 layout(push_constant) uniform PushConstants {
-  uint block_width;
-  uint block_height;
-} pc;
+  uint BlockWidth;
+  uint BlockHeight;
+} Pc;
 
+// Takes the min and max over the 3x3 neighbourhood of each block (InternalBlockFilter).
+// Reads MinMaxUnfiltered[], packed as (min | max<<8), and writes MinMaxFiltered[].
 void main() {
   uint x = gl_GlobalInvocationID.x;
   uint y = gl_GlobalInvocationID.y;
-  if (x >= pc.block_width || y >= pc.block_height) return;
+  if (x >= Pc.BlockWidth || y >= Pc.BlockHeight) return;
 
   uint mn = 255u;
   uint mx = 0u;
   for (int j = -1; j <= 1; ++j) {
     int ry = int(y) + j;
-    if (ry < 0 || ry >= int(pc.block_height)) continue;
+    if (ry < 0 || ry >= int(Pc.BlockHeight)) continue;
     for (int i = -1; i <= 1; ++i) {
       int rx = int(x) + i;
-      if (rx < 0 || rx >= int(pc.block_width)) continue;
-      uint v = minmax_unfiltered[uint(ry) * pc.block_width + uint(rx)];
+      if (rx < 0 || rx >= int(Pc.BlockWidth)) continue;
+      uint v = MinMaxUnfiltered[uint(ry) * Pc.BlockWidth + uint(rx)];
       mn = min(mn, v & 0xffu);
       mx = max(mx, (v >> 8u) & 0xffu);
     }
   }
-  minmax_filtered[y * pc.block_width + x] = mn | (mx << 8u);
+  MinMaxFiltered[y * Pc.BlockWidth + x] = mn | (mx << 8u);
 }

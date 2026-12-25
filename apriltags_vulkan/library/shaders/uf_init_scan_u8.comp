@@ -4,10 +4,14 @@
 #extension GL_EXT_shader_8bit_storage : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
 
-layout(std430, binding = 1) readonly buffer Thresholded { uint8_t thresholded[]; };
-#define THRESHOLDED_AT(i) (thresholded[(i)])
+layout(std430, binding = 1) readonly buffer ThresholdedBlock { uint8_t Thresholded[]; };
+// Reads the threshold value of one pixel from Thresholded.
+// i: the pixel's index.
+#define THRESHOLDED_AT(i) (Thresholded[(i)])
 // Binding 1 viewed as words of 4 codes.
-layout(std430, binding = 1) readonly buffer ThresholdedWords { uint thresholded_words[]; };
-#define THRESHOLDED_WORD(w) (thresholded_words[(w)])
+layout(std430, binding = 1) readonly buffer ThresholdedWordsBlock { uint ThresholdedWords[]; };
+// Reads the threshold values of 4 pixels as one word.
+// w: the word's index.
+#define THRESHOLDED_WORD(w) (ThresholdedWords[(w)])
 
 #include "uf_init_scan_body.glsl"

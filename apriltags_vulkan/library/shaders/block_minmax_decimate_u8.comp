@@ -1,64 +1,66 @@
 #version 450
-// decimate_u8.comp and block_minmax_u8.comp in one pass: each thread decimates one 4x4 block of
-// the decimated image from the packed grey frame, writes its pixels and their min/max.
 #extension GL_EXT_shader_8bit_storage : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
 
 layout(local_size_x_id = 0, local_size_x = 16, local_size_y_id = 1, local_size_y = 16) in;
 layout(constant_id = 3) const uint kDecimation = 2u;
 
-layout(std430, binding = 0) readonly buffer GreyImage { uint grey_packed[]; };
-layout(std430, binding = 1) writeonly buffer DecimatedImage { uint8_t decimated[]; };
+layout(std430, binding = 0) readonly buffer GreyImageBlock { uint GreyPacked[]; };
+layout(std430, binding = 1) writeonly buffer DecimatedImageBlock { uint8_t Decimated[]; };
 // Binding 1 viewed as words of 4 pixels, for blocks whose rows are aligned words.
-layout(std430, binding = 1) writeonly buffer DecimatedWords { uint decimated_words[]; };
-layout(std430, binding = 2) writeonly buffer UnfilteredMinMax { uint minmax_unfiltered[]; };
+layout(std430, binding = 1) writeonly buffer DecimatedWordsBlock { uint DecimatedWords[]; };
+layout(std430, binding = 2) writeonly buffer UnfilteredMinMaxBlock { uint MinMaxUnfiltered[]; };
 
 layout(push_constant) uniform PushConstants {
-  uint decimated_width;
-  uint decimated_height;
-  uint block_width;
-  uint block_height;
-} pc;
+  uint DecimatedWidth;
+  uint DecimatedHeight;
+  uint BlockWidth;
+  uint BlockHeight;
+} Pc;
 
-// The grey pixel decimate_u8.comp takes for decimated pixel (x, y).
+// Gives the grey pixel that decimate_u8.comp takes for one pixel of the decimated image.
+// x: the decimated column.
+// y: the decimated row.
 uint GreyAt(uint x, uint y) {
-  uint linear = (y * kDecimation) * (pc.decimated_width * kDecimation) + x * kDecimation;
-  return (grey_packed[linear >> 2u] >> ((linear & 3u) * 8u)) & 0xFFu;
+  uint Linear = (y * kDecimation) * (Pc.DecimatedWidth * kDecimation) + x * kDecimation;
+  return (GreyPacked[Linear >> 2u] >> ((Linear & 3u) * 8u)) & 0xFFu;
 }
 
+// decimate_u8.comp and block_minmax_u8.comp in one pass, one 4x4 block per thread.
+// Reads GreyPacked[]; writes the block's pixels to Decimated[] and its min and max to MinMaxUnfiltered[].
 void main() {
   uint bx = gl_GlobalInvocationID.x;
   uint by = gl_GlobalInvocationID.y;
-  if (bx >= pc.block_width || by >= pc.block_height) return;
+  if (bx >= Pc.BlockWidth || by >= Pc.BlockHeight) return;
 
   uint mn = 255u;
   uint mx = 0u;
-  if ((pc.decimated_width & 3u) == 0u) {
+  if ((Pc.DecimatedWidth & 3u) == 0u) {
     for (uint j = 0u; j < 4u; ++j) {
       // Rows past the image edge clamp to the edge row (ragged last block) and are not written.
-      uint y = min(by * 4u + j, pc.decimated_height - 1u);
-      uint word = 0u;
+      uint y = min(by * 4u + j, Pc.DecimatedHeight - 1u);
+      uint Word = 0u;
       for (uint i = 0u; i < 4u; ++i) {
         uint v = GreyAt(bx * 4u + i, y);
         mn = min(mn, v);
         mx = max(mx, v);
-        word |= v << (8u * i);
+        Word |= v << (8u * i);
       }
-      if (by * 4u + j == y) decimated_words[(y * pc.decimated_width) / 4u + bx] = word;
+      if (by * 4u + j == y) DecimatedWords[(y * Pc.DecimatedWidth) / 4u + bx] = Word;
     }
-    minmax_unfiltered[by * pc.block_width + bx] = mn | (mx << 8u);
+    MinMaxUnfiltered[by * Pc.BlockWidth + bx] = mn | (mx << 8u);
     return;
   }
   for (uint j = 0u; j < 4u; ++j) {
     // Coordinates past the image edge clamp to the edge pixel (ragged last block).
-    uint y = min(by * 4u + j, pc.decimated_height - 1u);
+    uint y = min(by * 4u + j, Pc.DecimatedHeight - 1u);
     for (uint i = 0u; i < 4u; ++i) {
-      uint x = min(bx * 4u + i, pc.decimated_width - 1u);
+      uint x = min(bx * 4u + i, Pc.DecimatedWidth - 1u);
       uint v = GreyAt(x, y);
       mn = min(mn, v);
       mx = max(mx, v);
-      if (by * 4u + j == y && bx * 4u + i == x) decimated[y * pc.decimated_width + x] = uint8_t(v);
+      if (by * 4u + j == y && bx * 4u + i == x) Decimated[y * Pc.DecimatedWidth + x] = uint8_t(v);
     }
   }
-  minmax_unfiltered[by * pc.block_width + bx] = mn | (mx << 8u);
+  MinMaxUnfiltered[by * Pc.BlockWidth + bx] = mn | (mx << 8u);
 }

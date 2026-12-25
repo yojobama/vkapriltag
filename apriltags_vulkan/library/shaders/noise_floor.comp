@@ -1,42 +1,41 @@
 #version 450
-// Sets the frame's block contrast floor from its noise: the median 4x4 block range (most blocks are
-// flat, so it is the sensor noise) times scale_tenths / 10, at least min_white_black_diff. One
-// workgroup, reading about 2,048 evenly spaced blocks.
 layout(local_size_x_id = 0, local_size_x = 128) in;
 
-layout(std430, binding = 0) readonly buffer UnfilteredMinMax { uint minmax_unfiltered[]; };
-layout(std430, binding = 1) writeonly buffer Floor { uint contrast_floor[]; };
+layout(std430, binding = 0) readonly buffer UnfilteredMinMaxBlock { uint MinMaxUnfiltered[]; };
+layout(std430, binding = 1) writeonly buffer FloorBlock { uint ContrastFloor[]; };
 
 layout(push_constant) uniform PushConstants {
-  uint block_count;
-  uint min_white_black_diff;
-  uint scale_tenths;
-} pc;
+  uint BlockCount;
+  uint MinWhiteBlackDiff;
+  uint ScaleTenths;
+} Pc;
 
-shared uint histogram[256];
+shared uint g_Histogram[256];
 
+// Sets ContrastFloor[] to the median 4x4 block range (the sensor noise, most blocks being flat) times
+// ScaleTenths / 10, at least MinWhiteBlackDiff. One workgroup samples about 2,048 blocks of MinMaxUnfiltered[].
 void main() {
-  for (uint b = gl_LocalInvocationID.x; b < 256u; b += gl_WorkGroupSize.x) histogram[b] = 0u;
+  for (uint b = gl_LocalInvocationID.x; b < 256u; b += gl_WorkGroupSize.x) g_Histogram[b] = 0u;
   memoryBarrierShared();
   barrier();
-  uint step = max(1u, pc.block_count / 2048u);
-  uint sampled = (pc.block_count + step - 1u) / step;
-  for (uint s = gl_LocalInvocationID.x; s < sampled; s += gl_WorkGroupSize.x) {
-    uint v = minmax_unfiltered[s * step];
-    atomicAdd(histogram[((v >> 8u) & 0xffu) - (v & 0xffu)], 1u);
+  uint Step = max(1u, Pc.BlockCount / 2048u);
+  uint Sampled = (Pc.BlockCount + Step - 1u) / Step;
+  for (uint s = gl_LocalInvocationID.x; s < Sampled; s += gl_WorkGroupSize.x) {
+    uint v = MinMaxUnfiltered[s * Step];
+    atomicAdd(g_Histogram[((v >> 8u) & 0xffu) - (v & 0xffu)], 1u);
   }
   memoryBarrierShared();
   barrier();
   if (gl_LocalInvocationID.x == 0u) {
-    uint seen = 0u;
-    uint median = 0u;
+    uint Seen = 0u;
+    uint Median = 0u;
     for (uint b = 0u; b < 256u; ++b) {
-      seen += histogram[b];
-      if (2u * seen >= sampled) {
-        median = b;
+      Seen += g_Histogram[b];
+      if (2u * Seen >= Sampled) {
+        Median = b;
         break;
       }
     }
-    contrast_floor[0] = min(255u, max(pc.min_white_black_diff, (median * pc.scale_tenths + 9u) / 10u));
+    ContrastFloor[0] = min(255u, max(Pc.MinWhiteBlackDiff, (Median * Pc.ScaleTenths + 9u) / 10u));
   }
 }

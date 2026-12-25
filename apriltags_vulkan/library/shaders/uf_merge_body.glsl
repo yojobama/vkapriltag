@@ -1,35 +1,25 @@
-// Shared body for uf_merge.comp / uf_merge_u8.comp; the wrapper declares Thresholded and
-// THRESHOLDED_AT(i). Parent is uint32 in both.
-//
-// One hooking pass of parallel union-find over 4-connected same-valued neighbours. Only the down
-// edge is considered, as uf_init.comp has already joined horizontal runs. Ambiguous (127)
-// pixels never merge. A union is performed only at the leftmost column of each run overlap
-// (x == 0, or the left or below-left pixel differs). Run repeatedly, alternating with
-// uf_compress.comp, until changed_flag stays 0; it is set only when a union joined two distinct
-// components. Dispatched 2D with a one-row-tall workgroup so x is available without a divide.
+// Shared body for uf_merge.comp / uf_merge_u8.comp; the wrapper declares Thresholded and THRESHOLDED_AT(i).
+// Run alternately with uf_compress.comp until ChangedFlag stays 0.
 layout(local_size_x_id = 0, local_size_x = 256) in;
 
-layout(std430, binding = 0) buffer Parent { uint parent[]; };
-layout(std430, binding = 2) buffer Changed { uint changed_flag; };
+layout(std430, binding = 0) buffer ParentBlock { uint Parent[]; };
+layout(std430, binding = 2) buffer ChangedBlock { uint ChangedFlag; };
 
 layout(push_constant) uniform PushConstants {
-  uint width;
-  uint height;
-  // Non-zero: rows are merged in bands of band_mask + 1 (a power of two); phase 0 joins the rows
+  uint Width;
+  uint Height;
+  // Non-zero: rows are merged in bands of BandMask + 1 (a power of two); phase 0 joins the rows
   // inside each band, phase 1 only the rows across band boundaries.
-  uint band_mask;
-  uint band_phase;
-} pc;
+  uint BandMask;
+  uint BandPhase;
+} Pc;
 
-shared uint wg_changed;
+shared uint g_WgChanged;
 
 #include "union_find.glsl"
 
-// How the per-pixel "merged" result becomes the global changed_flag write.
-//   0 = shared-memory aggregation: one atomicOr per workgroup.
-//   1 = read-guarded global atomicOr per pixel, with no shared memory or barriers.
-//   2 = not written, for frames that never read the flag.
-// Set by GpuDetector::CreatePipelines from ctx_.caps().unified_memory.
+// How the per-pixel Merged result reaches ChangedFlag (set from the caps' unified_memory): 0 one atomicOr per
+// workgroup, 1 read-guarded atomicOr per pixel without shared memory, 2 not written.
 layout(constant_id = 3) const uint kMergeFlagMode = 0u;
 // Non-zero: workgroups are dispatched over the listed cells, four (one per row) of 64 pixels each
 // (cell_list.glsl).
@@ -38,82 +28,84 @@ layout(constant_id = 4) const uint kSparse = 0u;
 #define CELL_LIST_BINDING 3
 #include "cell_list.glsl"
 
+// One hooking pass of union-find over 4-connected equal neighbours, down edges only, at the leftmost column of
+// each run overlap. Reads Thresholded, updates Parent[] and sets ChangedFlag if components were joined.
 void main() {
   uint x = gl_GlobalInvocationID.x;
   uint y = gl_GlobalInvocationID.y;
-  if (pc.band_mask != 0u) {
+  if (Pc.BandMask != 0u) {
     // A row outside this phase is moved past the last row, so the bounds test below skips it.
-    if (pc.band_phase == 0u) {
-      if (((y + 1u) & pc.band_mask) == 0u) y = pc.height;
+    if (Pc.BandPhase == 0u) {
+      if (((y + 1u) & Pc.BandMask) == 0u) y = Pc.Height;
     } else {
-      y = y * (pc.band_mask + 1u) + pc.band_mask;
+      y = y * (Pc.BandMask + 1u) + Pc.BandMask;
     }
   }
 
   if (kSparse != 0u) {
-    uint x_first;
-    CellOfGroup(gl_WorkGroupID.x, pc.width, x_first, y);
-    if (y >= pc.height) return;
+    uint XFirst;
+    CellOfGroup(gl_WorkGroupID.x, Pc.Width, XFirst, y);
+    if (y >= Pc.Height) return;
 #ifdef THRESHOLDED_WORD
-    x = x_first / 4u + gl_LocalInvocationID.x;
+    x = XFirst / 4u + gl_LocalInvocationID.x;
 #else
-    x = x_first + gl_LocalInvocationID.x;
+    x = XFirst + gl_LocalInvocationID.x;
 #endif
   }
 
   if (kMergeFlagMode == 0u) {
     // Every invocation must reach both barriers, so the tests below select work rather than
     // returning early.
-    if (gl_LocalInvocationID.x == 0u) wg_changed = 0u;
+    if (gl_LocalInvocationID.x == 0u) g_WgChanged = 0u;
     memoryBarrierShared();
     barrier();
   }
 
-  bool merged = false;
+  bool Merged = false;
 #ifdef THRESHOLDED_WORD
   // Each thread covers 4 pixels of the row, read as one word per row; the width is a multiple of 4.
   uint x0 = x * 4u;
-  if (x0 < pc.width && y + 1u < pc.height) {
-    uint i0 = y * pc.width + x0;
-    uint top = THRESHOLDED_WORD(i0 >> 2u);
-    uint bottom = THRESHOLDED_WORD((i0 + pc.width) >> 2u);
+  if (x0 < Pc.Width && y + 1u < Pc.Height) {
+    uint i0 = y * Pc.Width + x0;
+    uint Top = THRESHOLDED_WORD(i0 >> 2u);
+    uint Bottom = THRESHOLDED_WORD((i0 + Pc.Width) >> 2u);
     for (uint k = 0u; k < 4u; ++k) {
-      uint v = (top >> (8u * k)) & 0xFFu;
-      if (v == 127u || ((bottom >> (8u * k)) & 0xFFu) != v) continue;
+      uint v = (Top >> (8u * k)) & 0xFFu;
+      if (v == 127u || ((Bottom >> (8u * k)) & 0xFFu) != v) continue;
       uint i = i0 + k;
-      bool overlap_start;
+      bool OverlapStart;
       if (k > 0u) {
-        overlap_start = ((top >> (8u * k - 8u)) & 0xFFu) != v ||
-                        ((bottom >> (8u * k - 8u)) & 0xFFu) != v;
+        OverlapStart = ((Top >> (8u * k - 8u)) & 0xFFu) != v ||
+                        ((Bottom >> (8u * k - 8u)) & 0xFFu) != v;
       } else {
-        overlap_start = (x0 == 0u) || (THRESHOLDED_AT(i - 1u) != v) ||
-                        (THRESHOLDED_AT(i - 1u + pc.width) != v);
+        OverlapStart = (x0 == 0u) || (THRESHOLDED_AT(i - 1u) != v) ||
+                        (THRESHOLDED_AT(i - 1u + Pc.Width) != v);
       }
-      if (overlap_start && doUnion(i, i + pc.width)) merged = true;
+      if (OverlapStart && DoUnion(i, i + Pc.Width)) Merged = true;
     }
   }
 #else
-  if (x < pc.width && y + 1u < pc.height) {
-    uint i = y * pc.width + x;
+  if (x < Pc.Width && y + 1u < Pc.Height) {
+    uint i = y * Pc.Width + x;
     uint v = THRESHOLDED_AT(i);
-    if (v != 127u && THRESHOLDED_AT(i + pc.width) == v) {
+    if (v != 127u && THRESHOLDED_AT(i + Pc.Width) == v) {
       // Leftmost column of this run overlap?
-      bool overlap_start = (x == 0u) || (THRESHOLDED_AT(i - 1u) != v) ||
-                           (THRESHOLDED_AT(i - 1u + pc.width) != v);
-      if (overlap_start && doUnion(i, i + pc.width)) merged = true;
+      bool OverlapStart = (x == 0u) || (THRESHOLDED_AT(i - 1u) != v) ||
+                           (THRESHOLDED_AT(i - 1u + Pc.Width) != v);
+      if (OverlapStart && DoUnion(i, i + Pc.Width)) Merged = true;
     }
   }
 #endif
 
   if (kMergeFlagMode == 0u) {
-    if (merged) atomicOr(wg_changed, 1u);
+    if (Merged) atomicOr(g_WgChanged, 1u);
     memoryBarrierShared();
     barrier();
 
-    if (gl_LocalInvocationID.x == 0u && wg_changed != 0u) {
-      atomicOr(changed_flag, 1u);
+    if (gl_LocalInvocationID.x == 0u && g_WgChanged != 0u) {
+      atomicOr(ChangedFlag, 1u);
     }
-  } else if (kMergeFlagMode == 1u && merged && changed_flag == 0u) {
-    atomicOr(changed_flag, 1u);
+  } else if (kMergeFlagMode == 1u && Merged && ChangedFlag == 0u) {
+    atomicOr(ChangedFlag, 1u);
   }
 }

@@ -1,44 +1,44 @@
 #version 450
-// Points each run piece at the run it continues to the left, else at the first run it touches in the row above
-// inside the cell, else at itself; blob_size takes its length, capped at min_blob_pixels.
 #extension GL_GOOGLE_include_directive : require
 
-layout(std430, binding = 0) writeonly buffer Parent { uint parent[]; };
-layout(std430, binding = 2) writeonly buffer BlobSize { uint blob_size[]; };
+layout(std430, binding = 0) writeonly buffer ParentBlock { uint Parent[]; };
+layout(std430, binding = 2) writeonly buffer BlobSizeBlock { uint BlobSize[]; };
 layout(push_constant) uniform PushConstants {
-  uint width;
-  uint height;
-  // Must equal blob_diff_runs.comp's min_blob_pixels.
-  uint min_blob_pixels;
-} pc;
+  uint Width;
+  uint Height;
+  // Must equal blob_diff_runs.comp's MinBlobPixels.
+  uint MinBlobPixels;
+} Pc;
 #define MASK_BINDING 1
 #define CELL_LIST_BINDING 3
 #include "bit_runs.glsl"
 
+// Points each run piece in Parent[] at the run it continues to the left, else at the first run it touches above
+// inside the cell, else at itself; BlobSize[] takes its length, capped at MinBlobPixels. Reads Masks[].
 void main() {
-  uint x0, y, place;
-  if (!ThreadWord(x0, y, place)) return;
-  uint word = y * MaskWords() + x0 / 16u;
-  uint planes = Planes(masks[word]);
-  if (planes == 0u) return;
-  uint left = x0 > 0u ? Planes(masks[word - 1u]) : 0u;
-  uint above = (y & 3u) != 0u ? Planes(masks[word - MaskWords()]) : 0u;
-  uint run_starts = RunStarts(planes);
-  uint left_starts = RunStarts(left);
-  uint above_starts = RunStarts(above);
-  for (uint todo = Starts(planes) & Share(); todo != 0u; todo &= todo - 1u) {
-    uint bit = LowestBit(todo);
-    uint run = RunFrom(planes, bit) & (bit > 0xFFFFu ? 0xFFFF0000u : 0xFFFFu);
-    uint position = Position(run_starts, Pixel(bit));
-    uint entry = Entry(place, position);
-    blob_size[entry] = min(uint(bitCount(run)), pc.min_blob_pixels);
-    uint link = place * 16u + position;
-    if ((bit == 1u || bit == 0x10000u) && (left & (bit << 15u)) != 0u) {
-      link = LeftPlace(place) * 16u + Position(left_starts, 0x8000u);
+  uint x0, y, Place;
+  if (!ThreadWord(x0, y, Place)) return;
+  uint Word = y * MaskWords() + x0 / 16u;
+  uint WordPlanes = Planes(Masks[Word]);
+  if (WordPlanes == 0u) return;
+  uint Left = x0 > 0u ? Planes(Masks[Word - 1u]) : 0u;
+  uint Above = (y & 3u) != 0u ? Planes(Masks[Word - MaskWords()]) : 0u;
+  uint WordStarts = RunStarts(WordPlanes);
+  uint LeftStarts = RunStarts(Left);
+  uint AboveStarts = RunStarts(Above);
+  for (uint Todo = Starts(WordPlanes) & Share(); Todo != 0u; Todo &= Todo - 1u) {
+    uint Bit = LowestBit(Todo);
+    uint Run = RunFrom(WordPlanes, Bit) & (Bit > 0xFFFFu ? 0xFFFF0000u : 0xFFFFu);
+    uint RunPosition = Position(WordStarts, Pixel(Bit));
+    uint RunEntry = Entry(Place, RunPosition);
+    BlobSize[RunEntry] = min(uint(bitCount(Run)), Pc.MinBlobPixels);
+    uint Link = Place * 16u + RunPosition;
+    if ((Bit == 1u || Bit == 0x10000u) && (Left & (Bit << 15u)) != 0u) {
+      Link = LeftPlace(Place) * 16u + Position(LeftStarts, 0x8000u);
     } else {
-      uint touching = above & run;
-      if (touching != 0u) link = (place - 4u) * 16u + Position(above_starts, Pixel(LowestBit(touching)));
+      uint Touching = Above & Run;
+      if (Touching != 0u) Link = (Place - 4u) * 16u + Position(AboveStarts, Pixel(LowestBit(Touching)));
     }
-    parent[entry] = link;
+    Parent[RunEntry] = Link;
   }
 }
