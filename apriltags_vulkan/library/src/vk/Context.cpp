@@ -7,8 +7,6 @@
 #include "vkapriltag/common/Options.h"
 
 #include <algorithm>
-#include <cerrno>
-#include <climits>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -21,10 +19,12 @@
 #define SHADER_DIR "shaders"
 #endif
 
-namespace apriltag_vulkan::vk {
+namespace vkat::vk {
 
 namespace {
 
+// Returns the name of a result code, or "VK_ERROR_<other>" for one not listed.
+// r: the result code.
 const char *VkResultName(VkResult r) {
   switch (r) {
     case VK_SUCCESS: return "VK_SUCCESS";
@@ -46,6 +46,8 @@ const char *VkResultName(VkResult r) {
   }
 }
 
+// Returns a readable name for a device type.
+// t: the device type.
 const char *DeviceTypeName(VkPhysicalDeviceType t) {
   switch (t) {
     case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return "integrated GPU";
@@ -56,82 +58,89 @@ const char *DeviceTypeName(VkPhysicalDeviceType t) {
   }
 }
 
-// True when `physical_device` lists `extension_name` among its device extensions (extensions must
-// be requested at vkCreateDevice even if promoted to core in a later version).
-bool DeviceHasExtension(VkPhysicalDevice physical_device, const char *extension_name) {
-  uint32_t count = 0;
-  vkEnumerateDeviceExtensionProperties(physical_device, nullptr, &count, nullptr);
-  std::vector<VkExtensionProperties> extensions(count);
-  vkEnumerateDeviceExtensionProperties(physical_device, nullptr, &count, extensions.data());
-  for (const auto &ext : extensions) {
-    if (std::strcmp(ext.extensionName, extension_name) == 0) return true;
+// Returns true if the device lists an extension (extensions must be requested at vkCreateDevice even if promoted to
+// core in a later version).
+// PhysicalDevice: the device.
+// pExtensionName: the extension's name.
+bool DeviceHasExtension(VkPhysicalDevice PhysicalDevice, const char *pExtensionName) {
+  uint32_t Count = 0;
+  vkEnumerateDeviceExtensionProperties(PhysicalDevice, nullptr, &Count, nullptr);
+  std::vector<VkExtensionProperties> Extensions(Count);
+  vkEnumerateDeviceExtensionProperties(PhysicalDevice, nullptr, &Count, Extensions.data());
+  for (const auto &Ext : Extensions) {
+    if (std::strcmp(Ext.extensionName, pExtensionName) == 0) return true;
   }
   return false;
 }
 
-// Whether the device exposes VK_KHR_8bit_storage with storageBuffer8BitAccess and VK_KHR_shader_float16_int8 with
+// Returns true if the device has VK_KHR_8bit_storage with storageBuffer8BitAccess and VK_KHR_shader_float16_int8 with
 // shaderInt8; the _u8 shaders use both.
-bool Supports8BitStorage(VkPhysicalDevice physical_device) {
-  if (!DeviceHasExtension(physical_device, "VK_KHR_8bit_storage") ||
-      !DeviceHasExtension(physical_device, "VK_KHR_shader_float16_int8")) {
+// PhysicalDevice: the device.
+bool Supports8BitStorage(VkPhysicalDevice PhysicalDevice) {
+  if (!DeviceHasExtension(PhysicalDevice, "VK_KHR_8bit_storage") ||
+      !DeviceHasExtension(PhysicalDevice, "VK_KHR_shader_float16_int8")) {
     return false;
   }
 
-  VkPhysicalDeviceShaderFloat16Int8FeaturesKHR int8{};
-  int8.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR;
+  VkPhysicalDeviceShaderFloat16Int8FeaturesKHR Int8{};
+  Int8.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR;
 
-  VkPhysicalDevice8BitStorageFeaturesKHR storage8bit{};
-  storage8bit.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES_KHR;
-  storage8bit.pNext = &int8;
+  VkPhysicalDevice8BitStorageFeaturesKHR Storage8bit{};
+  Storage8bit.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES_KHR;
+  Storage8bit.pNext = &Int8;
 
-  VkPhysicalDeviceFeatures2 features2{};
-  features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-  features2.pNext = &storage8bit;
+  VkPhysicalDeviceFeatures2 Features2{};
+  Features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+  Features2.pNext = &Storage8bit;
 
-  vkGetPhysicalDeviceFeatures2(physical_device, &features2);
-  return storage8bit.storageBuffer8BitAccess == VK_TRUE && int8.shaderInt8 == VK_TRUE;
+  vkGetPhysicalDeviceFeatures2(PhysicalDevice, &Features2);
+  return Storage8bit.storageBuffer8BitAccess == VK_TRUE && Int8.shaderInt8 == VK_TRUE;
 }
 
-// Whether the device supports 64-bit atomics on storage buffers: the extension,
-// shaderBufferInt64Atomics and the core shaderInt64 feature.
-bool SupportsInt64Atomics(VkPhysicalDevice physical_device) {
-  if (!DeviceHasExtension(physical_device, "VK_KHR_shader_atomic_int64")) return false;
+// Returns true if the device supports 64-bit atomics on storage buffers: the extension, shaderBufferInt64Atomics and
+// the core shaderInt64 feature.
+// PhysicalDevice: the device.
+bool SupportsInt64Atomics(VkPhysicalDevice PhysicalDevice) {
+  if (!DeviceHasExtension(PhysicalDevice, "VK_KHR_shader_atomic_int64")) return false;
 
-  VkPhysicalDeviceShaderAtomicInt64FeaturesKHR atomic64{};
-  atomic64.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_INT64_FEATURES_KHR;
+  VkPhysicalDeviceShaderAtomicInt64FeaturesKHR Atomic64{};
+  Atomic64.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_INT64_FEATURES_KHR;
 
-  VkPhysicalDeviceFeatures2 features2{};
-  features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-  features2.pNext = &atomic64;
+  VkPhysicalDeviceFeatures2 Features2{};
+  Features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+  Features2.pNext = &Atomic64;
 
-  vkGetPhysicalDeviceFeatures2(physical_device, &features2);
-  return atomic64.shaderBufferInt64Atomics == VK_TRUE &&
-         features2.features.shaderInt64 == VK_TRUE;
+  vkGetPhysicalDeviceFeatures2(PhysicalDevice, &Features2);
+  return Atomic64.shaderBufferInt64Atomics == VK_TRUE &&
+         Features2.features.shaderInt64 == VK_TRUE;
 }
 
-// Queries VK_EXT_conditional_rendering and its conditionalRendering feature.
-bool SupportsConditionalRendering(VkPhysicalDevice physical_device) {
-  if (!DeviceHasExtension(physical_device, "VK_EXT_conditional_rendering")) return false;
+// Returns true if the device has VK_EXT_conditional_rendering and its conditionalRendering feature.
+// PhysicalDevice: the device.
+bool SupportsConditionalRendering(VkPhysicalDevice PhysicalDevice) {
+  if (!DeviceHasExtension(PhysicalDevice, "VK_EXT_conditional_rendering")) return false;
 
-  VkPhysicalDeviceConditionalRenderingFeaturesEXT conditional{};
-  conditional.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT;
+  VkPhysicalDeviceConditionalRenderingFeaturesEXT Conditional{};
+  Conditional.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT;
 
-  VkPhysicalDeviceFeatures2 features2{};
-  features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-  features2.pNext = &conditional;
+  VkPhysicalDeviceFeatures2 Features2{};
+  Features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+  Features2.pNext = &Conditional;
 
-  vkGetPhysicalDeviceFeatures2(physical_device, &features2);
-  return conditional.conditionalRendering == VK_TRUE;
+  vkGetPhysicalDeviceFeatures2(PhysicalDevice, &Features2);
+  return Conditional.conditionalRendering == VK_TRUE;
 }
 
-// Largest power of two <= v (v >= 1).
+// Returns the largest power of two <= v, or 1 for 0.
+// v: the upper bound.
 uint32_t FloorPow2(uint32_t v) {
   uint32_t r = 1;
   while ((r << 1) != 0 && (r << 1) <= v) r <<= 1;
   return r;
 }
 
-// Devices are ranked so that a software implementation never outranks real hardware.
+// Returns the rank of a device type, higher being better; a software implementation never outranks real hardware.
+// t: the device type.
 int ScoreDeviceType(VkPhysicalDeviceType t) {
   switch (t) {
     case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return 4;
@@ -142,12 +151,14 @@ int ScoreDeviceType(VkPhysicalDeviceType t) {
   }
 }
 
-bool HasComputeQueue(VkPhysicalDevice dev) {
+// Returns true if the device has a compute queue family.
+// Dev: the device.
+bool HasComputeQueue(VkPhysicalDevice Dev) {
   uint32_t n = 0;
-  vkGetPhysicalDeviceQueueFamilyProperties(dev, &n, nullptr);
-  std::vector<VkQueueFamilyProperties> qfs(n);
-  vkGetPhysicalDeviceQueueFamilyProperties(dev, &n, qfs.data());
-  for (const auto &qf : qfs) {
+  vkGetPhysicalDeviceQueueFamilyProperties(Dev, &n, nullptr);
+  std::vector<VkQueueFamilyProperties> Qfs(n);
+  vkGetPhysicalDeviceQueueFamilyProperties(Dev, &n, Qfs.data());
+  for (const auto &qf : Qfs) {
     if (qf.queueFlags & VK_QUEUE_COMPUTE_BIT) return true;
   }
   return false;
@@ -155,157 +166,162 @@ bool HasComputeQueue(VkPhysicalDevice dev) {
 
 }  // namespace
 
-void CheckVk(VkResult result, const char *what) {
-  if (result != VK_SUCCESS) {
-    throw DeviceError(std::string(what) + " failed: " + VkResultName(result) + " (" +
-                             std::to_string(static_cast<int>(result)) + ")");
+void CheckVk(VkResult Result, const char *pWhat) {
+  if (Result != VK_SUCCESS) {
+    throw DeviceError(std::string(pWhat) + " failed: " + VkResultName(Result) + " (" +
+                             std::to_string(static_cast<int>(Result)) + ")");
   }
 }
 
 namespace {
 
-// Embedded shaders have no directory to hash, so PipelineCache gets the build-time corpus digest.
-PipelineCache MakePipelineCache(VkDevice device, VkPhysicalDevice physical_device, bool enabled,
-                                bool verbose) {
+// Returns a pipeline cache keyed by the embedded shaders' digest, or by the files in SHADER_DIR when none are embedded.
+// Device: the logical device.
+// PhysicalDevice: its physical device.
+// Enabled: false gives a null cache.
+// Verbose: prints what happens to the cache to stderr.
+PipelineCache MakePipelineCache(VkDevice Device, VkPhysicalDevice PhysicalDevice, bool Enabled,
+                                bool Verbose) {
   if (HasEmbeddedShaders()) {
-    return PipelineCache(device, physical_device, EmbeddedShaderCorpusHash(), enabled, verbose);
+    return PipelineCache(Device, PhysicalDevice, EmbeddedShaderCorpusHash(), Enabled, Verbose);
   }
-  return PipelineCache(device, physical_device, std::string(SHADER_DIR), enabled, verbose);
+  return PipelineCache(Device, PhysicalDevice, std::string(SHADER_DIR), Enabled, Verbose);
 }
 
 }  // namespace
 
-Context::Context(const ContextOptions &options) { Init(options, nullptr); }
+Context::Context(const ContextOptions &ContextSettings) { Init(ContextSettings, nullptr); }
 
-Context::Context(const std::string &deviceName, const ContextOptions &options) {
-  Init(options, &deviceName);
+Context::Context(const std::string &DeviceName, const ContextOptions &ContextSettings) {
+  Init(ContextSettings, &DeviceName);
 }
 
-void Context::Init(const ContextOptions &options_in, const std::string *device_name) {
+void Context::Init(const ContextOptions &OptionsIn, const std::string *pDeviceName) {
   // Releases whatever was created so far if a later step throws.
   struct Cleanup {
-    Context *self;
+    Context *pSelf;
     ~Cleanup() {
-      if (self != nullptr) self->Destroy();
+      if (pSelf != nullptr) pSelf->Destroy();
     }
-  } cleanup{this};
-  ContextOptions options = options_in;
-  // Environment overrides, so the same binary can be retargeted at runtime.
-  const Options env = Options::FromEnvironment();
-  if (env.Flag("APRILTAG_VK_ALLOW_CPU")) options.allow_cpu_device = true;
-  if (env.Flag("APRILTAG_VK_VALIDATION")) options.enable_validation = true;
-  if (const auto v = env.StrictInt("APRILTAG_VK_DEVICE")) options.device_index = *v;
-  if (const auto v = env.StrictInt("APRILTAG_VK_WG"); v && *v > 0) {
-    options.workgroup_size_override = static_cast<uint32_t>(*v);
+  } Guard{this};
+  ContextOptions ContextSettings = OptionsIn;
+  // Environment variables and overrides, so the same binary can be retargeted at runtime.
+  WarnIgnoredEnvironmentVariables();
+  const Options Env = Options::Current();
+  if (Env.Flag("APRILTAG_VK_ALLOW_CPU")) ContextSettings.AllowCpuDevice = true;
+  if (Env.Flag("APRILTAG_VK_VALIDATION")) ContextSettings.EnableValidation = true;
+  if (const auto v = Env.StrictInt("APRILTAG_VK_DEVICE")) ContextSettings.DeviceIndex = *v;
+  if (const auto v = Env.StrictInt("wg"); v && *v > 0) {
+    ContextSettings.WorkgroupSizeOverride = static_cast<uint32_t>(*v);
   }
-  if (const auto v = env.WxH("APRILTAG_VK_WG2D")) {
-    options.workgroup_size_2d_x = v->first;
-    options.workgroup_size_2d_y = v->second;
+  if (const auto v = Env.WxH("wg2d")) {
+    ContextSettings.WorkgroupSize2dX = v->first;
+    ContextSettings.WorkgroupSize2dY = v->second;
   }
-  if (env.Flag("APRILTAG_VK_FORCE_NO_8BIT")) options.force_no_8bit_storage = true;
-  if (env.Flag("APRILTAG_VK_FORCE_NO_SUBGROUP")) options.force_no_subgroup = true;
-  if (env.Flag("APRILTAG_VK_FORCE_NO_INT64_ATOMIC")) options.force_no_int64_atomics = true;
-  if (env.Flag("APRILTAG_VK_FORCE_NO_CONDITIONAL_RENDERING")) {
-    options.force_no_conditional_rendering = true;
+  if (Env.Flag("force_no_8bit")) ContextSettings.ForceNo8bitStorage = true;
+  if (Env.Flag("force_no_subgroup")) ContextSettings.ForceNoSubgroup = true;
+  if (Env.Flag("force_no_int64_atomic")) ContextSettings.ForceNoInt64Atomics = true;
+  if (Env.Flag("force_no_conditional_rendering")) {
+    ContextSettings.ForceNoConditionalRendering = true;
   }
-  if (const auto v = env.StrictInt("APRILTAG_VK_MAX_INVOCATIONS"); v && *v > 0) {
-    options.max_invocations_override = static_cast<uint32_t>(*v);
+  if (const auto v = Env.StrictInt("max_invocations"); v && *v > 0) {
+    ContextSettings.MaxInvocationsOverride = static_cast<uint32_t>(*v);
   }
-  if (env.Has("APRILTAG_VK_PIPELINE_CACHE") && !env.Flag("APRILTAG_VK_PIPELINE_CACHE")) {
-    options.use_pipeline_cache = false;
+  if (Env.Has("APRILTAG_VK_PIPELINE_CACHE") && !Env.Flag("APRILTAG_VK_PIPELINE_CACHE")) {
+    ContextSettings.UsePipelineCache = false;
   }
 
-  CreateInstance(options);
-  SelectPhysicalDevice(options, device_name);
-  CreateLogicalDevice(options);
-  QueryCaps(options);
-  pipeline_cache_ = MakePipelineCache(device_, physical_device_, options.use_pipeline_cache,
-                                     options.verbose);
+  CreateInstance(ContextSettings);
+  SelectPhysicalDevice(ContextSettings, pDeviceName);
+  CreateLogicalDevice(ContextSettings);
+  QueryCaps(ContextSettings);
+  m_PipelineCache = MakePipelineCache(m_Device, m_PhysicalDevice, ContextSettings.UsePipelineCache,
+                                     ContextSettings.Verbose);
   CreateCommandResources();
 
-  if (options.verbose) {
+  if (ContextSettings.Verbose) {
     std::cerr << DescribeDevice() << std::endl;
   }
-  cleanup.self = nullptr;
+  Guard.pSelf = nullptr;
 }
 
 Context::~Context() { Destroy(); }
 
 void Context::Destroy() {
-  if (device_) {
+  if (m_Device) {
     // Nothing may still be in flight when we start destroying pools.
-    vkDeviceWaitIdle(device_);
+    vkDeviceWaitIdle(m_Device);
     // Must precede vkDestroyDevice; the member's own destructor would run after the device is gone.
-    pipeline_cache_.ReleaseBeforeDeviceDestruction();
-    default_lane_.reset();
-    vkDestroyDevice(device_, nullptr);
-    device_ = VK_NULL_HANDLE;
+    m_PipelineCache.ReleaseBeforeDeviceDestruction();
+    m_pDefaultLane.reset();
+    vkDestroyDevice(m_Device, nullptr);
+    m_Device = VK_NULL_HANDLE;
   }
-  if (instance_) vkDestroyInstance(instance_, nullptr);
-  instance_ = VK_NULL_HANDLE;
+  if (m_Instance) vkDestroyInstance(m_Instance, nullptr);
+  m_Instance = VK_NULL_HANDLE;
 }
 
-void Context::CreateInstance(const ContextOptions &options) {
-  VkApplicationInfo app_info{};
-  app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-  app_info.pApplicationName = "apriltag_vulkan";
+void Context::CreateInstance(const ContextOptions &ContextSettings) {
+  VkApplicationInfo AppInfo{};
+  AppInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+  AppInfo.pApplicationName = "apriltag_vulkan";
   // Nothing uses a 1.2 core entry point, so 1.1 keeps older mobile drivers eligible.
-  app_info.apiVersion = VK_API_VERSION_1_1;
+  AppInfo.apiVersion = VK_API_VERSION_1_1;
 
-  std::vector<const char *> layers;
-  if (options.enable_validation) {
-    uint32_t layer_count = 0;
-    vkEnumerateInstanceLayerProperties(&layer_count, nullptr);
-    std::vector<VkLayerProperties> available(layer_count);
-    vkEnumerateInstanceLayerProperties(&layer_count, available.data());
+  std::vector<const char *> pLayers;
+  if (ContextSettings.EnableValidation) {
+    uint32_t LayerCount = 0;
+    vkEnumerateInstanceLayerProperties(&LayerCount, nullptr);
+    std::vector<VkLayerProperties> Available(LayerCount);
+    vkEnumerateInstanceLayerProperties(&LayerCount, Available.data());
     const char *kValidation = "VK_LAYER_KHRONOS_validation";
-    for (const auto &l : available) {
+    for (const auto &l : Available) {
       if (std::strcmp(l.layerName, kValidation) == 0) {
-        layers.push_back(kValidation);
+        pLayers.push_back(kValidation);
         break;
       }
     }
-    if (layers.empty()) {
+    if (pLayers.empty()) {
       std::cerr << "apriltag_vulkan: APRILTAG_VK_VALIDATION set but "
                    "VK_LAYER_KHRONOS_validation is not installed; continuing without it."
                 << std::endl;
     }
   }
 
-  VkInstanceCreateInfo create_info{};
-  create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-  create_info.pApplicationInfo = &app_info;
-  create_info.enabledLayerCount = static_cast<uint32_t>(layers.size());
-  create_info.ppEnabledLayerNames = layers.empty() ? nullptr : layers.data();
+  VkInstanceCreateInfo CreateInfo{};
+  CreateInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+  CreateInfo.pApplicationInfo = &AppInfo;
+  CreateInfo.enabledLayerCount = static_cast<uint32_t>(pLayers.size());
+  CreateInfo.ppEnabledLayerNames = pLayers.empty() ? nullptr : pLayers.data();
 
-  CheckVk(vkCreateInstance(&create_info, nullptr, &instance_), "vkCreateInstance");
+  CheckVk(vkCreateInstance(&CreateInfo, nullptr, &m_Instance), "vkCreateInstance");
 }
 
-void Context::SelectPhysicalDevice(const ContextOptions &options, const std::string *device_name) {
-  uint32_t count = 0;
-  vkEnumeratePhysicalDevices(instance_, &count, nullptr);
-  if (count == 0) {
+void Context::SelectPhysicalDevice(const ContextOptions &ContextSettings, const std::string *pDeviceName) {
+  uint32_t Count = 0;
+  vkEnumeratePhysicalDevices(m_Instance, &Count, nullptr);
+  if (Count == 0) {
     throw DeviceError(
         "No Vulkan physical devices found. No usable Vulkan driver (ICD) is installed - "
         "check that a *_icd.json for your GPU exists under /usr/share/vulkan/icd.d and that "
         "vulkaninfo --summary lists your device.");
   }
-  std::vector<VkPhysicalDevice> devices(count);
-  vkEnumeratePhysicalDevices(instance_, &count, devices.data());
+  std::vector<VkPhysicalDevice> pDevices(Count);
+  vkEnumeratePhysicalDevices(m_Instance, &Count, pDevices.data());
 
   // Gather properties once, for both selection and the diagnostic message.
-  std::vector<VkPhysicalDeviceProperties> props(count);
-  for (uint32_t i = 0; i < count; ++i) {
-    vkGetPhysicalDeviceProperties(devices[i], &props[i]);
+  std::vector<VkPhysicalDeviceProperties> Props(Count);
+  for (uint32_t i = 0; i < Count; ++i) {
+    vkGetPhysicalDeviceProperties(pDevices[i], &Props[i]);
   }
 
-  auto describe_all = [&]() {
+  auto DescribeAll = [&]() {
     std::ostringstream os;
-    for (uint32_t i = 0; i < count; ++i) {
-      os << "\n  [" << i << "] " << props[i].deviceName << " ("
-         << DeviceTypeName(props[i].deviceType) << ", Vulkan "
-         << VK_API_VERSION_MAJOR(props[i].apiVersion) << "."
-         << VK_API_VERSION_MINOR(props[i].apiVersion) << ")";
+    for (uint32_t i = 0; i < Count; ++i) {
+      os << "\n  [" << i << "] " << Props[i].deviceName << " ("
+         << DeviceTypeName(Props[i].deviceType) << ", Vulkan "
+         << VK_API_VERSION_MAJOR(Props[i].apiVersion) << "."
+         << VK_API_VERSION_MINOR(Props[i].apiVersion) << ")";
     }
     return os.str();
   };
@@ -313,59 +329,59 @@ void Context::SelectPhysicalDevice(const ContextOptions &options, const std::str
   // Why device i cannot be used, or nullptr if it can.
   static constexpr const char *kCpuRefused =
       "is a CPU implementation (set APRILTAG_VK_ALLOW_CPU=1 to allow it)";
-  auto unusable = [&](uint32_t i) -> const char * {
-    if (!HasComputeQueue(devices[i])) return "has no compute queue family";
-    if (props[i].apiVersion < VK_API_VERSION_1_1) return "supports only Vulkan 1.0";
-    if (props[i].deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU && !options.allow_cpu_device) {
+  auto Unusable = [&](uint32_t i) -> const char * {
+    if (!HasComputeQueue(pDevices[i])) return "has no compute queue family";
+    if (Props[i].apiVersion < VK_API_VERSION_1_1) return "supports only Vulkan 1.0";
+    if (Props[i].deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU && !ContextSettings.AllowCpuDevice) {
       return kCpuRefused;
     }
     return nullptr;
   };
-  auto use_requested = [&](uint32_t i) {
-    if (const char *why = unusable(i)) {
-      throw DeviceError(std::string("Requested device '") + props[i].deviceName + "' " +
-                               why + "; devices are:" + describe_all());
+  auto UseRequested = [&](uint32_t i) {
+    if (const char *pWhy = Unusable(i)) {
+      throw DeviceError(std::string("Requested device '") + Props[i].deviceName + "' " +
+                               pWhy + "; devices are:" + DescribeAll());
     }
-    physical_device_ = devices[i];
+    m_PhysicalDevice = pDevices[i];
   };
 
   // An explicit index wins, then a name; either still has to be usable.
-  if (options.device_index >= 0) {
-    if (static_cast<uint32_t>(options.device_index) >= count) {
-      throw std::invalid_argument("device index " + std::to_string(options.device_index) +
-                               " is out of range; devices are:" + describe_all());
+  if (ContextSettings.DeviceIndex >= 0) {
+    if (static_cast<uint32_t>(ContextSettings.DeviceIndex) >= Count) {
+      throw std::invalid_argument("device index " + std::to_string(ContextSettings.DeviceIndex) +
+                               " is out of range; devices are:" + DescribeAll());
     }
-    use_requested(static_cast<uint32_t>(options.device_index));
+    UseRequested(static_cast<uint32_t>(ContextSettings.DeviceIndex));
     return;
   }
-  if (device_name != nullptr) {
-    for (uint32_t i = 0; i < count; ++i) {
-      if (*device_name == props[i].deviceName) {
-        use_requested(i);
+  if (pDeviceName != nullptr) {
+    for (uint32_t i = 0; i < Count; ++i) {
+      if (*pDeviceName == Props[i].deviceName) {
+        UseRequested(i);
         return;
       }
     }
-    throw DeviceError("No Vulkan device named '" + *device_name + "'; devices are:" +
-                             describe_all());
+    throw DeviceError("No Vulkan device named '" + *pDeviceName + "'; devices are:" +
+                             DescribeAll());
   }
 
-  int best_score = -1;
-  bool saw_cpu_only_candidate = false;
-  for (uint32_t i = 0; i < count; ++i) {
-    if (const char *why = unusable(i)) {
-      if (why == kCpuRefused) saw_cpu_only_candidate = true;
+  int BestScore = -1;
+  bool SawCpuOnlyCandidate = false;
+  for (uint32_t i = 0; i < Count; ++i) {
+    if (const char *pWhy = Unusable(i)) {
+      if (pWhy == kCpuRefused) SawCpuOnlyCandidate = true;
       continue;
     }
 
-    int score = ScoreDeviceType(props[i].deviceType);
-    if (score > best_score) {
-      best_score = score;
-      physical_device_ = devices[i];
+    int Score = ScoreDeviceType(Props[i].deviceType);
+    if (Score > BestScore) {
+      BestScore = Score;
+      m_PhysicalDevice = pDevices[i];
     }
   }
 
-  if (physical_device_ == VK_NULL_HANDLE) {
-    if (saw_cpu_only_candidate) {
+  if (m_PhysicalDevice == VK_NULL_HANDLE) {
+    if (SawCpuOnlyCandidate) {
       // Say exactly what happened and how to proceed.
       throw DeviceError(
           "The only Vulkan device available is a CPU/software implementation (e.g. Mesa "
@@ -377,902 +393,874 @@ void Context::SelectPhysicalDevice(const ContextOptions &options, const std::str
           "'vulkaninfo --summary'.\n"
           "  * To benchmark or test on the CPU anyway: set APRILTAG_VK_ALLOW_CPU=1.\n"
           "Devices seen:" +
-          describe_all());
+          DescribeAll());
     }
     throw DeviceError("No Vulkan 1.1+ device with a compute queue found. Devices seen:" +
-                             describe_all());
+                             DescribeAll());
   }
 }
 
-void Context::CreateLogicalDevice(const ContextOptions &options) {
-  uint32_t qf_count = 0;
-  vkGetPhysicalDeviceQueueFamilyProperties(physical_device_, &qf_count, nullptr);
-  std::vector<VkQueueFamilyProperties> qfs(qf_count);
-  vkGetPhysicalDeviceQueueFamilyProperties(physical_device_, &qf_count, qfs.data());
+void Context::CreateLogicalDevice(const ContextOptions &ContextSettings) {
+  uint32_t QfCount = 0;
+  vkGetPhysicalDeviceQueueFamilyProperties(m_PhysicalDevice, &QfCount, nullptr);
+  std::vector<VkQueueFamilyProperties> Qfs(QfCount);
+  vkGetPhysicalDeviceQueueFamilyProperties(m_PhysicalDevice, &QfCount, Qfs.data());
 
   // A COMPUTE-capable family implicitly supports transfer, which is all that is needed.
-  queue_family_ = UINT32_MAX;
-  if (options.queue_family >= 0) {
-    const uint32_t requested = static_cast<uint32_t>(options.queue_family);
-    if (requested >= qf_count || !(qfs[requested].queueFlags & VK_QUEUE_COMPUTE_BIT)) {
-      throw DeviceError("Requested queue family " + std::to_string(requested) +
+  m_QueueFamily = UINT32_MAX;
+  if (ContextSettings.QueueFamily >= 0) {
+    const uint32_t Requested = static_cast<uint32_t>(ContextSettings.QueueFamily);
+    if (Requested >= QfCount || !(Qfs[Requested].queueFlags & VK_QUEUE_COMPUTE_BIT)) {
+      throw DeviceError("Requested queue family " + std::to_string(Requested) +
                                " does not support compute");
     }
-    queue_family_ = requested;
+    m_QueueFamily = Requested;
   }
-  for (uint32_t i = 0; i < qf_count && queue_family_ == UINT32_MAX; ++i) {
-    if (qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) queue_family_ = i;
+  for (uint32_t i = 0; i < QfCount && m_QueueFamily == UINT32_MAX; ++i) {
+    if (Qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) m_QueueFamily = i;
   }
-  if (queue_family_ == UINT32_MAX) {
+  if (m_QueueFamily == UINT32_MAX) {
     throw DeviceError("No compute queue family found");
   }
 
-  std::vector<uint32_t> families{queue_family_};
-  if (options.use_secondary_compute_family || options.expected_streams > 1) {
-    for (uint32_t i = 0; i < qf_count; ++i) {
-      if (i != queue_family_ && (qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT)) {
-        families.push_back(i);
+  std::vector<uint32_t> Families{m_QueueFamily};
+  if (ContextSettings.UseSecondaryComputeFamily || ContextSettings.ExpectedStreams > 1) {
+    for (uint32_t i = 0; i < QfCount; ++i) {
+      if (i != m_QueueFamily && (Qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT)) {
+        Families.push_back(i);
         break;
       }
     }
   }
   // One queue per expected stream when a second family exists; otherwise one shared queue.
-  spread_streams_ = options.expected_streams > 1 && families.size() > 1;
-  const uint32_t per_stream_queues =
-      spread_streams_ ? (options.expected_streams + static_cast<uint32_t>(families.size()) - 1) /
-                            static_cast<uint32_t>(families.size())
+  m_SpreadStreams = ContextSettings.ExpectedStreams > 1 && Families.size() > 1;
+  const uint32_t PerStreamQueues =
+      m_SpreadStreams ? (ContextSettings.ExpectedStreams + static_cast<uint32_t>(Families.size()) - 1) /
+                            static_cast<uint32_t>(Families.size())
                       : 1u;
-  const uint32_t wanted_queues = std::max({1u, options.queues_per_family, per_stream_queues});
-  std::vector<uint32_t> queue_counts;
-  for (uint32_t f : families) queue_counts.push_back(std::min(wanted_queues, qfs[f].queueCount));
-  uint32_t transfer_family = UINT32_MAX, transfer_count = 0;
-  if (options.use_transfer_family) {
-    for (uint32_t i = 0; i < qf_count; ++i) {
-      const VkQueueFlags f = qfs[i].queueFlags;
+  const uint32_t WantedQueues = std::max({1u, ContextSettings.QueuesPerFamily, PerStreamQueues});
+  std::vector<uint32_t> QueueCounts;
+  for (uint32_t f : Families) QueueCounts.push_back(std::min(WantedQueues, Qfs[f].queueCount));
+  uint32_t TransferFamily = UINT32_MAX, TransferCount = 0;
+  if (ContextSettings.UseTransferFamily) {
+    for (uint32_t i = 0; i < QfCount; ++i) {
+      const VkQueueFlags f = Qfs[i].queueFlags;
       if ((f & VK_QUEUE_TRANSFER_BIT) && !(f & (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT))) {
-        transfer_family = i;
-        transfer_count = std::min(wanted_queues, qfs[i].queueCount);
+        TransferFamily = i;
+        TransferCount = std::min(WantedQueues, Qfs[i].queueCount);
         break;
       }
     }
   }
-  const uint32_t max_queues =
-      std::max(*std::max_element(queue_counts.begin(), queue_counts.end()), transfer_count);
-  const std::vector<float> priorities(max_queues, 1.0f);
-  std::vector<uint32_t> all_families = families;
-  std::vector<uint32_t> all_counts = queue_counts;
-  if (transfer_family != UINT32_MAX) {
-    all_families.push_back(transfer_family);
-    all_counts.push_back(transfer_count);
+  const uint32_t MaxQueues =
+      std::max(*std::max_element(QueueCounts.begin(), QueueCounts.end()), TransferCount);
+  const std::vector<float> Priorities(MaxQueues, 1.0f);
+  std::vector<uint32_t> AllFamilies = Families;
+  std::vector<uint32_t> AllCounts = QueueCounts;
+  if (TransferFamily != UINT32_MAX) {
+    AllFamilies.push_back(TransferFamily);
+    AllCounts.push_back(TransferCount);
   }
-  queue_families_ = all_families;
-  std::vector<VkDeviceQueueCreateInfo> queue_infos(all_families.size());
-  for (size_t k = 0; k < all_families.size(); ++k) {
-    queue_infos[k] = {};
-    queue_infos[k].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-    queue_infos[k].queueFamilyIndex = all_families[k];
-    queue_infos[k].queueCount = all_counts[k];
-    queue_infos[k].pQueuePriorities = priorities.data();
+  m_QueueFamilies = AllFamilies;
+  std::vector<VkDeviceQueueCreateInfo> QueueInfos(AllFamilies.size());
+  for (size_t k = 0; k < AllFamilies.size(); ++k) {
+    QueueInfos[k] = {};
+    QueueInfos[k].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+    QueueInfos[k].queueFamilyIndex = AllFamilies[k];
+    QueueInfos[k].queueCount = AllCounts[k];
+    QueueInfos[k].pQueuePriorities = Priorities.data();
   }
 
   // Shaders target core Vulkan 1.1 compute with no optional features, except the optional
-  // 8-bit-storage variants selected via caps().has_8bit_storage.
-  supports_8bit_storage_ = !options.force_no_8bit_storage && Supports8BitStorage(physical_device_);
+  // 8-bit-storage variants selected via GetCaps().Has8bitStorage.
+  m_Supports8bitStorage = !ContextSettings.ForceNo8bitStorage && Supports8BitStorage(m_PhysicalDevice);
 
   // Optional feature with a shader variant behind it; see reduce_extents_hash_atomic64_x4.comp.
-  supports_int64_atomics_ =
-      !options.force_no_int64_atomics && SupportsInt64Atomics(physical_device_);
+  m_SupportsInt64Atomics =
+      !ContextSettings.ForceNoInt64Atomics && SupportsInt64Atomics(m_PhysicalDevice);
 
   // Enabled when supported and not forced off.
-  supports_conditional_rendering_ = !options.force_no_conditional_rendering &&
-                                    SupportsConditionalRendering(physical_device_);
+  m_SupportsConditionalRendering = !ContextSettings.ForceNoConditionalRendering &&
+                                    SupportsConditionalRendering(m_PhysicalDevice);
 
-  supports_external_memory_host_ = DeviceHasExtension(physical_device_, "VK_EXT_external_memory_host");
+  m_SupportsExternalMemoryHost = DeviceHasExtension(m_PhysicalDevice, "VK_EXT_external_memory_host");
 #ifdef VK_AMD_device_coherent_memory
-  supports_device_coherent_memory_ =
-      DeviceHasExtension(physical_device_, "VK_AMD_device_coherent_memory");
-  VkPhysicalDeviceCoherentMemoryFeaturesAMD coherent_memory{};
-  coherent_memory.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COHERENT_MEMORY_FEATURES_AMD;
-  if (supports_device_coherent_memory_) {
-    VkPhysicalDeviceFeatures2 query{};
-    query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    query.pNext = &coherent_memory;
-    vkGetPhysicalDeviceFeatures2(physical_device_, &query);
-    supports_device_coherent_memory_ = coherent_memory.deviceCoherentMemory == VK_TRUE;
+  m_SupportsDeviceCoherentMemory =
+      DeviceHasExtension(m_PhysicalDevice, "VK_AMD_device_coherent_memory");
+  VkPhysicalDeviceCoherentMemoryFeaturesAMD CoherentMemory{};
+  CoherentMemory.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COHERENT_MEMORY_FEATURES_AMD;
+  if (m_SupportsDeviceCoherentMemory) {
+    VkPhysicalDeviceFeatures2 Query{};
+    Query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    Query.pNext = &CoherentMemory;
+    vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &Query);
+    m_SupportsDeviceCoherentMemory = CoherentMemory.deviceCoherentMemory == VK_TRUE;
   }
-  coherent_memory.deviceCoherentMemory = VK_TRUE;
+  CoherentMemory.deviceCoherentMemory = VK_TRUE;
 #else
-  supports_device_coherent_memory_ = false;
+  m_SupportsDeviceCoherentMemory = false;
 #endif
-  supports_dma_buf_ = DeviceHasExtension(physical_device_, "VK_EXT_external_memory_dma_buf") &&
-                      DeviceHasExtension(physical_device_, "VK_KHR_external_memory_fd");
+  m_SupportsDmaBuf = DeviceHasExtension(m_PhysicalDevice, "VK_EXT_external_memory_dma_buf") &&
+                      DeviceHasExtension(m_PhysicalDevice, "VK_KHR_external_memory_fd");
 
-  VkPhysicalDeviceShaderFloat16Int8FeaturesKHR int8{};
-  int8.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR;
-  int8.shaderInt8 = VK_TRUE;
+  VkPhysicalDeviceShaderFloat16Int8FeaturesKHR Int8{};
+  Int8.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR;
+  Int8.shaderInt8 = VK_TRUE;
 
-  VkPhysicalDevice8BitStorageFeaturesKHR storage8bit{};
-  storage8bit.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES_KHR;
-  storage8bit.pNext = &int8;
-  storage8bit.storageBuffer8BitAccess = VK_TRUE;
+  VkPhysicalDevice8BitStorageFeaturesKHR Storage8bit{};
+  Storage8bit.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES_KHR;
+  Storage8bit.pNext = &Int8;
+  Storage8bit.storageBuffer8BitAccess = VK_TRUE;
 
-  VkPhysicalDeviceShaderAtomicInt64FeaturesKHR atomic64{};
-  atomic64.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_INT64_FEATURES_KHR;
-  atomic64.shaderBufferInt64Atomics = VK_TRUE;
+  VkPhysicalDeviceShaderAtomicInt64FeaturesKHR Atomic64{};
+  Atomic64.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_INT64_FEATURES_KHR;
+  Atomic64.shaderBufferInt64Atomics = VK_TRUE;
 
-  VkPhysicalDeviceConditionalRenderingFeaturesEXT conditional{};
-  conditional.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT;
-  conditional.conditionalRendering = VK_TRUE;
+  VkPhysicalDeviceConditionalRenderingFeaturesEXT Conditional{};
+  Conditional.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT;
+  Conditional.conditionalRendering = VK_TRUE;
 
-  supports_integer_dot_product_ =
-      DeviceHasExtension(physical_device_, "VK_KHR_shader_integer_dot_product");
-  VkPhysicalDeviceShaderIntegerDotProductFeaturesKHR dot_product{};
-  dot_product.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES_KHR;
-  if (supports_integer_dot_product_) {
-    VkPhysicalDeviceFeatures2 query{};
-    query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    query.pNext = &dot_product;
-    vkGetPhysicalDeviceFeatures2(physical_device_, &query);
-    supports_integer_dot_product_ = dot_product.shaderIntegerDotProduct == VK_TRUE;
+  m_SupportsIntegerDotProduct =
+      DeviceHasExtension(m_PhysicalDevice, "VK_KHR_shader_integer_dot_product");
+  VkPhysicalDeviceShaderIntegerDotProductFeaturesKHR DotProduct{};
+  DotProduct.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES_KHR;
+  if (m_SupportsIntegerDotProduct) {
+    VkPhysicalDeviceFeatures2 Query{};
+    Query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    Query.pNext = &DotProduct;
+    vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &Query);
+    m_SupportsIntegerDotProduct = DotProduct.shaderIntegerDotProduct == VK_TRUE;
   }
-  dot_product.shaderIntegerDotProduct = VK_TRUE;
+  DotProduct.shaderIntegerDotProduct = VK_TRUE;
 
-  VkPhysicalDeviceFeatures2 features2{};
-  features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-  // features2.features stays zeroed; pEnabledFeatures must be NULL when a
+  VkPhysicalDeviceFeatures2 Features2{};
+  Features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+  // Features2.features stays zeroed; pEnabledFeatures must be NULL when a
   // VkPhysicalDeviceFeatures2 is chained in.
-  if (supports_8bit_storage_) {
-    features2.pNext = &storage8bit;
+  if (m_Supports8bitStorage) {
+    Features2.pNext = &Storage8bit;
   }
-  if (supports_int64_atomics_) {
-    // shaderInt64 is a core feature, so it goes in features2.features, not the pNext chain.
-    features2.features.shaderInt64 = VK_TRUE;
-    atomic64.pNext = features2.pNext;
-    features2.pNext = &atomic64;
+  if (m_SupportsInt64Atomics) {
+    // shaderInt64 is a core feature, so it goes in Features2.features, not the pNext chain.
+    Features2.features.shaderInt64 = VK_TRUE;
+    Atomic64.pNext = Features2.pNext;
+    Features2.pNext = &Atomic64;
   }
-  if (supports_conditional_rendering_) {
-    conditional.pNext = features2.pNext;
-    features2.pNext = &conditional;
+  if (m_SupportsConditionalRendering) {
+    Conditional.pNext = Features2.pNext;
+    Features2.pNext = &Conditional;
   }
 
-  if (supports_integer_dot_product_) {
-    dot_product.pNext = features2.pNext;
-    features2.pNext = &dot_product;
+  if (m_SupportsIntegerDotProduct) {
+    DotProduct.pNext = Features2.pNext;
+    Features2.pNext = &DotProduct;
   }
 
 #ifdef VK_AMD_device_coherent_memory
-  if (supports_device_coherent_memory_) {
-    coherent_memory.pNext = features2.pNext;
-    features2.pNext = &coherent_memory;
+  if (m_SupportsDeviceCoherentMemory) {
+    CoherentMemory.pNext = Features2.pNext;
+    Features2.pNext = &CoherentMemory;
   }
 #endif
 
-  std::vector<const char *> enabled_extensions;
-  if (supports_device_coherent_memory_) {
-    enabled_extensions.push_back("VK_AMD_device_coherent_memory");
+  std::vector<const char *> pEnabledExtensions;
+  if (m_SupportsDeviceCoherentMemory) {
+    pEnabledExtensions.push_back("VK_AMD_device_coherent_memory");
   }
-  if (supports_integer_dot_product_) enabled_extensions.push_back("VK_KHR_shader_integer_dot_product");
-  if (supports_8bit_storage_) {
-    enabled_extensions.push_back("VK_KHR_8bit_storage");
-    enabled_extensions.push_back("VK_KHR_shader_float16_int8");
+  if (m_SupportsIntegerDotProduct) pEnabledExtensions.push_back("VK_KHR_shader_integer_dot_product");
+  if (m_Supports8bitStorage) {
+    pEnabledExtensions.push_back("VK_KHR_8bit_storage");
+    pEnabledExtensions.push_back("VK_KHR_shader_float16_int8");
     // VK_KHR_8bit_storage depends on VK_KHR_storage_buffer_storage_class, which must be named
     // explicitly before Vulkan 1.2.
-    if (DeviceHasExtension(physical_device_, "VK_KHR_storage_buffer_storage_class")) {
-      enabled_extensions.push_back("VK_KHR_storage_buffer_storage_class");
+    if (DeviceHasExtension(m_PhysicalDevice, "VK_KHR_storage_buffer_storage_class")) {
+      pEnabledExtensions.push_back("VK_KHR_storage_buffer_storage_class");
     }
   }
-  if (supports_int64_atomics_) {
-    enabled_extensions.push_back("VK_KHR_shader_atomic_int64");
+  if (m_SupportsInt64Atomics) {
+    pEnabledExtensions.push_back("VK_KHR_shader_atomic_int64");
   }
-  if (supports_conditional_rendering_) {
-    enabled_extensions.push_back("VK_EXT_conditional_rendering");
+  if (m_SupportsConditionalRendering) {
+    pEnabledExtensions.push_back("VK_EXT_conditional_rendering");
   }
-  if (supports_external_memory_host_) {
-    enabled_extensions.push_back("VK_EXT_external_memory_host");
+  if (m_SupportsExternalMemoryHost) {
+    pEnabledExtensions.push_back("VK_EXT_external_memory_host");
   }
-  if (supports_dma_buf_) {
-    enabled_extensions.push_back("VK_KHR_external_memory_fd");
-    enabled_extensions.push_back("VK_EXT_external_memory_dma_buf");
+  if (m_SupportsDmaBuf) {
+    pEnabledExtensions.push_back("VK_KHR_external_memory_fd");
+    pEnabledExtensions.push_back("VK_EXT_external_memory_dma_buf");
   }
 
-  VkDeviceCreateInfo device_info{};
-  device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-  device_info.pNext = &features2;
-  device_info.queueCreateInfoCount = static_cast<uint32_t>(queue_infos.size());
-  device_info.pQueueCreateInfos = queue_infos.data();
-  device_info.pEnabledFeatures = nullptr;
-  device_info.enabledExtensionCount = static_cast<uint32_t>(enabled_extensions.size());
-  device_info.ppEnabledExtensionNames =
-      enabled_extensions.empty() ? nullptr : enabled_extensions.data();
+  VkDeviceCreateInfo DeviceInfo{};
+  DeviceInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+  DeviceInfo.pNext = &Features2;
+  DeviceInfo.queueCreateInfoCount = static_cast<uint32_t>(QueueInfos.size());
+  DeviceInfo.pQueueCreateInfos = QueueInfos.data();
+  DeviceInfo.pEnabledFeatures = nullptr;
+  DeviceInfo.enabledExtensionCount = static_cast<uint32_t>(pEnabledExtensions.size());
+  DeviceInfo.ppEnabledExtensionNames =
+      pEnabledExtensions.empty() ? nullptr : pEnabledExtensions.data();
 
-  CheckVk(vkCreateDevice(physical_device_, &device_info, nullptr, &device_), "vkCreateDevice");
-  for (uint32_t index = 0; index < priorities.size(); ++index) {
-    for (size_t k = 0; k < families.size(); ++k) {
-      if (index >= queue_counts[k]) continue;
-      QueueSlot slot;
-      slot.family = families[k];
-      slot.index = index;
-      vkGetDeviceQueue(device_, slot.family, slot.index, &slot.queue);
-      slot.submit_mutex = std::make_unique<std::mutex>();
-      queues_.push_back(std::move(slot));
+  CheckVk(vkCreateDevice(m_PhysicalDevice, &DeviceInfo, nullptr, &m_Device), "vkCreateDevice");
+  for (uint32_t Index = 0; Index < Priorities.size(); ++Index) {
+    for (size_t k = 0; k < Families.size(); ++k) {
+      if (Index >= QueueCounts[k]) continue;
+      QueueSlot Slot;
+      Slot.Family = Families[k];
+      Slot.Index = Index;
+      vkGetDeviceQueue(m_Device, Slot.Family, Slot.Index, &Slot.Queue);
+      Slot.pSubmitMutex = std::make_unique<std::mutex>();
+      m_Queues.push_back(std::move(Slot));
     }
   }
-  queue_ = queues_.front().queue;
-  if (transfer_family != UINT32_MAX) {
-    for (uint32_t index = 0; index < transfer_count; ++index) {
-      QueueSlot slot;
-      slot.family = transfer_family;
-      slot.index = index;
-      vkGetDeviceQueue(device_, slot.family, slot.index, &slot.queue);
-      slot.submit_mutex = std::make_unique<std::mutex>();
-      transfer_queues_.push_back(std::move(slot));
+  m_Queue = m_Queues.front().Queue;
+  if (TransferFamily != UINT32_MAX) {
+    for (uint32_t Index = 0; Index < TransferCount; ++Index) {
+      QueueSlot Slot;
+      Slot.Family = TransferFamily;
+      Slot.Index = Index;
+      vkGetDeviceQueue(m_Device, Slot.Family, Slot.Index, &Slot.Queue);
+      Slot.pSubmitMutex = std::make_unique<std::mutex>();
+      m_TransferQueues.push_back(std::move(Slot));
     }
   }
 
-  if (supports_external_memory_host_) {
-    get_host_pointer_properties_ = reinterpret_cast<PFN_vkGetMemoryHostPointerPropertiesEXT>(
-        vkGetDeviceProcAddr(device_, "vkGetMemoryHostPointerPropertiesEXT"));
-    if (get_host_pointer_properties_ == nullptr) supports_external_memory_host_ = false;
+  if (m_SupportsExternalMemoryHost) {
+    m_GetHostPointerProperties = reinterpret_cast<PFN_vkGetMemoryHostPointerPropertiesEXT>(
+        vkGetDeviceProcAddr(m_Device, "vkGetMemoryHostPointerPropertiesEXT"));
+    if (m_GetHostPointerProperties == nullptr) m_SupportsExternalMemoryHost = false;
   }
-  if (supports_dma_buf_) {
-    get_fd_properties_ = reinterpret_cast<PFN_vkGetMemoryFdPropertiesKHR>(
-        vkGetDeviceProcAddr(device_, "vkGetMemoryFdPropertiesKHR"));
-    if (get_fd_properties_ == nullptr) supports_dma_buf_ = false;
+  if (m_SupportsDmaBuf) {
+    m_GetFdProperties = reinterpret_cast<PFN_vkGetMemoryFdPropertiesKHR>(
+        vkGetDeviceProcAddr(m_Device, "vkGetMemoryFdPropertiesKHR"));
+    if (m_GetFdProperties == nullptr) m_SupportsDmaBuf = false;
   }
 
-  if (supports_conditional_rendering_) {
-    begin_conditional_rendering_ = reinterpret_cast<PFN_vkCmdBeginConditionalRenderingEXT>(
-        vkGetDeviceProcAddr(device_, "vkCmdBeginConditionalRenderingEXT"));
-    end_conditional_rendering_ = reinterpret_cast<PFN_vkCmdEndConditionalRenderingEXT>(
-        vkGetDeviceProcAddr(device_, "vkCmdEndConditionalRenderingEXT"));
+  if (m_SupportsConditionalRendering) {
+    m_BeginConditionalRendering = reinterpret_cast<PFN_vkCmdBeginConditionalRenderingEXT>(
+        vkGetDeviceProcAddr(m_Device, "vkCmdBeginConditionalRenderingEXT"));
+    m_EndConditionalRendering = reinterpret_cast<PFN_vkCmdEndConditionalRenderingEXT>(
+        vkGetDeviceProcAddr(m_Device, "vkCmdEndConditionalRenderingEXT"));
     // Disables the feature if either entry point fails to resolve.
-    if (begin_conditional_rendering_ == nullptr || end_conditional_rendering_ == nullptr) {
-      supports_conditional_rendering_ = false;
+    if (m_BeginConditionalRendering == nullptr || m_EndConditionalRendering == nullptr) {
+      m_SupportsConditionalRendering = false;
     }
   }
 }
 
-void Context::CmdBeginConditionalRendering(VkCommandBuffer cmd, VkBuffer buffer,
-                                           VkDeviceSize offset, bool inverted) const {
-  VkConditionalRenderingBeginInfoEXT info{};
-  info.sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT;
-  info.buffer = buffer;
-  info.offset = offset;
-  info.flags = inverted ? VK_CONDITIONAL_RENDERING_INVERTED_BIT_EXT : 0;
-  begin_conditional_rendering_(cmd, &info);
+void Context::CmdBeginConditionalRendering(VkCommandBuffer Cmd, VkBuffer ConditionBuffer,
+                                           VkDeviceSize Offset, bool Inverted) const {
+  VkConditionalRenderingBeginInfoEXT Info{};
+  Info.sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT;
+  Info.buffer = ConditionBuffer;
+  Info.offset = Offset;
+  Info.flags = Inverted ? VK_CONDITIONAL_RENDERING_INVERTED_BIT_EXT : 0;
+  m_BeginConditionalRendering(Cmd, &Info);
 }
 
-void Context::CmdEndConditionalRendering(VkCommandBuffer cmd) const {
-  end_conditional_rendering_(cmd);
+void Context::CmdEndConditionalRendering(VkCommandBuffer Cmd) const {
+  m_EndConditionalRendering(Cmd);
 }
 
-void Context::QueryCaps(const ContextOptions &options) {
-  VkPhysicalDeviceProperties props{};
-  vkGetPhysicalDeviceProperties(physical_device_, &props);
-  VkPhysicalDeviceFeatures features{};
-  vkGetPhysicalDeviceFeatures(physical_device_, &features);
-  vkGetPhysicalDeviceMemoryProperties(physical_device_, &mem_props_);
+void Context::QueryCaps(const ContextOptions &ContextSettings) {
+  VkPhysicalDeviceProperties Props{};
+  vkGetPhysicalDeviceProperties(m_PhysicalDevice, &Props);
+  VkPhysicalDeviceFeatures Features{};
+  vkGetPhysicalDeviceFeatures(m_PhysicalDevice, &Features);
+  vkGetPhysicalDeviceMemoryProperties(m_PhysicalDevice, &m_MemProps);
 
-  caps_.name = props.deviceName;
-  caps_.type = props.deviceType;
-  caps_.api_version = props.apiVersion;
-  caps_.vendor_id = props.vendorID;
+  m_Caps.Name = Props.deviceName;
+  m_Caps.Type = Props.deviceType;
+  m_Caps.ApiVersion = Props.apiVersion;
+  m_Caps.VendorId = Props.vendorID;
   // Set by CreateLogicalDevice (the only place that can request+enable the
   // extension), not re-queried here.
-  caps_.has_8bit_storage = supports_8bit_storage_;
-  caps_.has_int64_atomics = supports_int64_atomics_;
-  caps_.has_conditional_rendering = supports_conditional_rendering_;
-  caps_.has_device_coherent_memory = supports_device_coherent_memory_;
-  caps_.has_external_memory_host = supports_external_memory_host_;
-  caps_.has_integer_dot_product = supports_integer_dot_product_;
-  caps_.has_external_memory_dma_buf = supports_dma_buf_;
-  if (supports_external_memory_host_) {
-    VkPhysicalDeviceExternalMemoryHostPropertiesEXT host_props{};
-    host_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT;
-    VkPhysicalDeviceProperties2 props2{};
-    props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-    props2.pNext = &host_props;
-    vkGetPhysicalDeviceProperties2(physical_device_, &props2);
-    caps_.min_host_pointer_alignment = host_props.minImportedHostPointerAlignment;
+  m_Caps.Has8bitStorage = m_Supports8bitStorage;
+  m_Caps.HasInt64Atomics = m_SupportsInt64Atomics;
+  m_Caps.HasConditionalRendering = m_SupportsConditionalRendering;
+  m_Caps.HasDeviceCoherentMemory = m_SupportsDeviceCoherentMemory;
+  m_Caps.HasExternalMemoryHost = m_SupportsExternalMemoryHost;
+  m_Caps.HasIntegerDotProduct = m_SupportsIntegerDotProduct;
+  m_Caps.HasExternalMemoryDmaBuf = m_SupportsDmaBuf;
+  if (m_SupportsExternalMemoryHost) {
+    VkPhysicalDeviceExternalMemoryHostPropertiesEXT HostProps{};
+    HostProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT;
+    VkPhysicalDeviceProperties2 Props2{};
+    Props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    Props2.pNext = &HostProps;
+    vkGetPhysicalDeviceProperties2(m_PhysicalDevice, &Props2);
+    m_Caps.MinHostPointerAlignment = HostProps.minImportedHostPointerAlignment;
   }
 
   // Subgroup properties via the VkPhysicalDeviceProperties2 pNext chain (core 1.1).
   {
-    VkPhysicalDeviceSubgroupProperties subgroup_props{};
-    subgroup_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
-    VkPhysicalDeviceProperties2 props2{};
-    props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-    props2.pNext = &subgroup_props;
-    vkGetPhysicalDeviceProperties2(physical_device_, &props2);
-    const bool ballot_in_compute = (subgroup_props.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
-                                   (subgroup_props.supportedOperations & VK_SUBGROUP_FEATURE_BALLOT_BIT);
-    const bool arithmetic_in_compute =
-        (subgroup_props.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
-        (subgroup_props.supportedOperations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT);
-    const bool shuffle_in_compute =
-        (subgroup_props.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
-        (subgroup_props.supportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT);
-    caps_.has_subgroup_ballot = ballot_in_compute;
-    caps_.has_subgroup_arithmetic = arithmetic_in_compute;
-    caps_.has_subgroup_shuffle = shuffle_in_compute;
-    caps_.subgroup_size = subgroup_props.subgroupSize;
-    if (options.force_no_subgroup) {
-      caps_.has_subgroup_ballot = false;
-      caps_.has_subgroup_arithmetic = false;
-      caps_.has_subgroup_shuffle = false;
+    VkPhysicalDeviceSubgroupProperties SubgroupProps{};
+    SubgroupProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+    VkPhysicalDeviceProperties2 Props2{};
+    Props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    Props2.pNext = &SubgroupProps;
+    vkGetPhysicalDeviceProperties2(m_PhysicalDevice, &Props2);
+    const bool BallotInCompute = (SubgroupProps.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
+                                   (SubgroupProps.supportedOperations & VK_SUBGROUP_FEATURE_BALLOT_BIT);
+    const bool ArithmeticInCompute =
+        (SubgroupProps.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
+        (SubgroupProps.supportedOperations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT);
+    const bool ShuffleInCompute =
+        (SubgroupProps.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
+        (SubgroupProps.supportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT);
+    m_Caps.HasSubgroupBallot = BallotInCompute;
+    m_Caps.HasSubgroupArithmetic = ArithmeticInCompute;
+    m_Caps.HasSubgroupShuffle = ShuffleInCompute;
+    m_Caps.SubgroupSize = SubgroupProps.subgroupSize;
+    if (ContextSettings.ForceNoSubgroup) {
+      m_Caps.HasSubgroupBallot = false;
+      m_Caps.HasSubgroupArithmetic = false;
+      m_Caps.HasSubgroupShuffle = false;
     }
   }
 
-  const VkPhysicalDeviceLimits &l = props.limits;
-  caps_.max_workgroup_invocations = l.maxComputeWorkGroupInvocations;
+  const VkPhysicalDeviceLimits &l = Props.limits;
+  m_Caps.MaxWorkgroupInvocations = l.maxComputeWorkGroupInvocations;
   for (int i = 0; i < 3; ++i) {
-    caps_.max_workgroup_size[i] = l.maxComputeWorkGroupSize[i];
-    caps_.max_workgroup_count[i] = l.maxComputeWorkGroupCount[i];
+    m_Caps.MaxWorkgroupSize[i] = l.maxComputeWorkGroupSize[i];
+    m_Caps.MaxWorkgroupCount[i] = l.maxComputeWorkGroupCount[i];
   }
-  caps_.max_shared_memory_bytes = l.maxComputeSharedMemorySize;
+  m_Caps.MaxSharedMemoryBytes = l.maxComputeSharedMemorySize;
 
   // Testing aid: simulate a more constrained device so the launch geometry a
   // Mali-class part would receive can be exercised on desktop hardware.
-  if (options.max_invocations_override > 0) {
-    caps_.max_workgroup_invocations =
-        std::min(caps_.max_workgroup_invocations, options.max_invocations_override);
-    caps_.max_workgroup_size[0] =
-        std::min(caps_.max_workgroup_size[0], options.max_invocations_override);
+  if (ContextSettings.MaxInvocationsOverride > 0) {
+    m_Caps.MaxWorkgroupInvocations =
+        std::min(m_Caps.MaxWorkgroupInvocations, ContextSettings.MaxInvocationsOverride);
+    m_Caps.MaxWorkgroupSize[0] =
+        std::min(m_Caps.MaxWorkgroupSize[0], ContextSettings.MaxInvocationsOverride);
   }
-  caps_.has_shader_float64 = features.shaderFloat64 == VK_TRUE;
-  caps_.has_shader_int64 = features.shaderInt64 == VK_TRUE;
+  m_Caps.HasShaderFloat64 = Features.shaderFloat64 == VK_TRUE;
+  m_Caps.HasShaderInt64 = Features.shaderInt64 == VK_TRUE;
 
   // Timestamp support: needs a non-zero period and a queue family that can
   // actually write timestamps.
-  uint32_t qf_count = 0;
-  vkGetPhysicalDeviceQueueFamilyProperties(physical_device_, &qf_count, nullptr);
-  std::vector<VkQueueFamilyProperties> qfs(qf_count);
-  vkGetPhysicalDeviceQueueFamilyProperties(physical_device_, &qf_count, qfs.data());
-  const uint32_t valid_bits =
-      (queue_family_ < qf_count) ? qfs[queue_family_].timestampValidBits : 0;
-  caps_.timestamp_period_ns = l.timestampPeriod;
-  caps_.timestamps_supported = valid_bits > 0 && l.timestampPeriod > 0.0f;
+  uint32_t QfCount = 0;
+  vkGetPhysicalDeviceQueueFamilyProperties(m_PhysicalDevice, &QfCount, nullptr);
+  std::vector<VkQueueFamilyProperties> Qfs(QfCount);
+  vkGetPhysicalDeviceQueueFamilyProperties(m_PhysicalDevice, &QfCount, Qfs.data());
+  const uint32_t ValidBits =
+      (m_QueueFamily < QfCount) ? Qfs[m_QueueFamily].timestampValidBits : 0;
+  m_Caps.TimestampPeriodNs = l.timestampPeriod;
+  m_Caps.TimestampsSupported = ValidBits > 0 && l.timestampPeriod > 0.0f;
 
   // Memory topology.
-  caps_.unified_memory = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
-                         props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
-  caps_.has_host_cached = false;
-  for (uint32_t i = 0; i < mem_props_.memoryTypeCount; ++i) {
-    const VkMemoryPropertyFlags f = mem_props_.memoryTypes[i].propertyFlags;
+  m_Caps.UnifiedMemory = Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
+                         Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+  m_Caps.HasHostCached = false;
+  for (uint32_t i = 0; i < m_MemProps.memoryTypeCount; ++i) {
+    const VkMemoryPropertyFlags f = m_MemProps.memoryTypes[i].propertyFlags;
     if ((f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) {
-      caps_.has_host_cached = true;
+      m_Caps.HasHostCached = true;
     }
   }
-  caps_.non_coherent_atom_size = std::max<VkDeviceSize>(l.nonCoherentAtomSize, 1);
+  m_Caps.NonCoherentAtomSize = std::max<VkDeviceSize>(l.nonCoherentAtomSize, 1);
 
   // --- Derived launch geometry ---
   // 1D: 256 is a good default on desktop; Mali-class parts do better with
   // 128, and the hard ceiling is whatever the device reports.
-  uint32_t want_1d = (caps_.type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ? 128u : 256u;
-  if (options.workgroup_size_override > 0) want_1d = options.workgroup_size_override;
-  want_1d = std::min(want_1d, caps_.max_workgroup_invocations);
-  want_1d = std::min(want_1d, caps_.max_workgroup_size[0]);
+  uint32_t Want1d = (m_Caps.Type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ? 128u : 256u;
+  if (ContextSettings.WorkgroupSizeOverride > 0) Want1d = ContextSettings.WorkgroupSizeOverride;
+  Want1d = std::min(Want1d, m_Caps.MaxWorkgroupInvocations);
+  Want1d = std::min(Want1d, m_Caps.MaxWorkgroupSize[0]);
   // bitonic_local.comp stages three uint32 arrays of one element per
   // invocation in shared memory, so the workgroup must also fit that budget.
-  want_1d = std::min(want_1d, std::max<uint32_t>(caps_.max_shared_memory_bytes / 12u, 1u));
-  caps_.wg1d = std::max(FloorPow2(want_1d), 1u);
+  Want1d = std::min(Want1d, std::max<uint32_t>(m_Caps.MaxSharedMemoryBytes / 12u, 1u));
+  m_Caps.Wg1d = std::max(FloorPow2(Want1d), 1u);
 
   // 2D: prefer 16x16, else 8x8 if 256 invocations are unsupported; integrated GPUs get 8x8.
-  // options.workgroup_size_2d_x/y overrides this.
-  if (options.workgroup_size_2d_x > 0 && options.workgroup_size_2d_y > 0) {
-    caps_.wg2d_x = options.workgroup_size_2d_x;
-    caps_.wg2d_y = options.workgroup_size_2d_y;
-  } else if (caps_.type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
-    caps_.wg2d_x = 8;
-    caps_.wg2d_y = 8;
-  } else if (caps_.max_workgroup_invocations >= 256 && caps_.max_workgroup_size[0] >= 16 &&
-      caps_.max_workgroup_size[1] >= 16) {
-    caps_.wg2d_x = 16;
-    caps_.wg2d_y = 16;
+  // ContextSettings.WorkgroupSize2dX/Y overrides this.
+  if (ContextSettings.WorkgroupSize2dX > 0 && ContextSettings.WorkgroupSize2dY > 0) {
+    m_Caps.Wg2dX = ContextSettings.WorkgroupSize2dX;
+    m_Caps.Wg2dY = ContextSettings.WorkgroupSize2dY;
+  } else if (m_Caps.Type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+    m_Caps.Wg2dX = 8;
+    m_Caps.Wg2dY = 8;
+  } else if (m_Caps.MaxWorkgroupInvocations >= 256 && m_Caps.MaxWorkgroupSize[0] >= 16 &&
+      m_Caps.MaxWorkgroupSize[1] >= 16) {
+    m_Caps.Wg2dX = 16;
+    m_Caps.Wg2dY = 16;
   } else {
-    caps_.wg2d_x = 8;
-    caps_.wg2d_y = 8;
+    m_Caps.Wg2dX = 8;
+    m_Caps.Wg2dY = 8;
   }
 
   // Scan: a bigger block means fewer scan levels, but it must fit both the
   // invocation limit and the shared-memory budget (4 bytes per element).
-  uint32_t want_scan = std::min<uint32_t>(1024, caps_.max_workgroup_invocations);
-  want_scan = std::min(want_scan, caps_.max_workgroup_size[0]);
-  want_scan = std::min(want_scan, std::max<uint32_t>(caps_.max_shared_memory_bytes / 4u, 1u));
-  caps_.scan_wg = std::max(FloorPow2(want_scan), 1u);
-}
-
-std::vector<DeviceCaps> Context::EnumerateDevices() {
-    VkApplicationInfo app_info{};
-    app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app_info.pApplicationName = "apriltag_vulkan";
-    // 1.1 keeps older mobile drivers eligible.
-    app_info.apiVersion = VK_API_VERSION_1_1;
-
-    VkInstanceCreateInfo create_info{};
-    create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    create_info.pApplicationInfo = &app_info;
-
-    VkInstance instance;
-    CheckVk(vkCreateInstance(&create_info, nullptr, &instance), "vkCreateInstance");
-    // Destroys the instance on every return and throw below.
-    struct InstanceGuard {
-        VkInstance instance;
-        ~InstanceGuard() { vkDestroyInstance(instance, nullptr); }
-    } instance_guard{instance};
-
-    
-    uint32_t count = 0;
-    vkEnumeratePhysicalDevices(instance, &count, nullptr);
-    if (count == 0) {
-        throw DeviceError(
-            "No Vulkan physical devices found. No usable Vulkan driver (ICD) is installed - "
-            "check that a *_icd.json for your GPU exists under /usr/share/vulkan/icd.d and that "
-            "vulkaninfo --summary lists your device.");
-    }
-    std::vector<VkPhysicalDevice> devices(count);
-    vkEnumeratePhysicalDevices(instance, &count, devices.data());
-
-    // Gather properties once, for both selection and the diagnostic message.
-    std::vector<VkPhysicalDeviceProperties> props(count);
-    for (uint32_t i = 0; i < count; ++i) {
-        vkGetPhysicalDeviceProperties(devices[i], &props[i]);
-    }
-
-	std::vector<DeviceCaps> caps_list;
-    caps_list.reserve(count);
-
-    for (const VkPhysicalDevice& device : devices) {
-		DeviceCaps caps;
-		VkPhysicalDeviceProperties device_props;
-        vkGetPhysicalDeviceProperties(device, &device_props);
-    
-        VkPhysicalDeviceProperties props{};
-        vkGetPhysicalDeviceProperties(device, &props);
-        VkPhysicalDeviceFeatures features{};
-        vkGetPhysicalDeviceFeatures(device, &features);
-        VkPhysicalDeviceMemoryProperties mem_props{};
-        vkGetPhysicalDeviceMemoryProperties(device, &mem_props);
-
-        caps.name = props.deviceName;
-        caps.type = props.deviceType;
-        caps.api_version = props.apiVersion;
-        caps.vendor_id = props.vendorID;
-
-        const VkPhysicalDeviceLimits& l = props.limits;
-        caps.max_workgroup_invocations = l.maxComputeWorkGroupInvocations;
-        for (int i = 0; i < 3; ++i) {
-            caps.max_workgroup_size[i] = l.maxComputeWorkGroupSize[i];
-            caps.max_workgroup_count[i] = l.maxComputeWorkGroupCount[i];
-        }
-        caps.max_shared_memory_bytes = l.maxComputeSharedMemorySize;
-
-        // Testing aid: simulate a more constrained device.
-        //if (options.max_invocations_override > 0) {
-        //    caps.max_workgroup_invocations =
-        //        std::min(caps.max_workgroup_invocations, options.max_invocations_override);
-        //    caps.max_workgroup_size[0] =
-        //        std::min(caps.max_workgroup_size[0], options.max_invocations_override);
-        //}
-
-        caps.has_shader_float64 = features.shaderFloat64 == VK_TRUE;
-        caps.has_shader_int64 = features.shaderInt64 == VK_TRUE;
-
-        // Timestamp support: needs a non-zero period and a queue family that can
-        // actually write timestamps.
-        uint32_t qf_count = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(device, &qf_count, nullptr);
-        std::vector<VkQueueFamilyProperties> qfs(qf_count);
-        vkGetPhysicalDeviceQueueFamilyProperties(device, &qf_count, qfs.data());
-
-        int queue_family = UINT32_MAX;
-        for (uint32_t i = 0; i < qf_count; ++i) {
-            if (qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) {
-                queue_family = i;
-                break;
-            }
-        }
-        if (queue_family == UINT32_MAX) {
-			std::cerr << "Device " << props.deviceName << " has no compute queue family; skipping." << std::endl;
-            continue;
-        }
-
-        const uint32_t valid_bits =
-            (queue_family < qf_count) ? qfs[queue_family].timestampValidBits : 0;
-        caps.timestamp_period_ns = l.timestampPeriod;
-        caps.timestamps_supported = valid_bits > 0 && l.timestampPeriod > 0.0f;
-
-        // Memory topology.
-        caps.unified_memory = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
-            props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
-        caps.has_host_cached = false;
-        for (uint32_t i = 0; i < mem_props.memoryTypeCount; ++i) {
-            const VkMemoryPropertyFlags f = mem_props.memoryTypes[i].propertyFlags;
-            if ((f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) {
-                caps.has_host_cached = true;
-            }
-        }
-        caps.non_coherent_atom_size = std::max<VkDeviceSize>(l.nonCoherentAtomSize, 1);
-
-        // --- Derived launch geometry ---
-        // 1D: 256 is a good default on desktop; Mali-class parts do better with
-        // 128, and the hard ceiling is whatever the device reports.
-        uint32_t want_1d = (caps.type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ? 128u : 256u;
-        //if (options.workgroup_size_override > 0) want_1d = options.workgroup_size_override;
-        want_1d = std::min(want_1d, caps.max_workgroup_invocations);
-        want_1d = std::min(want_1d, caps.max_workgroup_size[0]);
-        // bitonic_local.comp stages three uint32 arrays of one element per
-        // invocation in shared memory, so the workgroup must also fit that budget.
-        want_1d = std::min(want_1d, std::max<uint32_t>(caps.max_shared_memory_bytes / 12u, 1u));
-        caps.wg1d = std::max(FloorPow2(want_1d), 1u);
-
-        // 2D: prefer 16x16, else 8x8 if 256 invocations are unsupported.
-        if (caps.max_workgroup_invocations >= 256 && caps.max_workgroup_size[0] >= 16 &&
-            caps.max_workgroup_size[1] >= 16) {
-            caps.wg2d_x = 16;
-            caps.wg2d_y = 16;
-        }
-        else {
-            caps.wg2d_x = 8;
-            caps.wg2d_y = 8;
-        }
-
-        // Scan: a bigger block means fewer scan levels, but it must fit both the
-        // invocation limit and the shared-memory budget (4 bytes per element).
-        uint32_t want_scan = std::min<uint32_t>(1024, caps.max_workgroup_invocations);
-        want_scan = std::min(want_scan, caps.max_workgroup_size[0]);
-        want_scan = std::min(want_scan, std::max<uint32_t>(caps.max_shared_memory_bytes / 4u, 1u));
-        caps.scan_wg = std::max(FloorPow2(want_scan), 1u);
-    
-		caps_list.push_back(caps);
-    }
-
-    return caps_list;
+  uint32_t WantScan = std::min<uint32_t>(1024, m_Caps.MaxWorkgroupInvocations);
+  WantScan = std::min(WantScan, m_Caps.MaxWorkgroupSize[0]);
+  WantScan = std::min(WantScan, std::max<uint32_t>(m_Caps.MaxSharedMemoryBytes / 4u, 1u));
+  m_Caps.ScanWg = std::max(FloorPow2(WantScan), 1u);
 }
 
 void Context::CreateCommandResources() {
-  default_lane_ = CreateLane(0);
+  m_pDefaultLane = CreateLane(0);
 }
 
-uint32_t Context::HostPointerMemoryTypeBits(const void *ptr) const {
-  if (!supports_external_memory_host_) throw UnsupportedError("External host memory unsupported");
-  VkMemoryHostPointerPropertiesEXT props{};
-  props.sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT;
-  CheckVk(get_host_pointer_properties_(device_, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
-                                       const_cast<void *>(ptr), &props),
+uint32_t Context::HostPointerMemoryTypeBits(const void *pMemory) const {
+  if (!m_SupportsExternalMemoryHost) throw UnsupportedError("External host memory unsupported");
+  VkMemoryHostPointerPropertiesEXT Props{};
+  Props.sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT;
+  CheckVk(m_GetHostPointerProperties(m_Device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
+                                     const_cast<void *>(pMemory), &Props),
           "vkGetMemoryHostPointerPropertiesEXT");
-  return props.memoryTypeBits;
+  return Props.memoryTypeBits;
 }
 
 uint32_t Context::DmaBufMemoryTypeBits(int fd) const {
-  if (!supports_dma_buf_) throw UnsupportedError("dma-buf import unsupported");
-  VkMemoryFdPropertiesKHR props{};
-  props.sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR;
-  CheckVk(get_fd_properties_(device_, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd, &props),
+  if (!m_SupportsDmaBuf) throw UnsupportedError("dma-buf import unsupported");
+  VkMemoryFdPropertiesKHR Props{};
+  Props.sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR;
+  CheckVk(m_GetFdProperties(m_Device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd, &Props),
           "vkGetMemoryFdPropertiesKHR");
-  return props.memoryTypeBits;
+  return Props.memoryTypeBits;
 }
 
-std::unique_ptr<Lane> Context::CreateTransferLane(size_t index) const {
-  if (transfer_queues_.empty()) throw std::runtime_error("No transfer-only queue family");
-  const QueueSlot &q = transfer_queues_[index % transfer_queues_.size()];
-  return std::unique_ptr<Lane>(new Lane(device_, q.queue, q.family, q.submit_mutex.get()));
+std::unique_ptr<Lane> Context::CreateTransferLane(size_t Index) const {
+  if (m_TransferQueues.empty()) throw std::runtime_error("No transfer-only queue family");
+  const QueueSlot &q = m_TransferQueues[Index % m_TransferQueues.size()];
+  return std::unique_ptr<Lane>(new Lane(m_Device, q.Queue, q.Family, q.pSubmitMutex.get()));
 }
 
-std::unique_ptr<Lane> Context::CreateLane(size_t slot) const {
-  if (slot >= queues_.size()) throw std::runtime_error("Queue slot out of range");
-  const QueueSlot &q = queues_[slot];
-  return std::unique_ptr<Lane>(new Lane(device_, q.queue, q.family, q.submit_mutex.get()));
+std::unique_ptr<Lane> Context::CreateLane(size_t Slot) const {
+  if (Slot >= m_Queues.size()) throw std::runtime_error("Queue slot out of range");
+  const QueueSlot &q = m_Queues[Slot];
+  return std::unique_ptr<Lane>(new Lane(m_Device, q.Queue, q.Family, q.pSubmitMutex.get()));
 }
 
-std::unique_ptr<Lane> Context::CreateSiblingLane(const Lane &lane) const {
-  for (size_t slot = 0; slot < queues_.size(); ++slot) {
-    if (queues_[slot].queue == lane.queue()) return CreateLane(slot);
+std::unique_ptr<Lane> Context::CreateSiblingLane(const Lane &QueueLane) const {
+  for (size_t Slot = 0; Slot < m_Queues.size(); ++Slot) {
+    if (m_Queues[Slot].Queue == QueueLane.GetQueue()) return CreateLane(Slot);
   }
   return nullptr;
 }
 
-Lane::Lane(VkDevice device, VkQueue queue, uint32_t family, std::mutex *submit_mutex)
-    : device_(device), queue_(queue), family_(family), submit_mutex_(submit_mutex) {
+Lane::Lane(VkDevice Device, VkQueue Queue, uint32_t Family, std::mutex *pSubmitMutex)
+    : m_Device(Device), m_Queue(Queue), m_Family(Family), m_pSubmitMutex(pSubmitMutex) {
   // Releases whatever was created so far if a later step throws.
   struct Cleanup {
-    Lane *self;
+    Lane *pSelf;
     ~Cleanup() {
-      if (self != nullptr) self->Destroy();
+      if (pSelf != nullptr) pSelf->Destroy();
     }
-  } cleanup{this};
-  VkCommandPoolCreateInfo pool_info{};
-  pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-  pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-  pool_info.queueFamilyIndex = family_;
-  CheckVk(vkCreateCommandPool(device_, &pool_info, nullptr, &command_pool_),
+  } Guard{this};
+  VkCommandPoolCreateInfo PoolInfo{};
+  PoolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+  PoolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+  PoolInfo.queueFamilyIndex = m_Family;
+  CheckVk(vkCreateCommandPool(m_Device, &PoolInfo, nullptr, &m_CommandPool),
           "vkCreateCommandPool");
 
-  VkCommandBufferAllocateInfo alloc_info{};
-  alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-  alloc_info.commandPool = command_pool_;
-  alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-  alloc_info.commandBufferCount = static_cast<uint32_t>(kCommandRing);
-  CheckVk(vkAllocateCommandBuffers(device_, &alloc_info, cmd_ring_),
+  VkCommandBufferAllocateInfo AllocInfo{};
+  AllocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+  AllocInfo.commandPool = m_CommandPool;
+  AllocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  AllocInfo.commandBufferCount = static_cast<uint32_t>(kCommandRing);
+  CheckVk(vkAllocateCommandBuffers(m_Device, &AllocInfo, m_pCmdRing),
           "vkAllocateCommandBuffers");
 
   // Created signalled so the first BeginCommands() wait is a no-op.
-  VkFenceCreateInfo fence_info{};
-  fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-  fence_info.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+  VkFenceCreateInfo FenceInfo{};
+  FenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+  FenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
   for (size_t i = 0; i < kCommandRing; ++i) {
-    CheckVk(vkCreateFence(device_, &fence_info, nullptr, &fence_ring_[i]), "vkCreateFence");
+    CheckVk(vkCreateFence(m_Device, &FenceInfo, nullptr, &m_pFenceRing[i]), "vkCreateFence");
   }
-  cleanup.self = nullptr;
+  Guard.pSelf = nullptr;
 }
 
 Lane::~Lane() { Destroy(); }
 
 void Lane::Destroy() {
-  if (persistent_pending_) vkWaitForFences(device_, 1, &persistent_fence_, VK_TRUE, UINT64_MAX);
+  if (m_PersistentPending) vkWaitForFences(m_Device, 1, &m_PersistentFence, VK_TRUE, UINT64_MAX);
   for (size_t i = 0; i < kCommandRing; ++i) {
-    if (fence_ring_[i]) vkDestroyFence(device_, fence_ring_[i], nullptr);
+    if (m_pFenceRing[i]) vkDestroyFence(m_Device, m_pFenceRing[i], nullptr);
   }
-  if (persistent_fence_) vkDestroyFence(device_, persistent_fence_, nullptr);
-  if (command_pool_) vkDestroyCommandPool(device_, command_pool_, nullptr);
+  if (m_PersistentFence) vkDestroyFence(m_Device, m_PersistentFence, nullptr);
+  if (m_CommandPool) vkDestroyCommandPool(m_Device, m_CommandPool, nullptr);
 }
 
-uint32_t Context::FindMemoryType(uint32_t type_bits, VkMemoryPropertyFlags required,
-                                 VkMemoryPropertyFlags preferred) const {
+uint32_t Context::FindMemoryType(uint32_t TypeBits, VkMemoryPropertyFlags Required,
+                                 VkMemoryPropertyFlags Preferred) const {
   // Two passes: an exact match on required|preferred first, then required only.
-  for (int pass = 0; pass < 2; ++pass) {
-    const VkMemoryPropertyFlags want = (pass == 0) ? (required | preferred) : required;
-    if (pass == 0 && preferred == 0) continue;
-    for (uint32_t i = 0; i < mem_props_.memoryTypeCount; ++i) {
-      if ((type_bits & (1u << i)) == 0) continue;
-      if ((mem_props_.memoryTypes[i].propertyFlags & want) == want) return i;
+  for (int Pass = 0; Pass < 2; ++Pass) {
+    const VkMemoryPropertyFlags Want = (Pass == 0) ? (Required | Preferred) : Required;
+    if (Pass == 0 && Preferred == 0) continue;
+    for (uint32_t i = 0; i < m_MemProps.memoryTypeCount; ++i) {
+      if ((TypeBits & (1u << i)) == 0) continue;
+      if ((m_MemProps.memoryTypes[i].propertyFlags & Want) == Want) return i;
     }
   }
   return UINT32_MAX;
 }
 
-uint32_t Context::FindMemoryTypeOrThrow(uint32_t type_bits, VkMemoryPropertyFlags required,
-                                        VkMemoryPropertyFlags preferred) const {
-  uint32_t index = FindMemoryType(type_bits, required, preferred);
-  if (index == UINT32_MAX) {
-    throw std::runtime_error("No Vulkan memory type satisfies the required properties (0x" +
-                             std::to_string(required) + ")");
-  }
-  return index;
-}
-
 namespace {
 
-// Waits for a fence. APRILTAG_VK_SPIN_WAIT=1 polls it for up to 2 ms before sleeping in the driver,
-// which avoids the thread wake-up latency of a blocking wait.
-void WaitFence(VkDevice device, VkFence fence) {
-  static const bool spin = [] {
-    return Options::FromEnvironment().Flag("APRILTAG_VK_SPIN_WAIT");
-  }();
-  if (spin) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
-    while (std::chrono::steady_clock::now() < deadline) {
-      if (vkGetFenceStatus(device, fence) == VK_SUCCESS) return;
-    }
-  }
-  CheckVk(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+// Waits for a fence without a timeout. Throws DeviceError on failure.
+// Device: the logical device.
+// Fence: the fence.
+void WaitFence(VkDevice Device, VkFence Fence) {
+  CheckVk(vkWaitForFences(Device, 1, &Fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
 }
 
 }  // namespace
 
-VkCommandBuffer Context::BeginCommands() const { return default_lane_->BeginCommands(); }
+VkCommandBuffer Context::BeginCommands() const { return m_pDefaultLane->BeginCommands(); }
 
-void Context::SubmitAndWait(VkCommandBuffer cmd) const { default_lane_->SubmitAndWait(cmd); }
+void Context::SubmitAndWait(VkCommandBuffer Cmd) const { m_pDefaultLane->SubmitAndWait(Cmd); }
 
 VkCommandBuffer Lane::BeginCommands() {
-  const size_t i = ring_next_ % kCommandRing;
-  ring_next_ = (ring_next_ + 1) % kCommandRing;
-  ring_active_ = i;
+  const size_t i = m_RingNext % kCommandRing;
+  m_RingNext = (m_RingNext + 1) % kCommandRing;
+  m_RingActive = i;
 
   // Wait for this slot's previous submission (if any) before reusing its command buffer. The fence
   // is reset only at the next submit (SubmitRing), so a throw before then leaves it signalled.
-  CheckVk(vkWaitForFences(device_, 1, &fence_ring_[i], VK_TRUE, UINT64_MAX),
+  CheckVk(vkWaitForFences(m_Device, 1, &m_pFenceRing[i], VK_TRUE, UINT64_MAX),
           "vkWaitForFences");
-  CheckVk(vkResetCommandBuffer(cmd_ring_[i], 0), "vkResetCommandBuffer");
+  CheckVk(vkResetCommandBuffer(m_pCmdRing[i], 0), "vkResetCommandBuffer");
 
-  VkCommandBufferBeginInfo begin_info{};
-  begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-  begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-  CheckVk(vkBeginCommandBuffer(cmd_ring_[i], &begin_info), "vkBeginCommandBuffer");
-  return cmd_ring_[i];
+  VkCommandBufferBeginInfo BeginInfo{};
+  BeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+  BeginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  CheckVk(vkBeginCommandBuffer(m_pCmdRing[i], &BeginInfo), "vkBeginCommandBuffer");
+  return m_pCmdRing[i];
 }
 
-void Lane::SubmitSignal(VkCommandBuffer cmd, VkSemaphore signal) {
-  const size_t i = ring_active_;
-  CheckVk(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
+void Lane::SubmitSignal(VkCommandBuffer Cmd, VkSemaphore Signal) {
+  const size_t i = m_RingActive;
+  CheckVk(vkEndCommandBuffer(Cmd), "vkEndCommandBuffer");
 
-  VkSubmitInfo submit_info{};
-  submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-  submit_info.commandBufferCount = 1;
-  submit_info.pCommandBuffers = &cmd;
-  submit_info.signalSemaphoreCount = 1;
-  submit_info.pSignalSemaphores = &signal;
-  SubmitRing(i, submit_info);
+  VkSubmitInfo SubmitInfo{};
+  SubmitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+  SubmitInfo.commandBufferCount = 1;
+  SubmitInfo.pCommandBuffers = &Cmd;
+  SubmitInfo.signalSemaphoreCount = 1;
+  SubmitInfo.pSignalSemaphores = &Signal;
+  SubmitRing(i, SubmitInfo);
 }
 
-void Lane::Submit(VkCommandBuffer cmd) {
-  const size_t i = ring_active_;
-  CheckVk(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
-  VkSubmitInfo submit_info{};
-  submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-  submit_info.commandBufferCount = 1;
-  submit_info.pCommandBuffers = &cmd;
-  SubmitRing(i, submit_info);
+void Lane::Submit(VkCommandBuffer Cmd) {
+  const size_t i = m_RingActive;
+  CheckVk(vkEndCommandBuffer(Cmd), "vkEndCommandBuffer");
+  VkSubmitInfo SubmitInfo{};
+  SubmitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+  SubmitInfo.commandBufferCount = 1;
+  SubmitInfo.pCommandBuffers = &Cmd;
+  SubmitRing(i, SubmitInfo);
 }
 
 void Lane::WaitIdle() {
   // Every ring fence is signalled or pending (see SubmitRing); the persistent fence is waited on
   // at each submit, or here when a flag-polled submission left it pending.
-  CheckVk(vkWaitForFences(device_, static_cast<uint32_t>(kCommandRing), fence_ring_, VK_TRUE,
+  CheckVk(vkWaitForFences(m_Device, static_cast<uint32_t>(kCommandRing), m_pFenceRing, VK_TRUE,
                           UINT64_MAX),
           "vkWaitForFences");
-  if (persistent_pending_) {
-    WaitFence(device_, persistent_fence_);
-    persistent_pending_ = false;
+  if (m_PersistentPending) {
+    WaitFence(m_Device, m_PersistentFence);
+    m_PersistentPending = false;
   }
 }
 
-void Lane::SubmitRing(size_t i, const VkSubmitInfo &submit_info) {
-  CheckVk(vkResetFences(device_, 1, &fence_ring_[i]), "vkResetFences");
-  VkResult result;
+void Lane::SubmitRing(size_t i, const VkSubmitInfo &SubmitInfo) {
+  CheckVk(vkResetFences(m_Device, 1, &m_pFenceRing[i]), "vkResetFences");
+  VkResult Result;
   {
-    std::lock_guard<std::mutex> lock(*submit_mutex_);
-    result = vkQueueSubmit(queue_, 1, &submit_info, fence_ring_[i]);
+    std::lock_guard<std::mutex> Lock(*m_pSubmitMutex);
+    Result = vkQueueSubmit(m_Queue, 1, &SubmitInfo, m_pFenceRing[i]);
   }
-  if (result != VK_SUCCESS) {
-    VkFenceCreateInfo fence_info{};
-    fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    fence_info.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-    VkFence signalled = VK_NULL_HANDLE;
-    if (vkCreateFence(device_, &fence_info, nullptr, &signalled) == VK_SUCCESS) {
-      vkDestroyFence(device_, fence_ring_[i], nullptr);
-      fence_ring_[i] = signalled;
+  if (Result != VK_SUCCESS) {
+    VkFenceCreateInfo FenceInfo{};
+    FenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    FenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    VkFence Signalled = VK_NULL_HANDLE;
+    if (vkCreateFence(m_Device, &FenceInfo, nullptr, &Signalled) == VK_SUCCESS) {
+      vkDestroyFence(m_Device, m_pFenceRing[i], nullptr);
+      m_pFenceRing[i] = Signalled;
     }
-    CheckVk(result, "vkQueueSubmit");
+    CheckVk(Result, "vkQueueSubmit");
   }
-  ++submit_count;
+  ++SubmitCount;
   if (DispatchTrace::Active()) DispatchTrace::Note("submit");
 }
 
-void Lane::SubmitAndWait(VkCommandBuffer cmd, VkSemaphore wait, VkPipelineStageFlags wait_stage) {
-  const size_t i = ring_active_;
-  CheckVk(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
+void Lane::SubmitAndWait(VkCommandBuffer Cmd, VkSemaphore Wait, VkPipelineStageFlags WaitStage) {
+  const size_t i = m_RingActive;
+  CheckVk(vkEndCommandBuffer(Cmd), "vkEndCommandBuffer");
 
-  VkSubmitInfo submit_info{};
-  submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-  submit_info.commandBufferCount = 1;
-  submit_info.pCommandBuffers = &cmd;
-  if (wait != VK_NULL_HANDLE) {
-    submit_info.waitSemaphoreCount = 1;
-    submit_info.pWaitSemaphores = &wait;
-    submit_info.pWaitDstStageMask = &wait_stage;
+  VkSubmitInfo SubmitInfo{};
+  SubmitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+  SubmitInfo.commandBufferCount = 1;
+  SubmitInfo.pCommandBuffers = &Cmd;
+  if (Wait != VK_NULL_HANDLE) {
+    SubmitInfo.waitSemaphoreCount = 1;
+    SubmitInfo.pWaitSemaphores = &Wait;
+    SubmitInfo.pWaitDstStageMask = &WaitStage;
   }
-  SubmitRing(i, submit_info);
-  WaitFence(device_, fence_ring_[i]);
+  SubmitRing(i, SubmitInfo);
+  WaitFence(m_Device, m_pFenceRing[i]);
 }
 
 VkCommandBuffer Lane::BeginPersistentCommands() {
-  if (persistent_fence_ == VK_NULL_HANDLE) {
-    VkFenceCreateInfo fence_info{};
-    fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    CheckVk(vkCreateFence(device_, &fence_info, nullptr, &persistent_fence_), "vkCreateFence");
+  if (m_PersistentFence == VK_NULL_HANDLE) {
+    VkFenceCreateInfo FenceInfo{};
+    FenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    CheckVk(vkCreateFence(m_Device, &FenceInfo, nullptr, &m_PersistentFence), "vkCreateFence");
   }
-  VkCommandBufferAllocateInfo alloc_info{};
-  alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-  alloc_info.commandPool = command_pool_;
-  alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-  alloc_info.commandBufferCount = 1;
-  VkCommandBuffer cmd = VK_NULL_HANDLE;
-  CheckVk(vkAllocateCommandBuffers(device_, &alloc_info, &cmd), "vkAllocateCommandBuffers");
+  VkCommandBufferAllocateInfo AllocInfo{};
+  AllocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+  AllocInfo.commandPool = m_CommandPool;
+  AllocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  AllocInfo.commandBufferCount = 1;
+  VkCommandBuffer Cmd = VK_NULL_HANDLE;
+  CheckVk(vkAllocateCommandBuffers(m_Device, &AllocInfo, &Cmd), "vkAllocateCommandBuffers");
 
-  VkCommandBufferBeginInfo begin_info{};
-  begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-  CheckVk(vkBeginCommandBuffer(cmd, &begin_info), "vkBeginCommandBuffer");
-  return cmd;
+  VkCommandBufferBeginInfo BeginInfo{};
+  BeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+  CheckVk(vkBeginCommandBuffer(Cmd, &BeginInfo), "vkBeginCommandBuffer");
+  return Cmd;
 }
 
-void Lane::FreePersistentCommands(VkCommandBuffer cmd) {
+void Lane::FreePersistentCommands(VkCommandBuffer Cmd) {
   // A flag-polled submission leaves its fence pending until the next submission or this wait.
-  if (persistent_pending_) {
-    WaitFence(device_, persistent_fence_);
-    persistent_pending_ = false;
+  if (m_PersistentPending) {
+    WaitFence(m_Device, m_PersistentFence);
+    m_PersistentPending = false;
   }
-  vkFreeCommandBuffers(device_, command_pool_, 1, &cmd);
+  vkFreeCommandBuffers(m_Device, m_CommandPool, 1, &Cmd);
 }
 
-void Lane::EndCommands(VkCommandBuffer cmd) {
-  CheckVk(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
+void Lane::EndCommands(VkCommandBuffer Cmd) {
+  CheckVk(vkEndCommandBuffer(Cmd), "vkEndCommandBuffer");
 }
 
-void Lane::SubmitPersistentAndWait(VkCommandBuffer cmd, VkSemaphore wait,
-                                   VkPipelineStageFlags wait_stage, CompletionFlag *flag,
-                                   const std::function<void()> *meanwhile) {
-  if (persistent_pending_) {
-    WaitFence(device_, persistent_fence_);
-    persistent_pending_ = false;
+void Lane::SubmitPersistentAndWait(VkCommandBuffer Cmd, VkSemaphore Wait,
+                                   VkPipelineStageFlags WaitStage, CompletionFlag *pFlag,
+                                   const std::function<void()> *pMeanwhile) {
+  if (m_PersistentPending) {
+    WaitFence(m_Device, m_PersistentFence);
+    m_PersistentPending = false;
   }
-  VkSubmitInfo submit_info{};
-  submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-  submit_info.commandBufferCount = 1;
-  submit_info.pCommandBuffers = &cmd;
-  if (wait != VK_NULL_HANDLE) {
-    submit_info.waitSemaphoreCount = 1;
-    submit_info.pWaitSemaphores = &wait;
-    submit_info.pWaitDstStageMask = &wait_stage;
+  VkSubmitInfo SubmitInfo{};
+  SubmitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+  SubmitInfo.commandBufferCount = 1;
+  SubmitInfo.pCommandBuffers = &Cmd;
+  if (Wait != VK_NULL_HANDLE) {
+    SubmitInfo.waitSemaphoreCount = 1;
+    SubmitInfo.pWaitSemaphores = &Wait;
+    SubmitInfo.pWaitDstStageMask = &WaitStage;
   }
 
-  CheckVk(vkResetFences(device_, 1, &persistent_fence_), "vkResetFences");
-  if (flag != nullptr) flag->Arm();
+  CheckVk(vkResetFences(m_Device, 1, &m_PersistentFence), "vkResetFences");
+  if (pFlag != nullptr) pFlag->Arm();
   {
-    std::lock_guard<std::mutex> lock(*submit_mutex_);
-    CheckVk(vkQueueSubmit(queue_, 1, &submit_info, persistent_fence_), "vkQueueSubmit");
+    std::lock_guard<std::mutex> Lock(*m_pSubmitMutex);
+    CheckVk(vkQueueSubmit(m_Queue, 1, &SubmitInfo, m_PersistentFence), "vkQueueSubmit");
   }
-  ++submit_count;
+  // Stays set if the call leaves with the fence not waited on, so that the next one waits.
+  m_PersistentPending = true;
+  ++SubmitCount;
   if (DispatchTrace::Active()) DispatchTrace::Note("submit");
-  if (meanwhile != nullptr) (*meanwhile)();
-  if (flag != nullptr && flag->Wait(std::chrono::milliseconds(2))) {
-    persistent_pending_ = true;
-    return;
-  }
-  WaitFence(device_, persistent_fence_);
+  if (pMeanwhile != nullptr) (*pMeanwhile)();
+  if (pFlag != nullptr && pFlag->Wait(std::chrono::milliseconds(2))) return;
+  WaitFence(m_Device, m_PersistentFence);
+  m_PersistentPending = false;
+}
+
+std::vector<DeviceCaps> Context::EnumerateDevices() {
+    VkApplicationInfo AppInfo{};
+    AppInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    AppInfo.pApplicationName = "apriltag_vulkan";
+    // 1.1 keeps older mobile drivers eligible.
+    AppInfo.apiVersion = VK_API_VERSION_1_1;
+
+    VkInstanceCreateInfo CreateInfo{};
+    CreateInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    CreateInfo.pApplicationInfo = &AppInfo;
+
+    VkInstance Instance;
+    CheckVk(vkCreateInstance(&CreateInfo, nullptr, &Instance), "vkCreateInstance");
+    // Destroys the instance on every return and throw below.
+    struct InstanceGuard {
+        VkInstance Instance;
+        ~InstanceGuard() { vkDestroyInstance(Instance, nullptr); }
+    } Guard{Instance};
+
+    
+    uint32_t Count = 0;
+    vkEnumeratePhysicalDevices(Instance, &Count, nullptr);
+    if (Count == 0) {
+        throw DeviceError(
+            "No Vulkan physical devices found. No usable Vulkan driver (ICD) is installed - "
+            "check that a *_icd.json for your GPU exists under /usr/share/vulkan/icd.d and that "
+            "vulkaninfo --summary lists your device.");
+    }
+    std::vector<VkPhysicalDevice> pDevices(Count);
+    vkEnumeratePhysicalDevices(Instance, &Count, pDevices.data());
+
+    std::vector<VkPhysicalDeviceProperties> Props(Count);
+    for (uint32_t i = 0; i < Count; ++i) {
+        vkGetPhysicalDeviceProperties(pDevices[i], &Props[i]);
+    }
+
+	std::vector<DeviceCaps> CapsList;
+    CapsList.reserve(Count);
+
+    for (const VkPhysicalDevice& Device : pDevices) {
+		DeviceCaps Caps;
+		VkPhysicalDeviceProperties DeviceProps;
+        vkGetPhysicalDeviceProperties(Device, &DeviceProps);
+    
+        VkPhysicalDeviceProperties Props{};
+        vkGetPhysicalDeviceProperties(Device, &Props);
+        VkPhysicalDeviceFeatures Features{};
+        vkGetPhysicalDeviceFeatures(Device, &Features);
+        VkPhysicalDeviceMemoryProperties MemProps{};
+        vkGetPhysicalDeviceMemoryProperties(Device, &MemProps);
+
+        Caps.Name = Props.deviceName;
+        Caps.Type = Props.deviceType;
+        Caps.ApiVersion = Props.apiVersion;
+        Caps.VendorId = Props.vendorID;
+
+        const VkPhysicalDeviceLimits& l = Props.limits;
+        Caps.MaxWorkgroupInvocations = l.maxComputeWorkGroupInvocations;
+        for (int i = 0; i < 3; ++i) {
+            Caps.MaxWorkgroupSize[i] = l.maxComputeWorkGroupSize[i];
+            Caps.MaxWorkgroupCount[i] = l.maxComputeWorkGroupCount[i];
+        }
+        Caps.MaxSharedMemoryBytes = l.maxComputeSharedMemorySize;
+
+        Caps.HasShaderFloat64 = Features.shaderFloat64 == VK_TRUE;
+        Caps.HasShaderInt64 = Features.shaderInt64 == VK_TRUE;
+
+        // Timestamp support: needs a non-zero period and a queue family that can
+        // actually write timestamps.
+        uint32_t QfCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(Device, &QfCount, nullptr);
+        std::vector<VkQueueFamilyProperties> Qfs(QfCount);
+        vkGetPhysicalDeviceQueueFamilyProperties(Device, &QfCount, Qfs.data());
+
+        int QueueFamily = UINT32_MAX;
+        for (uint32_t i = 0; i < QfCount; ++i) {
+            if (Qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) {
+                QueueFamily = i;
+                break;
+            }
+        }
+        if (QueueFamily == UINT32_MAX) {
+			std::cerr << "Device " << Props.deviceName << " has no compute queue family; skipping." << std::endl;
+            continue;
+        }
+
+        const uint32_t ValidBits =
+            (QueueFamily < QfCount) ? Qfs[QueueFamily].timestampValidBits : 0;
+        Caps.TimestampPeriodNs = l.timestampPeriod;
+        Caps.TimestampsSupported = ValidBits > 0 && l.timestampPeriod > 0.0f;
+
+        // Memory topology.
+        Caps.UnifiedMemory = Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
+            Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+        Caps.HasHostCached = false;
+        for (uint32_t i = 0; i < MemProps.memoryTypeCount; ++i) {
+            const VkMemoryPropertyFlags f = MemProps.memoryTypes[i].propertyFlags;
+            if ((f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) {
+                Caps.HasHostCached = true;
+            }
+        }
+        Caps.NonCoherentAtomSize = std::max<VkDeviceSize>(l.nonCoherentAtomSize, 1);
+
+        // --- Derived launch geometry ---
+        // 1D: 256 is a good default on desktop; Mali-class parts do better with
+        // 128, and the hard ceiling is whatever the device reports.
+        uint32_t Want1d = (Caps.Type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ? 128u : 256u;
+        Want1d = std::min(Want1d, Caps.MaxWorkgroupInvocations);
+        Want1d = std::min(Want1d, Caps.MaxWorkgroupSize[0]);
+        // bitonic_local.comp stages three uint32 arrays of one element per
+        // invocation in shared memory, so the workgroup must also fit that budget.
+        Want1d = std::min(Want1d, std::max<uint32_t>(Caps.MaxSharedMemoryBytes / 12u, 1u));
+        Caps.Wg1d = std::max(FloorPow2(Want1d), 1u);
+
+        // 2D: prefer 16x16, else 8x8 if 256 invocations are unsupported.
+        if (Caps.MaxWorkgroupInvocations >= 256 && Caps.MaxWorkgroupSize[0] >= 16 &&
+            Caps.MaxWorkgroupSize[1] >= 16) {
+            Caps.Wg2dX = 16;
+            Caps.Wg2dY = 16;
+        }
+        else {
+            Caps.Wg2dX = 8;
+            Caps.Wg2dY = 8;
+        }
+
+        // Scan: a bigger block means fewer scan levels, but it must fit both the
+        // invocation limit and the shared-memory budget (4 bytes per element).
+        uint32_t WantScan = std::min<uint32_t>(1024, Caps.MaxWorkgroupInvocations);
+        WantScan = std::min(WantScan, Caps.MaxWorkgroupSize[0]);
+        WantScan = std::min(WantScan, std::max<uint32_t>(Caps.MaxSharedMemoryBytes / 4u, 1u));
+        Caps.ScanWg = std::max(FloorPow2(WantScan), 1u);
+    
+		CapsList.push_back(Caps);
+    }
+
+    return CapsList;
 }
 
 std::string Context::DescribeDevice() const {
   std::ostringstream os;
-  os << "apriltag_vulkan: using " << caps_.name << " (" << DeviceTypeName(caps_.type)
-     << ", Vulkan " << VK_API_VERSION_MAJOR(caps_.api_version) << "."
-     << VK_API_VERSION_MINOR(caps_.api_version) << "."
-     << VK_API_VERSION_PATCH(caps_.api_version) << ")";
-  if (caps_.is_cpu_device()) {
+  os << "apriltag_vulkan: using " << m_Caps.Name << " (" << DeviceTypeName(m_Caps.Type)
+     << ", Vulkan " << VK_API_VERSION_MAJOR(m_Caps.ApiVersion) << "."
+     << VK_API_VERSION_MINOR(m_Caps.ApiVersion) << "."
+     << VK_API_VERSION_PATCH(m_Caps.ApiVersion) << ")";
+  if (m_Caps.IsCpuDevice()) {
     os << "\n  WARNING: this is a SOFTWARE Vulkan implementation running on the CPU. "
           "Timings here say nothing about GPU performance.";
   }
-  os << "\n  limits: maxComputeWorkGroupInvocations=" << caps_.max_workgroup_invocations
-     << ", maxComputeWorkGroupSize.x=" << caps_.max_workgroup_size[0]
-     << ", maxComputeSharedMemorySize=" << caps_.max_shared_memory_bytes
-     << ", float64=" << (caps_.has_shader_float64 ? "yes" : "no")
-     << ", int64=" << (caps_.has_shader_int64 ? "yes" : "no")
-     << ", 8bit_storage=" << (caps_.has_8bit_storage ? "yes" : "no")
-     << ", int64_atomics=" << (caps_.has_int64_atomics ? "yes" : "no")
-     << ", conditional_rendering=" << (caps_.has_conditional_rendering ? "yes" : "no")
-     << ", external_memory_host=" << (caps_.has_external_memory_host ? "yes" : "no")
-     << ", external_memory_dma_buf=" << (caps_.has_external_memory_dma_buf ? "yes" : "no")
-     << ", subgroup_ballot=" << (caps_.has_subgroup_ballot ? "yes" : "no")
-     << ", subgroup_arithmetic=" << (caps_.has_subgroup_arithmetic ? "yes" : "no");
-  os << "\n  chosen geometry: wg1d=" << caps_.wg1d << ", wg2d=" << caps_.wg2d_x << "x"
-     << caps_.wg2d_y << ", scan_wg=" << caps_.scan_wg
-     << ", unified_memory=" << (caps_.unified_memory ? "yes" : "no")
-     << ", host_cached=" << (caps_.has_host_cached ? "yes" : "no")
-     << ", timestamps=" << (caps_.timestamps_supported ? "yes" : "no");
+  os << "\n  limits: maxComputeWorkGroupInvocations=" << m_Caps.MaxWorkgroupInvocations
+     << ", maxComputeWorkGroupSize.x=" << m_Caps.MaxWorkgroupSize[0]
+     << ", maxComputeSharedMemorySize=" << m_Caps.MaxSharedMemoryBytes
+     << ", float64=" << (m_Caps.HasShaderFloat64 ? "yes" : "no")
+     << ", int64=" << (m_Caps.HasShaderInt64 ? "yes" : "no")
+     << ", 8bit_storage=" << (m_Caps.Has8bitStorage ? "yes" : "no")
+     << ", int64_atomics=" << (m_Caps.HasInt64Atomics ? "yes" : "no")
+     << ", conditional_rendering=" << (m_Caps.HasConditionalRendering ? "yes" : "no")
+     << ", external_memory_host=" << (m_Caps.HasExternalMemoryHost ? "yes" : "no")
+     << ", external_memory_dma_buf=" << (m_Caps.HasExternalMemoryDmaBuf ? "yes" : "no")
+     << ", subgroup_ballot=" << (m_Caps.HasSubgroupBallot ? "yes" : "no")
+     << ", subgroup_arithmetic=" << (m_Caps.HasSubgroupArithmetic ? "yes" : "no");
+  os << "\n  chosen geometry: wg1d=" << m_Caps.Wg1d << ", wg2d=" << m_Caps.Wg2dX << "x"
+     << m_Caps.Wg2dY << ", scan_wg=" << m_Caps.ScanWg
+     << ", unified_memory=" << (m_Caps.UnifiedMemory ? "yes" : "no")
+     << ", host_cached=" << (m_Caps.HasHostCached ? "yes" : "no")
+     << ", timestamps=" << (m_Caps.TimestampsSupported ? "yes" : "no");
   return os.str();
 }
 
-std::string Context::DescribeDevice(const DeviceCaps &caps) {
+std::string Context::DescribeDevice(const DeviceCaps &Caps) {
     std::ostringstream os;
-    os << "apriltag_vulkan: using " << caps.name << " (" << DeviceTypeName(caps.type)
-        << ", Vulkan " << VK_API_VERSION_MAJOR(caps.api_version) << "."
-        << VK_API_VERSION_MINOR(caps.api_version) << "."
-        << VK_API_VERSION_PATCH(caps.api_version) << ")";
-    if (caps.is_cpu_device()) {
+    os << "apriltag_vulkan: using " << Caps.Name << " (" << DeviceTypeName(Caps.Type)
+        << ", Vulkan " << VK_API_VERSION_MAJOR(Caps.ApiVersion) << "."
+        << VK_API_VERSION_MINOR(Caps.ApiVersion) << "."
+        << VK_API_VERSION_PATCH(Caps.ApiVersion) << ")";
+    if (Caps.IsCpuDevice()) {
         os << "\n  WARNING: this is a SOFTWARE Vulkan implementation running on the CPU. "
             "Timings here say nothing about GPU performance.";
     }
-    os << "\n  limits: maxComputeWorkGroupInvocations=" << caps.max_workgroup_invocations
-        << ", maxComputeWorkGroupSize.x=" << caps.max_workgroup_size[0]
-        << ", maxComputeSharedMemorySize=" << caps.max_shared_memory_bytes
-        << ", float64=" << (caps.has_shader_float64 ? "yes" : "no")
-        << ", int64=" << (caps.has_shader_int64 ? "yes" : "no");
-    os << "\n  chosen geometry: wg1d=" << caps.wg1d << ", wg2d=" << caps.wg2d_x << "x"
-        << caps.wg2d_y << ", scan_wg=" << caps.scan_wg
-        << ", unified_memory=" << (caps.unified_memory ? "yes" : "no")
-        << ", host_cached=" << (caps.has_host_cached ? "yes" : "no")
-        << ", timestamps=" << (caps.timestamps_supported ? "yes" : "no");
+    os << "\n  limits: maxComputeWorkGroupInvocations=" << Caps.MaxWorkgroupInvocations
+        << ", maxComputeWorkGroupSize.x=" << Caps.MaxWorkgroupSize[0]
+        << ", maxComputeSharedMemorySize=" << Caps.MaxSharedMemoryBytes
+        << ", float64=" << (Caps.HasShaderFloat64 ? "yes" : "no")
+        << ", int64=" << (Caps.HasShaderInt64 ? "yes" : "no");
+    os << "\n  chosen geometry: wg1d=" << Caps.Wg1d << ", wg2d=" << Caps.Wg2dX << "x"
+        << Caps.Wg2dY << ", scan_wg=" << Caps.ScanWg
+        << ", unified_memory=" << (Caps.UnifiedMemory ? "yes" : "no")
+        << ", host_cached=" << (Caps.HasHostCached ? "yes" : "no")
+        << ", timestamps=" << (Caps.TimestampsSupported ? "yes" : "no");
     return os.str();
 }
 
-}  // namespace apriltag_vulkan::vk
+}  // namespace vkat::vk

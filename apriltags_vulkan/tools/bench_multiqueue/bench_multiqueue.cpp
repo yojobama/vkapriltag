@@ -4,7 +4,7 @@
 //   [--iterations N] [--decimation N] [--cpu-threads N] [--fps N] [--family N] [--probe-margin G] [--import]
 //   [--async-upload] [--depth 1|2]
 // single: every stream shares queue 0. per-stream: one queue per stream on the primary family.
-// alternate: queues interleaved across both compute families; auto: ContextOptions::expected_streams
+// alternate: queues interleaved across both compute families; auto: ContextOptions::ExpectedStreams
 // with Context::StreamSlot. --fps paces each stream like a camera (0 = free-running). --depth 2
 // gives each stream's FramePipeline a second detector on the same queue (two frames in flight).
 #include <algorithm>
@@ -32,14 +32,19 @@
 
 namespace {
 
-void *AlignedAlloc(size_t alignment, size_t bytes) {
+// Returns a new aligned block, or null on failure; free it with AlignedFree().
+// Alignment: in bytes, a power of two.
+// Bytes: the size, a multiple of Alignment.
+void *AlignedAlloc(size_t Alignment, size_t Bytes) {
 #ifdef _WIN32
-  return _aligned_malloc(bytes, alignment);
+  return _aligned_malloc(Bytes, Alignment);
 #else
-  return std::aligned_alloc(alignment, bytes);
+  return std::aligned_alloc(Alignment, Bytes);
 #endif
 }
 
+// Frees a block from AlignedAlloc().
+// p: the block; may be null.
 void AlignedFree(void *p) {
 #ifdef _WIN32
   _aligned_free(p);
@@ -52,265 +57,271 @@ using Clock = std::chrono::steady_clock;
 using Ms = std::chrono::duration<double, std::milli>;
 
 struct Stream {
-  std::unique_ptr<apriltag_vulkan::vk::Lane> lane;
-  std::unique_ptr<apriltag_vulkan::vk::Lane> transfer_lane;
+  std::unique_ptr<vkat::vk::Lane> pLane;
+  std::unique_ptr<vkat::vk::Lane> pTransferLane;
   // The second detector's own lanes on the same queues (a Lane is not thread-safe).
-  std::unique_ptr<apriltag_vulkan::vk::Lane> lane2, transfer_lane2;
-  std::unique_ptr<apriltag_vulkan::GpuDetector> detector, detector2;
-  std::unique_ptr<apriltag_vulkan::QuadDecode> quad_decode;
-  apriltag_vulkan::TagDecoderConfig decoder_config;
-  std::unique_ptr<apriltag_vulkan::TagDecoder> tag_decoder;
-  std::unique_ptr<apriltag_vulkan::FramePipeline> pipeline;
+  std::unique_ptr<vkat::vk::Lane> pLane2, pTransferLane2;
+  std::unique_ptr<vkat::GpuDetector> pDetector, pDetector2;
+  std::unique_ptr<vkat::QuadDecode> pQuadDecode;
+  vkat::TagDecoderConfig DecoderConfig;
+  std::unique_ptr<vkat::TagDecoder> pTagDecoder;
+  std::unique_ptr<vkat::FramePipeline> pPipeline;
   // Aligned so they can be imported; depth + 1 of them are used in turn.
-  uint8_t *frames[3] = {nullptr, nullptr, nullptr};
-  size_t frame_alloc = 0;
-  std::vector<double> latency_ms;
-  int late = 0;
+  uint8_t *pFrames[3] = {nullptr, nullptr, nullptr};
+  size_t FrameAlloc = 0;
+  std::vector<double> LatencyMs;
+  int Late = 0;
 
   // Releases users before what they use: pipeline and decoders, detector (and its imports), frames.
   ~Stream() {
-    pipeline.reset();
-    tag_decoder.reset();
-    detector2.reset();
-    detector.reset();
-    for (uint8_t *frame : frames) AlignedFree(frame);
+    pPipeline.reset();
+    pTagDecoder.reset();
+    pDetector2.reset();
+    pDetector.reset();
+    for (uint8_t *pFrame : pFrames) AlignedFree(pFrame);
   }
 };
 
-std::mutex g_expected_mutex;
-std::vector<int> g_expected_ids;
-bool g_have_expected = false;
-std::atomic<int> g_mismatches{0};
+std::mutex g_ExpectedMutex;
+std::vector<int> g_ExpectedIds;
+bool g_HaveExpected = false;
+std::atomic<int> g_Mismatches{0};
 
-std::vector<int> SortedIds(const apriltag_vulkan::DetectionList &dets) {
-  std::vector<int> ids;
-  for (const apriltag_vulkan::Detection &d : dets) ids.push_back(d.id);
-  std::sort(ids.begin(), ids.end());
-  return ids;
+// Returns the detections' tag ids in ascending order.
+// Detections: the detections of one frame.
+std::vector<int> SortedIds(const vkat::DetectionList &Detections) {
+  std::vector<int> Ids;
+  for (const vkat::Detection &d : Detections) Ids.push_back(d.Id);
+  std::sort(Ids.begin(), Ids.end());
+  return Ids;
 }
 
-void CheckResult(const apriltag_vulkan::DetectionList &dets) {
-  const std::vector<int> ids = SortedIds(dets);
-  std::lock_guard<std::mutex> lock(g_expected_mutex);
-  if (!g_have_expected) {
-    g_expected_ids = ids;
-    g_have_expected = true;
-  } else if (ids != g_expected_ids) {
-    g_mismatches.fetch_add(1);
+// Keeps the first call's tag ids as the expected ones and counts later calls that differ in g_Mismatches. Thread-safe.
+// Detections: the detections of one frame.
+void CheckResult(const vkat::DetectionList &Detections) {
+  const std::vector<int> Ids = SortedIds(Detections);
+  std::lock_guard<std::mutex> Lock(g_ExpectedMutex);
+  if (!g_HaveExpected) {
+    g_ExpectedIds = Ids;
+    g_HaveExpected = true;
+  } else if (Ids != g_ExpectedIds) {
+    g_Mismatches.fetch_add(1);
   }
 }
 
 }  // namespace
 
-int main(int argc, char **argv) {
-  std::string pgm_path, mode = "per-stream";
-  int streams = 1, iterations = 300, cpu_threads = 0, family = -1;
-  double fps = 0.0;
-  bool async_upload = false;  // stage-copy the frame on a transfer-only queue
-  bool import_frames = false;  // zero-copy host-pointer import of the frame buffers
-  uint32_t decimation = 2;
-  float probe_margin = 0.0f;  // TagDecoder margin gate, grey levels (0 = off)
-  int depth = 1;  // frames in flight per stream's FramePipeline
+// Runs the streams and prints throughput and latency. Returns 0, 1 on an error or 2 if the detections ever differed.
+// Argc: the number of command line arguments.
+// pArgv: the options listed at the top of the file.
+int main(int Argc, char **pArgv) {
+  std::string PgmPath, Mode = "per-stream";
+  int Streams = 1, Iterations = 300, CpuThreads = 0, QueueFamily = -1;
+  double Fps = 0.0;
+  bool AsyncUpload = false;  // stage-copy the frame on a transfer-only queue
+  bool ImportFrames = false;  // zero-copy host-pointer import of the frame buffers
+  uint32_t Decimation = 2;
+  float ProbeMargin = 0.0f;  // TagDecoder margin gate, grey levels (0 = off)
+  int Depth = 1;  // frames in flight per stream's FramePipeline
 
-  for (int i = 1; i < argc; ++i) {
-    const std::string arg = argv[i];
-    auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
-    if (arg == "--pgm") {
-      pgm_path = next();
-    } else if (arg == "--streams") {
-      streams = std::max(1, std::stoi(next()));
-    } else if (arg == "--mode") {
-      mode = next();
-    } else if (arg == "--iterations") {
-      iterations = std::max(1, std::stoi(next()));
-    } else if (arg == "--decimation") {
-      decimation = static_cast<uint32_t>(std::max(1, std::stoi(next())));
-    } else if (arg == "--cpu-threads") {
-      cpu_threads = std::max(1, std::stoi(next()));
-    } else if (arg == "--fps") {
-      fps = std::stod(next());
-    } else if (arg == "--family") {
-      family = std::stoi(next());
-    } else if (arg == "--import") {
-      import_frames = true;
-    } else if (arg == "--probe-margin") {
-      probe_margin = std::stof(next());
-    } else if (arg == "--async-upload") {
-      async_upload = true;
-    } else if (arg == "--depth") {
-      depth = std::min(2, std::max(1, std::stoi(next())));
+  for (int i = 1; i < Argc; ++i) {
+    const std::string Arg = pArgv[i];
+    auto Next = [&]() -> std::string { return i + 1 < Argc ? pArgv[++i] : std::string(); };
+    if (Arg == "--pgm") {
+      PgmPath = Next();
+    } else if (Arg == "--streams") {
+      Streams = std::max(1, std::stoi(Next()));
+    } else if (Arg == "--mode") {
+      Mode = Next();
+    } else if (Arg == "--iterations") {
+      Iterations = std::max(1, std::stoi(Next()));
+    } else if (Arg == "--decimation") {
+      Decimation = static_cast<uint32_t>(std::max(1, std::stoi(Next())));
+    } else if (Arg == "--cpu-threads") {
+      CpuThreads = std::max(1, std::stoi(Next()));
+    } else if (Arg == "--fps") {
+      Fps = std::stod(Next());
+    } else if (Arg == "--family") {
+      QueueFamily = std::stoi(Next());
+    } else if (Arg == "--import") {
+      ImportFrames = true;
+    } else if (Arg == "--probe-margin") {
+      ProbeMargin = std::stof(Next());
+    } else if (Arg == "--async-upload") {
+      AsyncUpload = true;
+    } else if (Arg == "--depth") {
+      Depth = std::min(2, std::max(1, std::stoi(Next())));
     } else {
-      std::cerr << "Unknown argument: " << arg << std::endl;
+      std::cerr << "Unknown argument: " << Arg << std::endl;
       return 1;
     }
   }
-  if (pgm_path.empty() || (mode != "single" && mode != "per-stream" && mode != "alternate" && mode != "auto")) {
+  if (PgmPath.empty() || (Mode != "single" && Mode != "per-stream" && Mode != "alternate" && Mode != "auto")) {
     std::cerr << "Usage: bench_multiqueue --pgm <file> [--streams N] "
                  "[--mode single|per-stream|alternate|auto] [--iterations N] [--decimation N] "
                  "[--cpu-threads N] [--fps N] [--family N] [--probe-margin G] [--import] "
                  "[--async-upload] [--depth 1|2]\n";
     return 1;
   }
-  if (cpu_threads == 0) {
-    cpu_threads = std::max(1, static_cast<int>(std::thread::hardware_concurrency()) / streams);
+  if (CpuThreads == 0) {
+    CpuThreads = std::max(1, static_cast<int>(std::thread::hardware_concurrency()) / Streams);
   }
 
-  std::vector<uint8_t> gray;
-  uint32_t width = 0, height = 0;
-  if (!apriltag_vulkan::LoadGrayPgm(pgm_path, &gray, &width, &height)) {
-    std::cerr << "Failed to load PGM: " << pgm_path << std::endl;
+  std::vector<uint8_t> Grey;
+  uint32_t Width = 0, Height = 0;
+  if (!vkat::LoadGreyPgm(PgmPath, &Grey, &Width, &Height)) {
+    std::cerr << "Failed to load PGM: " << PgmPath << std::endl;
     return 1;
   }
-  const apriltag_vulkan::Family *tf = nullptr;
-  if (!setup_tag_family(&tf, "tag36h11")) return 1;
+  const vkat::Family *tf = nullptr;
+  if (!SetupTagFamily(&tf, "tag36h11")) return 1;
 
-  apriltag_vulkan::DetectorConfig config;
-  config.width = width;
-  config.height = height;
-  config.decimation = decimation;
-  config.tag_width = static_cast<uint32_t>(tf->width_at_border);
-  config.reversed_border = tf->reversed_border;
-  config.normal_border = !tf->reversed_border;
+  vkat::DetectorConfig Config;
+  Config.Width = Width;
+  Config.Height = Height;
+  Config.Decimation = Decimation;
+  Config.TagWidth = static_cast<uint32_t>(tf->WidthAtBorder);
+  Config.ReversedBorder = tf->ReversedBorder;
+  Config.NormalBorder = !tf->ReversedBorder;
 
-  int status = 0;
+  int ExitStatus = 0;
   try {
-    apriltag_vulkan::vk::ContextOptions opts;
-    opts.queue_family = family;
-    opts.queues_per_family = (mode == "auto") ? 1u : static_cast<uint32_t>(streams);
-    opts.use_transfer_family = async_upload;
-    opts.use_secondary_compute_family = (mode == "alternate");
-    if (mode == "auto") opts.expected_streams = static_cast<uint32_t>(streams);
-    apriltag_vulkan::vk::Context ctx(opts);
-    const size_t queue_count = ctx.queue_count();
-    if (import_frames && !ctx.caps().has_external_memory_host) {
+    vkat::vk::ContextOptions Opts;
+    Opts.QueueFamily = QueueFamily;
+    Opts.QueuesPerFamily = (Mode == "auto") ? 1u : static_cast<uint32_t>(Streams);
+    Opts.UseTransferFamily = AsyncUpload;
+    Opts.UseSecondaryComputeFamily = (Mode == "alternate");
+    if (Mode == "auto") Opts.ExpectedStreams = static_cast<uint32_t>(Streams);
+    vkat::vk::Context Ctx(Opts);
+    const size_t QueueCount = Ctx.GetQueueCount();
+    if (ImportFrames && !Ctx.GetCaps().HasExternalMemoryHost) {
       std::cerr << "warning: VK_EXT_external_memory_host unavailable; --import ignored\n";
-      import_frames = false;
+      ImportFrames = false;
     }
     // Declared after the Context so the streams are destroyed first, also when an exception unwinds.
-    std::vector<Stream> pool(static_cast<size_t>(streams));
+    std::vector<Stream> Pool(static_cast<size_t>(Streams));
 
     // Queue slot per stream.
-    std::vector<size_t> slots;
-    for (size_t q = 0; q < ctx.queue_count(); ++q) {
-      if (mode == "alternate" || mode == "auto" || ctx.queue_slot_family(q) == ctx.queue_family())
-        slots.push_back(q);
+    std::vector<size_t> Slots;
+    for (size_t q = 0; q < Ctx.GetQueueCount(); ++q) {
+      if (Mode == "alternate" || Mode == "auto" || Ctx.GetQueueSlotFamily(q) == Ctx.GetQueueFamily())
+        Slots.push_back(q);
     }
 
-    for (int s = 0; s < streams; ++s) {
-      Stream &st = pool[static_cast<size_t>(s)];
-      const size_t slot = (mode == "single") ? 0
-                          : (mode == "auto")  ? ctx.StreamSlot(static_cast<size_t>(s))
-                                              : slots[static_cast<size_t>(s) % slots.size()];
-      st.lane = ctx.CreateLane(slot);
-      if (async_upload) {
-        if (ctx.transfer_queue_count() == 0) {
+    for (int s = 0; s < Streams; ++s) {
+      Stream &st = Pool[static_cast<size_t>(s)];
+      const size_t Slot = (Mode == "single") ? 0
+                          : (Mode == "auto")  ? Ctx.StreamSlot(static_cast<size_t>(s))
+                                              : Slots[static_cast<size_t>(s) % Slots.size()];
+      st.pLane = Ctx.CreateLane(Slot);
+      if (AsyncUpload) {
+        if (Ctx.GetTransferQueueCount() == 0) {
           std::cerr << "warning: no transfer-only queue family; --async-upload ignored\n";
-          async_upload = false;
+          AsyncUpload = false;
         } else {
-          st.transfer_lane = ctx.CreateTransferLane(static_cast<size_t>(s));
+          st.pTransferLane = Ctx.CreateTransferLane(static_cast<size_t>(s));
         }
       }
-      st.detector = std::make_unique<apriltag_vulkan::GpuDetector>(
-          ctx, *st.lane, st.transfer_lane.get(), config);
-      st.quad_decode = std::make_unique<apriltag_vulkan::QuadDecode>(config);
-      st.decoder_config.families = {tf};
-      st.decoder_config.refine_edges = true;
-      st.tag_decoder = std::make_unique<apriltag_vulkan::TagDecoder>(
-          st.decoder_config, decimation, static_cast<uint32_t>(cpu_threads),
-          apriltag_vulkan::RefineEdgesMethod::kExact, probe_margin);
-      if (depth == 2) {
-        st.lane2 = ctx.CreateLane(slot);
-        if (st.transfer_lane) st.transfer_lane2 = ctx.CreateTransferLane(static_cast<size_t>(s));
-        st.detector2 = std::make_unique<apriltag_vulkan::GpuDetector>(
-            ctx, *st.lane2, st.transfer_lane2.get(), config);
-        st.pipeline = std::make_unique<apriltag_vulkan::FramePipeline>(
-            *st.detector, *st.detector2, *st.quad_decode, *st.tag_decoder);
+      st.pDetector = std::make_unique<vkat::GpuDetector>(
+          Ctx, *st.pLane, st.pTransferLane.get(), Config);
+      st.pQuadDecode = std::make_unique<vkat::QuadDecode>(Config);
+      st.DecoderConfig.pFamilies = {tf};
+      st.DecoderConfig.RefineQuadEdges = true;
+      st.pTagDecoder = std::make_unique<vkat::TagDecoder>(
+          st.DecoderConfig, Decimation, static_cast<uint32_t>(CpuThreads), ProbeMargin);
+      if (Depth == 2) {
+        st.pLane2 = Ctx.CreateLane(Slot);
+        if (st.pTransferLane) st.pTransferLane2 = Ctx.CreateTransferLane(static_cast<size_t>(s));
+        st.pDetector2 = std::make_unique<vkat::GpuDetector>(
+            Ctx, *st.pLane2, st.pTransferLane2.get(), Config);
+        st.pPipeline = std::make_unique<vkat::FramePipeline>(
+            *st.pDetector, *st.pDetector2, *st.pQuadDecode, *st.pTagDecoder);
       } else {
-        st.pipeline = std::make_unique<apriltag_vulkan::FramePipeline>(
-            *st.detector, *st.quad_decode, *st.tag_decoder);
+        st.pPipeline = std::make_unique<vkat::FramePipeline>(
+            *st.pDetector, *st.pQuadDecode, *st.pTagDecoder);
       }
-      const size_t align = std::max<size_t>(4096, ctx.caps().min_host_pointer_alignment);
-      st.frame_alloc = (gray.size() + align - 1) / align * align;
-      for (int b = 0; b <= depth; ++b) {
-        st.frames[b] = static_cast<uint8_t *>(AlignedAlloc(align, st.frame_alloc));
-        std::memset(st.frames[b], 0, st.frame_alloc);
-        std::memcpy(st.frames[b], gray.data(), gray.size());
-        if (import_frames) st.detector->ImportHostFrame(st.frames[b], st.frame_alloc);
-        if (import_frames && st.detector2) st.detector2->ImportHostFrame(st.frames[b], st.frame_alloc);
+      const size_t Align = std::max<size_t>(4096, Ctx.GetCaps().MinHostPointerAlignment);
+      st.FrameAlloc = (Grey.size() + Align - 1) / Align * Align;
+      for (int b = 0; b <= Depth; ++b) {
+        st.pFrames[b] = static_cast<uint8_t *>(AlignedAlloc(Align, st.FrameAlloc));
+        std::memset(st.pFrames[b], 0, st.FrameAlloc);
+        std::memcpy(st.pFrames[b], Grey.data(), Grey.size());
+        if (ImportFrames) st.pDetector->ImportHostFrame(st.pFrames[b], st.FrameAlloc);
+        if (ImportFrames && st.pDetector2) st.pDetector2->ImportHostFrame(st.pFrames[b], st.FrameAlloc);
       }
-      st.latency_ms.reserve(static_cast<size_t>(iterations));
+      st.LatencyMs.reserve(static_cast<size_t>(Iterations));
     }
 
-    for (Stream &st : pool) {  // warm-up, serial
+    for (Stream &st : Pool) {  // warm-up, serial
       for (int i = 0; i < 20; ++i) {
-        const apriltag_vulkan::DetectionList *r = st.pipeline->Push(st.frames[i % (depth + 1)], width, height,
-                                                                    config.reversed_border);
+        const vkat::DetectionList *r = st.pPipeline->Push(st.pFrames[i % (Depth + 1)], Width, Height,
+                                                          Config.ReversedBorder);
         if (r != nullptr) CheckResult(*r);
       }
-      while (const apriltag_vulkan::DetectionList *r = st.pipeline->Flush()) CheckResult(*r);
+      while (const vkat::DetectionList *r = st.pPipeline->Flush()) CheckResult(*r);
     }
 
-    std::atomic<int> ready{0};
+    std::atomic<int> Ready{0};
     std::atomic<bool> go{false};
-    Clock::time_point start;
-    std::vector<std::thread> threads;
-    const double period_ms = fps > 0.0 ? 1000.0 / fps : 0.0;
-    for (Stream &st : pool) {
-      threads.emplace_back([&, sp = &st] {
-        ready.fetch_add(1);
+    Clock::time_point Start;
+    std::vector<std::thread> Threads;
+    const double PeriodMs = Fps > 0.0 ? 1000.0 / Fps : 0.0;
+    for (Stream &st : Pool) {
+      Threads.emplace_back([&, sp = &st] {
+        Ready.fetch_add(1);
         while (!go.load(std::memory_order_acquire)) std::this_thread::yield();
-        std::vector<Clock::time_point> pushed(static_cast<size_t>(iterations));
-        for (int k = 0; k < iterations; ++k) {
-          if (period_ms > 0.0) {
-            const auto due = start + std::chrono::duration_cast<Clock::duration>(Ms(period_ms * k));
-            std::this_thread::sleep_until(due);
-            if (Ms(Clock::now() - due).count() > 0.5 * period_ms) ++sp->late;
+        std::vector<Clock::time_point> Pushed(static_cast<size_t>(Iterations));
+        for (int k = 0; k < Iterations; ++k) {
+          if (PeriodMs > 0.0) {
+            const auto Due = Start + std::chrono::duration_cast<Clock::duration>(Ms(PeriodMs * k));
+            std::this_thread::sleep_until(Due);
+            if (Ms(Clock::now() - Due).count() > 0.5 * PeriodMs) ++sp->Late;
           }
-          pushed[static_cast<size_t>(k)] = Clock::now();
-          const apriltag_vulkan::DetectionList *r = sp->pipeline->Push(sp->frames[k % (depth + 1)], width, height,
-                                                                       config.reversed_border);
-          if (r != nullptr && k >= depth) {
-            sp->latency_ms.push_back(
-                Ms(Clock::now() - pushed[static_cast<size_t>(k - depth)]).count());
+          Pushed[static_cast<size_t>(k)] = Clock::now();
+          const vkat::DetectionList *r = sp->pPipeline->Push(sp->pFrames[k % (Depth + 1)], Width, Height,
+                                                             Config.ReversedBorder);
+          if (r != nullptr && k >= Depth) {
+            sp->LatencyMs.push_back(
+                Ms(Clock::now() - Pushed[static_cast<size_t>(k - Depth)]).count());
             CheckResult(*r);
           }
         }
         // The frames still in flight finish in push order.
-        size_t drained = static_cast<size_t>(std::max(0, iterations - depth));
-        while (const apriltag_vulkan::DetectionList *r = sp->pipeline->Flush()) {
-          sp->latency_ms.push_back(Ms(Clock::now() - pushed[drained++]).count());
+        size_t Drained = static_cast<size_t>(std::max(0, Iterations - Depth));
+        while (const vkat::DetectionList *r = sp->pPipeline->Flush()) {
+          sp->LatencyMs.push_back(Ms(Clock::now() - Pushed[Drained++]).count());
           CheckResult(*r);
         }
       });
     }
-    while (ready.load() < streams) std::this_thread::yield();
-    start = Clock::now();
+    while (Ready.load() < Streams) std::this_thread::yield();
+    Start = Clock::now();
     go.store(true, std::memory_order_release);
-    for (std::thread &t : threads) t.join();
-    const double wall_s = std::chrono::duration<double>(Clock::now() - start).count();
+    for (std::thread &t : Threads) t.join();
+    const double WallS = std::chrono::duration<double>(Clock::now() - Start).count();
 
-    std::vector<double> all;
-    int late = 0;
-    for (const Stream &st : pool) {
-      all.insert(all.end(), st.latency_ms.begin(), st.latency_ms.end());
-      late += st.late;
+    std::vector<double> All;
+    int Late = 0;
+    for (const Stream &st : Pool) {
+      All.insert(All.end(), st.LatencyMs.begin(), st.LatencyMs.end());
+      Late += st.Late;
     }
-    std::sort(all.begin(), all.end());
-    const double total_fps = static_cast<double>(streams) * iterations / wall_s;
-    std::cout << "mode=" << mode << " streams=" << streams << " queues=" << queue_count
-              << " cpu_threads=" << cpu_threads << " target_fps=" << fps
-              << " import=" << import_frames << " async_upload=" << async_upload
-              << " depth=" << depth
-              << " total_fps=" << total_fps
-              << " per_stream_fps=" << total_fps / streams
-              << " latency_med_ms=" << all[all.size() / 2]
-              << " latency_p99_ms=" << all[static_cast<size_t>(all.size() * 0.99)]
-              << " late=" << late << " mismatches=" << g_mismatches.load() << std::endl;
-    status = g_mismatches.load() == 0 ? 0 : 2;
+    std::sort(All.begin(), All.end());
+    const double TotalFps = static_cast<double>(Streams) * Iterations / WallS;
+    std::cout << "mode=" << Mode << " streams=" << Streams << " queues=" << QueueCount
+              << " cpu_threads=" << CpuThreads << " target_fps=" << Fps
+              << " import=" << ImportFrames << " async_upload=" << AsyncUpload
+              << " depth=" << Depth
+              << " total_fps=" << TotalFps
+              << " per_stream_fps=" << TotalFps / Streams
+              << " latency_med_ms=" << All[All.size() / 2]
+              << " latency_p99_ms=" << All[static_cast<size_t>(All.size() * 0.99)]
+              << " late=" << Late << " mismatches=" << g_Mismatches.load() << std::endl;
+    ExitStatus = g_Mismatches.load() == 0 ? 0 : 2;
   } catch (const std::exception &e) {
     std::cerr << "Failed: " << e.what() << std::endl;
-    status = 1;
+    ExitStatus = 1;
   }
-  teardown_tag_family(&tf, "tag36h11");
-  return status;
+  TeardownTagFamily(&tf, "tag36h11");
+  return ExitStatus;
 }

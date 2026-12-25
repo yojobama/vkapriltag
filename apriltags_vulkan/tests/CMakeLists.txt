@@ -24,40 +24,47 @@ set_tests_properties(own_decode_random own_decode_reconcile own_decode_corpus PR
 add_executable(gpu_trace_test gpu_trace_test.cpp)
 target_include_directories(gpu_trace_test PRIVATE ${PROJECT_SOURCE_DIR}/library/src ${PROJECT_SOURCE_DIR}/tools/vk_eval)
 target_link_libraries(gpu_trace_test PRIVATE vkapriltag::internal)
+# Further arguments are internal settings, name=value.
 function(add_gpu_trace name decimation)
+  set(settings "")
+  foreach(setting IN LISTS ARGN)
+    list(APPEND settings --set ${setting})
+  endforeach()
   add_test(NAME gpu_trace_${name}
     COMMAND gpu_trace_test --image ${CMAKE_CURRENT_SOURCE_DIR}/corpus/one-tag/one-tag_640x480_000.png
-            --golden-root ${CMAKE_CURRENT_SOURCE_DIR}/gpu_trace --profile ${name} --decimation ${decimation})
+            --golden-root ${CMAKE_CURRENT_SOURCE_DIR}/gpu_trace --profile ${name} --decimation ${decimation} ${settings})
   set_tests_properties(gpu_trace_${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
-  if(ARGN)
-    set_tests_properties(gpu_trace_${name} PROPERTIES ENVIRONMENT "${ARGN}")
-  endif()
 endfunction()
 add_gpu_trace(default_d2 2)
 add_gpu_trace(default_d1 1)
 add_gpu_trace(default_d4 4)
-add_gpu_trace(no_subgroup_d2 2 "APRILTAG_VK_FORCE_NO_SUBGROUP=1")
-add_gpu_trace(no_int64_d2 2 "APRILTAG_VK_FORCE_NO_INT64_ATOMIC=1")
-add_gpu_trace(no_subgroup_no_int64_d2 2 "APRILTAG_VK_FORCE_NO_SUBGROUP=1;APRILTAG_VK_FORCE_NO_INT64_ATOMIC=1")
-add_gpu_trace(no_8bit_d2 2 "APRILTAG_VK_FORCE_NO_8BIT=1")
-add_gpu_trace(integrated_like_d2 2 "APRILTAG_VK_COUNT_RUNS=1;APRILTAG_VK_SPARSE=1;APRILTAG_VK_MERGE_X4=1;APRILTAG_VK_LEAN_TAIL=3;APRILTAG_VK_MERGE_BAND=0;APRILTAG_VK_SORT_COUNTING=1")
-add_gpu_trace(discrete_like_d2 2 "APRILTAG_VK_COUNT_RUNS=0;APRILTAG_VK_SPARSE=0;APRILTAG_VK_MERGE_X4=0;APRILTAG_VK_LEAN_TAIL=0;APRILTAG_VK_MERGE_BAND=8")
-add_gpu_trace(unfused_d2 2 "APRILTAG_VK_FUSE_SUBMITS=0")
-add_gpu_trace(unfused_d1 1 "APRILTAG_VK_FUSE_SUBMITS=0")
-add_gpu_trace(unfused_no_8bit_d2 2 "APRILTAG_VK_FUSE_SUBMITS=0;APRILTAG_VK_FORCE_NO_8BIT=1")
-add_gpu_trace(box_decimate_off_d2 2 "APRILTAG_VK_BOX_DECIMATE=0")
-add_gpu_trace(adaptive_floor_off_d2 2 "APRILTAG_VK_ADAPTIVE_FLOOR=0")
-add_gpu_trace(fused_threshold_off_d2 2 "APRILTAG_VK_FUSED_THRESHOLD=0")
-add_gpu_trace(uf_init_scan_off_d2 2 "APRILTAG_VK_UF_INIT_SCAN=0")
-add_gpu_trace(prerecord_off_d2 2 "APRILTAG_VK_PRERECORD=0")
+add_gpu_trace(no_subgroup_d2 2 force_no_subgroup=1)
+add_gpu_trace(no_int64_d2 2 force_no_int64_atomic=1)
+add_gpu_trace(no_subgroup_no_int64_d2 2 force_no_subgroup=1 force_no_int64_atomic=1)
+add_gpu_trace(no_8bit_d2 2 force_no_8bit=1)
+add_gpu_trace(integrated_like_d2 2 count_runs=1 sparse=1 merge_x4=1 lean_tail=3 merge_band=0 sort_counting=1)
+add_gpu_trace(discrete_like_d2 2 count_runs=0 sparse=0 merge_x4=0 lean_tail=0 merge_band=8)
+add_gpu_trace(unfused_d2 2 fuse_submits=0)
+add_gpu_trace(unfused_d1 1 fuse_submits=0)
+add_gpu_trace(unfused_no_8bit_d2 2 fuse_submits=0 force_no_8bit=1)
+add_gpu_trace(box_decimate_off_d2 2 box_decimate=0)
+add_gpu_trace(adaptive_floor_off_d2 2 adaptive_floor=0)
+add_gpu_trace(fused_threshold_off_d2 2 fused_threshold=0)
+add_gpu_trace(uf_init_scan_off_d2 2 uf_init_scan=0)
+add_gpu_trace(prerecord_off_d2 2 prerecord=0)
 
 # The public Detector in every mode (needs a Vulkan device).
 add_executable(facade_test facade_test.cpp)
 target_include_directories(facade_test PRIVATE ${PROJECT_SOURCE_DIR}/tools/vk_eval)
 target_link_libraries(facade_test PRIVATE vkapriltag::internal)
-foreach(group sync pipelined lifetime tracking crowded levels pose stride device threads filters errors yuyv nodevice)
+foreach(group sync pipelined lifetime tracking crowded levels pose stride device threads filters errors options trace yuyv nodevice)
   add_test(NAME facade_${group} COMMAND facade_test ${CMAKE_CURRENT_SOURCE_DIR}/corpus ${group})
   set_tests_properties(facade_${group} PROPERTIES TIMEOUT 300)
+endforeach()
+# The same groups with refinement and polish on the GPU.
+foreach(group sync lifetime threads stride levels pose)
+  add_test(NAME facade_gpu_${group} COMMAND facade_test ${CMAKE_CURRENT_SOURCE_DIR}/corpus ${group} --gpu-options)
+  set_tests_properties(facade_gpu_${group} PROPERTIES TIMEOUT 300)
 endforeach()
 set_tests_properties(facade_yuyv PROPERTIES SKIP_RETURN_CODE 77)
 set_tests_properties(facade_nodevice PROPERTIES ENVIRONMENT "VK_DRIVER_FILES=/nonexistent;VK_ICD_FILENAMES=/nonexistent")
@@ -67,6 +74,11 @@ foreach(group decode geometry geom edges quadfit quadfit32 options steps pool de
 endforeach()
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/plan)
 add_test(NAME unit_plan COMMAND unit_tests plan ${CMAKE_CURRENT_SOURCE_DIR}/plan)
+
+# Function comments, names and spelling of the C++ and shader sources.
+if(Python3_FOUND)
+  add_test(NAME style_lint COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/style_lint.py)
+endif()
 
 if(TARGET vk_eval AND Python3_FOUND)
   add_test(NAME golden_detections
@@ -80,14 +92,16 @@ if(TARGET vk_eval AND Python3_FOUND)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/golden_test.py
             --vk-eval $<TARGET_FILE:vk_eval>
             --corpus ${CMAKE_CURRENT_SOURCE_DIR}/corpus
-            --golden ${CMAKE_CURRENT_SOURCE_DIR}/golden)
-  set_tests_properties(golden_detections_bit_runs_off PROPERTIES TIMEOUT 600 ENVIRONMENT "APRILTAG_VK_BIT_RUNS=0")
+            --golden ${CMAKE_CURRENT_SOURCE_DIR}/golden
+            --vk-eval-arg=--set --vk-eval-arg=bit_runs=0)
+  set_tests_properties(golden_detections_bit_runs_off PROPERTIES TIMEOUT 600)
   add_test(NAME golden_detections_sort_counting_off
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/golden_test.py
             --vk-eval $<TARGET_FILE:vk_eval>
             --corpus ${CMAKE_CURRENT_SOURCE_DIR}/corpus
-            --golden ${CMAKE_CURRENT_SOURCE_DIR}/golden)
-  set_tests_properties(golden_detections_sort_counting_off PROPERTIES TIMEOUT 600 ENVIRONMENT "APRILTAG_VK_SORT_COUNTING=0")
+            --golden ${CMAKE_CURRENT_SOURCE_DIR}/golden
+            --vk-eval-arg=--set --vk-eval-arg=sort_counting=0)
+  set_tests_properties(golden_detections_sort_counting_off PROPERTIES TIMEOUT 600)
   add_test(NAME golden_detections_facade
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/golden_test.py
             --vk-eval $<TARGET_FILE:vk_eval>
@@ -95,6 +109,23 @@ if(TARGET vk_eval AND Python3_FOUND)
             --golden ${CMAKE_CURRENT_SOURCE_DIR}/golden
             --vk-eval-arg=--facade)
   set_tests_properties(golden_detections_facade PROPERTIES TIMEOUT 600)
+  # Refinement and polish on the GPU, in vk_eval's own loop and through the Detector.
+  add_test(NAME golden_detections_gpu_options
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/golden_test.py
+            --vk-eval $<TARGET_FILE:vk_eval>
+            --corpus ${CMAKE_CURRENT_SOURCE_DIR}/corpus
+            --golden ${CMAKE_CURRENT_SOURCE_DIR}/golden
+            --vk-eval-arg=--gpu-refine --vk-eval-arg=--gpu-polish
+            --vk-eval-arg=--set --vk-eval-arg=gpu_polish_tags=1)
+  set_tests_properties(golden_detections_gpu_options PROPERTIES TIMEOUT 600)
+  add_test(NAME golden_detections_gpu_options_facade
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/golden_test.py
+            --vk-eval $<TARGET_FILE:vk_eval>
+            --corpus ${CMAKE_CURRENT_SOURCE_DIR}/corpus
+            --golden ${CMAKE_CURRENT_SOURCE_DIR}/golden
+            --vk-eval-arg=--facade --vk-eval-arg=--gpu-refine --vk-eval-arg=--gpu-polish
+            --vk-eval-arg=--set --vk-eval-arg=gpu_polish_tags=1)
+  set_tests_properties(golden_detections_gpu_options_facade PROPERTIES TIMEOUT 600)
   add_test(NAME options_lint
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/options_lint.py
             --root ${PROJECT_SOURCE_DIR} --vk-eval $<TARGET_FILE:vk_eval>)

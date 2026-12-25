@@ -3,10 +3,9 @@
 #include "Geometry.h"
 
 #include <cmath>
-#include <cstring>
 #include <stdexcept>
 
-namespace apriltag_vulkan {
+namespace vkat {
 namespace {
 
 // Fixed-size stack arithmetic (row-major, m[row][col]); routines write into caller storage and do
@@ -16,85 +15,117 @@ using Vec3 = double[3];
 
 constexpr int kN = 4;  // tag corners (libapriltag's n_points)
 
-void Mat3Identity(Mat3 out) {
+// Writes the identity matrix.
+// Out: receives it.
+void Mat3Identity(Mat3 Out) {
   for (int i = 0; i < 3; ++i)
-    for (int j = 0; j < 3; ++j) out[i][j] = (i == j) ? 1.0 : 0.0;
+    for (int j = 0; j < 3; ++j) Out[i][j] = (i == j) ? 1.0 : 0.0;
 }
 
-void Mat3Copy(const Mat3 a, Mat3 out) {
+// Copies a matrix.
+// a: the source.
+// Out: the destination.
+void Mat3Copy(const Mat3 a, Mat3 Out) {
   for (int i = 0; i < 3; ++i)
-    for (int j = 0; j < 3; ++j) out[i][j] = a[i][j];
+    for (int j = 0; j < 3; ++j) Out[i][j] = a[i][j];
 }
 
-// out = a * b
-void Mat3Mul(const Mat3 a, const Mat3 b, Mat3 out) {
+// Computes a * b.
+// a: left matrix.
+// b: right matrix.
+// Out: receives the product; not one of the inputs.
+void Mat3Mul(const Mat3 a, const Mat3 b, Mat3 Out) {
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
       double s = 0.0;
       for (int k = 0; k < 3; ++k) s += a[i][k] * b[k][j];
-      out[i][j] = s;
+      Out[i][j] = s;
     }
   }
 }
 
-// out = a * b'
-void Mat3MulTransposed(const Mat3 a, const Mat3 b, Mat3 out) {
+// Computes a * b'.
+// a: left matrix.
+// b: right matrix.
+// Out: receives the product; not one of the inputs.
+void Mat3MulTransposed(const Mat3 a, const Mat3 b, Mat3 Out) {
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
       double s = 0.0;
       for (int k = 0; k < 3; ++k) s += a[i][k] * b[j][k];
-      out[i][j] = s;
+      Out[i][j] = s;
     }
   }
 }
 
-// out = a' * b
-void Mat3TransposedMul(const Mat3 a, const Mat3 b, Mat3 out) {
+// Computes a' * b.
+// a: left matrix.
+// b: right matrix.
+// Out: receives the product; not one of the inputs.
+void Mat3TransposedMul(const Mat3 a, const Mat3 b, Mat3 Out) {
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
       double s = 0.0;
       for (int k = 0; k < 3; ++k) s += a[k][i] * b[k][j];
-      out[i][j] = s;
+      Out[i][j] = s;
     }
   }
 }
 
-// out = a * x
-void Mat3MulVec(const Mat3 a, const Vec3 x, Vec3 out) {
-  for (int i = 0; i < 3; ++i) out[i] = a[i][0] * x[0] + a[i][1] * x[1] + a[i][2] * x[2];
+// Computes a * x.
+// a: the matrix.
+// x: the vector.
+// Out: receives the product; not x.
+void Mat3MulVec(const Mat3 a, const Vec3 x, Vec3 Out) {
+  for (int i = 0; i < 3; ++i) Out[i] = a[i][0] * x[0] + a[i][1] * x[1] + a[i][2] * x[2];
 }
 
-// out = a' * x
-void Mat3TransposedMulVec(const Mat3 a, const Vec3 x, Vec3 out) {
-  for (int i = 0; i < 3; ++i) out[i] = a[0][i] * x[0] + a[1][i] * x[1] + a[2][i] * x[2];
+// Computes a' * x.
+// a: the matrix.
+// x: the vector.
+// Out: receives the product; not x.
+void Mat3TransposedMulVec(const Mat3 a, const Vec3 x, Vec3 Out) {
+  for (int i = 0; i < 3; ++i) Out[i] = a[0][i] * x[0] + a[1][i] * x[1] + a[2][i] * x[2];
 }
 
+// Returns the determinant.
+// a: the matrix.
 double Mat3Det(const Mat3 a) { return geom::Det3(&a[0][0]); }
 
-// Adjugate inverse. Returns false when `a` is singular to working precision.
-bool Mat3Inverse(const Mat3 a, Mat3 out) {
-  const double det = Mat3Det(a);
-  if (!(std::fabs(det) > 0.0) || !std::isfinite(det)) return false;
-  const double inv_det = 1.0 / det;
-  geom::Adjugate3(&a[0][0], inv_det, &out[0][0]);
+// Inverts a matrix by its adjugate. Returns false when the determinant is zero or a result is not finite.
+// a: the matrix.
+// Out: receives the inverse; unspecified on failure.
+bool Mat3Inverse(const Mat3 a, Mat3 Out) {
+  const double Det = Mat3Det(a);
+  if (!(std::fabs(Det) > 0.0) || !std::isfinite(Det)) return false;
+  const double inv_det = 1.0 / Det;
+  geom::Adjugate3(&a[0][0], inv_det, &Out[0][0]);
   for (int i = 0; i < 3; ++i)
     for (int j = 0; j < 3; ++j)
-      if (!std::isfinite(out[i][j])) return false;
+      if (!std::isfinite(Out[i][j])) return false;
   return true;
 }
 
-void Vec3Cross(const Vec3 a, const Vec3 b, Vec3 out) {
-  out[0] = a[1] * b[2] - a[2] * b[1];
-  out[1] = a[2] * b[0] - a[0] * b[2];
-  out[2] = a[0] * b[1] - a[1] * b[0];
+// Computes the cross product a x b.
+// a: left vector.
+// b: right vector.
+// Out: receives the product; not one of the inputs.
+void Vec3Cross(const Vec3 a, const Vec3 b, Vec3 Out) {
+  Out[0] = a[1] * b[2] - a[2] * b[1];
+  Out[1] = a[2] * b[0] - a[0] * b[2];
+  Out[2] = a[0] * b[1] - a[1] * b[0];
 }
 
+// Returns the dot product.
+// a: one vector.
+// b: the other.
 double Vec3Dot(const Vec3 a, const Vec3 b) {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-// Normalises in place; returns false on a (near-)zero vector.
-bool Vec3Normalize(Vec3 v) {
+// Scales a vector to unit length. Returns false, leaving it unchanged, for a zero or non-finite length.
+// v: the vector.
+bool Vec3Normalise(Vec3 v) {
   const double n = std::sqrt(Vec3Dot(v, v));
   if (!(n > 0.0) || !std::isfinite(n)) return false;
   for (int i = 0; i < 3; ++i) v[i] /= n;
@@ -102,282 +133,299 @@ bool Vec3Normalize(Vec3 v) {
 }
 
 // --- Singular value decomposition of a 3x3 -------------------------------
-//
-// M = U * diag(sv) * V' with singular values non-negative and sorted descending, via cyclic
-// Jacobi on M'M. The column of U for a zero singular value is the cross product of the other two.
-// Returns false, with U incomplete, when two or more singular values are zero.
+
+// Computes M = U * diag(sv) * V', singular values descending, by cyclic Jacobi on M'M. The column of U for a zero
+// singular value is the cross product of the other two. Returns false, with U incomplete, when two or more are zero.
+// M: the matrix.
+// U: receives the left singular vectors.
+// sv: receives the singular values.
+// V: receives the right singular vectors.
 bool Svd3x3(const Mat3 M, Mat3 U, double sv[3], Mat3 V) {
   Mat3 A;
   Mat3TransposedMul(M, M, A);
   Mat3Identity(V);
 
-  for (int sweep = 0; sweep < 24; ++sweep) {
-    const double off = std::fabs(A[0][1]) + std::fabs(A[0][2]) + std::fabs(A[1][2]);
-    if (!(off > 1e-300)) break;
+  for (int Sweep = 0; Sweep < 24; ++Sweep) {
+    const double Off = std::fabs(A[0][1]) + std::fabs(A[0][2]) + std::fabs(A[1][2]);
+    if (!(Off > 1e-300)) break;
     for (int p = 0; p < 2; ++p) {
       for (int q = p + 1; q < 3; ++q) {
         if (!(std::fabs(A[p][q]) > 0.0)) continue;
         // Jacobi rotation zeroing A[p][q].
-        const double theta = (A[q][q] - A[p][p]) / (2.0 * A[p][q]);
-        const double t = (theta >= 0.0 ? 1.0 : -1.0) /
-                         (std::fabs(theta) + std::sqrt(theta * theta + 1.0));
+        const double Theta = (A[q][q] - A[p][p]) / (2.0 * A[p][q]);
+        const double t = (Theta >= 0.0 ? 1.0 : -1.0) /
+                         (std::fabs(Theta) + std::sqrt(Theta * Theta + 1.0));
         const double c = 1.0 / std::sqrt(t * t + 1.0);
         const double s = t * c;
         for (int k = 0; k < 3; ++k) {
-          const double akp = A[k][p], akq = A[k][q];
-          A[k][p] = c * akp - s * akq;
-          A[k][q] = s * akp + c * akq;
+          const double Akp = A[k][p], Akq = A[k][q];
+          A[k][p] = c * Akp - s * Akq;
+          A[k][q] = s * Akp + c * Akq;
         }
         for (int k = 0; k < 3; ++k) {
-          const double apk = A[p][k], aqk = A[q][k];
-          A[p][k] = c * apk - s * aqk;
-          A[q][k] = s * apk + c * aqk;
+          const double Apk = A[p][k], Aqk = A[q][k];
+          A[p][k] = c * Apk - s * Aqk;
+          A[q][k] = s * Apk + c * Aqk;
         }
         for (int k = 0; k < 3; ++k) {
-          const double vkp = V[k][p], vkq = V[k][q];
-          V[k][p] = c * vkp - s * vkq;
-          V[k][q] = s * vkp + c * vkq;
+          const double Vkp = V[k][p], Vkq = V[k][q];
+          V[k][p] = c * Vkp - s * Vkq;
+          V[k][q] = s * Vkp + c * Vkq;
         }
       }
     }
   }
 
   // Eigenvalues of A are the squared singular values; sort descending.
-  double lambda[3] = {A[0][0], A[1][1], A[2][2]};
-  int order[3] = {0, 1, 2};
+  double Lambda[3] = {A[0][0], A[1][1], A[2][2]};
+  int Order[3] = {0, 1, 2};
   for (int i = 0; i < 3; ++i) {
     for (int j = i + 1; j < 3; ++j) {
-      if (lambda[order[j]] > lambda[order[i]]) {
-        const int tmp = order[i];
-        order[i] = order[j];
-        order[j] = tmp;
+      if (Lambda[Order[j]] > Lambda[Order[i]]) {
+        const int Tmp = Order[i];
+        Order[i] = Order[j];
+        Order[j] = Tmp;
       }
     }
   }
 
   Mat3 Vs;
   for (int c = 0; c < 3; ++c) {
-    sv[c] = std::sqrt(lambda[order[c]] > 0.0 ? lambda[order[c]] : 0.0);
-    for (int r = 0; r < 3; ++r) Vs[r][c] = V[r][order[c]];
+    sv[c] = std::sqrt(Lambda[Order[c]] > 0.0 ? Lambda[Order[c]] : 0.0);
+    for (int r = 0; r < 3; ++r) Vs[r][c] = V[r][Order[c]];
   }
   Mat3Copy(Vs, V);
 
-  const double tol = (sv[0] > 0.0 ? sv[0] : 1.0) * 1e-14;
-  int deficient = -1;
+  const double Tol = (sv[0] > 0.0 ? sv[0] : 1.0) * 1e-14;
+  int Deficient = -1;
   for (int c = 0; c < 3; ++c) {
-    if (sv[c] > tol) {
+    if (sv[c] > Tol) {
       for (int r = 0; r < 3; ++r) {
-        double acc = 0.0;
-        for (int k = 0; k < 3; ++k) acc += M[r][k] * V[k][c];
-        U[r][c] = acc / sv[c];
+        double Acc = 0.0;
+        for (int k = 0; k < 3; ++k) Acc += M[r][k] * V[k][c];
+        U[r][c] = Acc / sv[c];
       }
     } else {
-      if (deficient >= 0) return false;
-      deficient = c;
+      if (Deficient >= 0) return false;
+      Deficient = c;
     }
   }
-  if (deficient >= 0) {
-    const int a = (deficient + 1) % 3;
-    const int b = (deficient + 2) % 3;
+  if (Deficient >= 0) {
+    const int a = (Deficient + 1) % 3;
+    const int b = (Deficient + 2) % 3;
     Vec3 ua = {U[0][a], U[1][a], U[2][a]};
     Vec3 ub = {U[0][b], U[1][b], U[2][b]};
     Vec3 un;
     Vec3Cross(ua, ub, un);
-    if (!Vec3Normalize(un)) {
+    if (!Vec3Normalise(un)) {
       un[0] = 0.0;
       un[1] = 0.0;
       un[2] = 1.0;
     }
-    for (int r = 0; r < 3; ++r) U[r][deficient] = un[r];
+    for (int r = 0; r < 3; ++r) U[r][Deficient] = un[r];
   }
   return true;
 }
 
-// R = U * V' for M = U S V': the closest rotation (or reflection) to M. Returns false when M has
-// rank below 2, which leaves R undetermined.
-bool NearestOrthogonal(const Mat3 M, Mat3 out) {
+// Computes U * V' for M = U S V', the closest rotation (or reflection) to M. Returns false when M has rank below 2.
+// M: the matrix.
+// Out: receives the result.
+bool NearestOrthogonal(const Mat3 M, Mat3 Out) {
   Mat3 U, V;
   double sv[3];
   if (!Svd3x3(M, U, sv, V)) return false;
-  Mat3MulTransposed(U, V, out);
+  Mat3MulTransposed(U, V, Out);
   return true;
 }
 
 // --- Polynomial helpers ---------------------------------------------------
 
-// p(x) = p[0] + p[1]*x + ... by Horner.
-double PolyEval(const double *p, int degree, double x) {
-  double acc = p[degree];
-  for (int i = degree - 1; i >= 0; --i) acc = acc * x + p[i];
-  return acc;
+// Returns p[0] + p[1] x + ... by Horner's rule.
+// p: the coefficients, Degree + 1 of them.
+// Degree: of the polynomial.
+// x: where to evaluate.
+double PolyEval(const double *p, int Degree, double x) {
+  double Acc = p[Degree];
+  for (int i = Degree - 1; i >= 0; --i) Acc = Acc * x + p[i];
+  return Acc;
 }
 
-// Port of libapriltag's solve_poly_approx: recursively bracket roots between the derivative's
-// roots, then Newton/bisection per bracket. Roots beyond kMaxRoot are discarded and a fixed 100
-// iterations run without a convergence check, as in libapriltag.
-void SolvePolyApprox(const double *p, int degree, double *roots, int *n_roots) {
+// Finds the real roots within +-1000 of a polynomial of degree 1 to 4, as libapriltag's solve_poly_approx: brackets
+// between the derivative's roots, then Newton or bisection, 100 iterations at most.
+// p: the coefficients, lowest first.
+// Degree: of the polynomial.
+// pRoots: receives the roots in ascending order; room for Degree.
+// pNRoots: receives their number.
+void SolvePolyApprox(const double *p, int Degree, double *pRoots, int *pNRoots) {
   constexpr double kMaxRoot = 1000.0;
 
-  if (degree == 1) {
+  if (Degree == 1) {
     if (std::fabs(p[0]) > kMaxRoot * std::fabs(p[1])) {
-      *n_roots = 0;
+      *pNRoots = 0;
     } else {
       // As libapriltag: an all-zero linear polynomial yields a non-finite root.
-      roots[0] = -p[0] / p[1];
-      *n_roots = 1;
+      pRoots[0] = -p[0] / p[1];
+      *pNRoots = 1;
     }
     return;
   }
 
   // Degree is at most 4, so recursion depth and buffers are bounded.
   double p_der[5];
-  for (int i = 0; i < degree; ++i) p_der[i] = (i + 1) * p[i + 1];
+  for (int i = 0; i < Degree; ++i) p_der[i] = (i + 1) * p[i + 1];
 
   // Zero-initialised to avoid a GCC maybe-uninitialised warning across the recursion.
-  double der_roots[5] = {};
-  int n_der_roots = 0;
-  SolvePolyApprox(p_der, degree - 1, der_roots, &n_der_roots);
+  double DerRoots[5] = {};
+  int NDerRoots = 0;
+  SolvePolyApprox(p_der, Degree - 1, DerRoots, &NDerRoots);
 
-  *n_roots = 0;
-  for (int i = 0; i <= n_der_roots; ++i) {
-    const double min = (i == 0) ? -kMaxRoot : der_roots[i - 1];
-    const double max = (i == n_der_roots) ? kMaxRoot : der_roots[i];
+  *pNRoots = 0;
+  for (int i = 0; i <= NDerRoots; ++i) {
+    const double Min = (i == 0) ? -kMaxRoot : DerRoots[i - 1];
+    const double Max = (i == NDerRoots) ? kMaxRoot : DerRoots[i];
 
-    const double f_min = PolyEval(p, degree, min);
-    const double f_max = PolyEval(p, degree, max);
+    const double f_min = PolyEval(p, Degree, Min);
+    const double f_max = PolyEval(p, Degree, Max);
 
     if (f_min * f_max < 0.0) {
-      double lower, upper;
+      double Lower, Upper;
       if (f_min < f_max) {
-        lower = min;
-        upper = max;
+        Lower = Min;
+        Upper = Max;
       } else {
-        lower = max;
-        upper = min;
+        Lower = Max;
+        Upper = Min;
       }
-      double root = 0.5 * (lower + upper);
-      double dx_old = upper - lower;
+      double Root = 0.5 * (Lower + Upper);
+      double dx_old = Upper - Lower;
       double dx = dx_old;
-      double f = PolyEval(p, degree, root);
-      double df = PolyEval(p_der, degree - 1, root);
+      double f = PolyEval(p, Degree, Root);
+      double df = PolyEval(p_der, Degree - 1, Root);
 
       for (int j = 0; j < 100; ++j) {
-        if (((f + df * (upper - root)) * (f + df * (lower - root)) > 0.0) ||
+        if (((f + df * (Upper - Root)) * (f + df * (Lower - Root)) > 0.0) ||
             (std::fabs(2.0 * f) > std::fabs(dx_old * df))) {
           dx_old = dx;
-          dx = 0.5 * (upper - lower);
-          root = lower + dx;
+          dx = 0.5 * (Upper - Lower);
+          Root = Lower + dx;
         } else {
           dx_old = dx;
           dx = -f / df;
-          root += dx;
+          Root += dx;
         }
 
-        if (root == upper || root == lower) break;
+        if (Root == Upper || Root == Lower) break;
 
-        f = PolyEval(p, degree, root);
-        df = PolyEval(p_der, degree - 1, root);
+        f = PolyEval(p, Degree, Root);
+        df = PolyEval(p_der, Degree - 1, Root);
 
         if (f > 0.0) {
-          upper = root;
+          Upper = Root;
         } else {
-          lower = root;
+          Lower = Root;
         }
       }
-      roots[(*n_roots)++] = root;
+      pRoots[(*pNRoots)++] = Root;
     } else if (f_max == 0.0) {
       // Double/triple root.
-      roots[(*n_roots)++] = max;
+      pRoots[(*pNRoots)++] = Max;
     }
   }
 }
 
 // --- Core solver ----------------------------------------------------------
 
-// F_i = v_i v_i' / (v_i' v_i), libapriltag's calculate_F.
-void CalculateF(const Vec3 v, Mat3 out) {
-  const double den = Vec3Dot(v, v);
+// Computes F = v v' / (v' v), libapriltag's calculate_F.
+// v: the image ray.
+// Out: receives F.
+void CalculateF(const Vec3 v, Mat3 Out) {
+  const double Den = Vec3Dot(v, v);
   for (int a = 0; a < 3; ++a)
-    for (int b = 0; b < 3; ++b) out[a][b] = v[a] * v[b] / den;
+    for (int b = 0; b < 3; ++b) Out[a][b] = v[a] * v[b] / Den;
 }
 
-// Orthogonal iteration (Lu/Hager/Mjolsness 2000), libapriltag's orthogonal_iteration with four
-// points. R holds the initial guess on entry; returns the object-space error after the final step
-// and writes the steps run to `steps_run`. (F_j - I) and R*p_j are hoisted out of the loop. If
-// `tol > 0`, stops once the pose stops moving (see PoseEstimator::kDefaultConvergenceTol).
-double OrthogonalIteration(const Vec3 *v, const Vec3 *p, Vec3 t, Mat3 R, int n_steps, double tol,
-                           int *steps_run) {
-  Vec3 p_mean = {0.0, 0.0, 0.0};
+// Refines a pose of four points by orthogonal iteration (Lu/Hager/Mjolsness 2000). Returns the object-space error after
+// the last step, or HUGE_VAL if the system is singular.
+// v: the four image rays, with z = 1.
+// p: the four tag points.
+// t: receives the translation.
+// R: the initial rotation; receives the result.
+// NSteps: most steps.
+// Tol: stops once the pose moves less than this (see PoseEstimator::kDefaultConvergenceTol); 0 runs all steps.
+// pStepsRun: receives the steps run; may be null.
+double OrthogonalIteration(const Vec3 *v, const Vec3 *p, Vec3 t, Mat3 R, int NSteps, double Tol,
+                           int *pStepsRun) {
+  Vec3 PMean = {0.0, 0.0, 0.0};
   for (int i = 0; i < kN; ++i)
-    for (int k = 0; k < 3; ++k) p_mean[k] += p[i][k];
-  for (int k = 0; k < 3; ++k) p_mean[k] /= kN;
+    for (int k = 0; k < 3; ++k) PMean[k] += p[i][k];
+  for (int k = 0; k < 3; ++k) PMean[k] /= kN;
 
   Vec3 p_res[kN];
   for (int i = 0; i < kN; ++i)
-    for (int k = 0; k < 3; ++k) p_res[i][k] = p[i][k] - p_mean[k];
+    for (int k = 0; k < 3; ++k) p_res[i][k] = p[i][k] - PMean[k];
 
   Mat3 F[kN];
-  Mat3 F_minus_I[kN];
-  Mat3 avg_F;
+  Mat3 FMinusI[kN];
+  Mat3 AvgF;
   for (int a = 0; a < 3; ++a)
-    for (int b = 0; b < 3; ++b) avg_F[a][b] = 0.0;
+    for (int b = 0; b < 3; ++b) AvgF[a][b] = 0.0;
   for (int i = 0; i < kN; ++i) {
     CalculateF(v[i], F[i]);
     for (int a = 0; a < 3; ++a) {
       for (int b = 0; b < 3; ++b) {
-        avg_F[a][b] += F[i][a][b];
-        F_minus_I[i][a][b] = F[i][a][b] - ((a == b) ? 1.0 : 0.0);
+        AvgF[a][b] += F[i][a][b];
+        FMinusI[i][a][b] = F[i][a][b] - ((a == b) ? 1.0 : 0.0);
       }
     }
   }
 
   Mat3 M1, M1_inv;
   for (int a = 0; a < 3; ++a)
-    for (int b = 0; b < 3; ++b) M1[a][b] = ((a == b) ? 1.0 : 0.0) - avg_F[a][b] / kN;
+    for (int b = 0; b < 3; ++b) M1[a][b] = ((a == b) ? 1.0 : 0.0) - AvgF[a][b] / kN;
   if (!Mat3Inverse(M1, M1_inv)) {
-    if (steps_run != nullptr) *steps_run = 0;
+    if (pStepsRun != nullptr) *pStepsRun = 0;
     return HUGE_VAL;
   }
 
-  double error = HUGE_VAL;
-  Mat3 R_prev;
-  Vec3 t_prev = {0.0, 0.0, 0.0};
-  bool have_prev = false;
-  int step = 0;
-  for (; step < n_steps; ++step) {
+  double Error = HUGE_VAL;
+  Mat3 RPrev;
+  Vec3 Prev = {0.0, 0.0, 0.0};
+  bool HavePrev = false;
+  int Step = 0;
+  for (; Step < NSteps; ++Step) {
     Vec3 Rp[kN];
     for (int j = 0; j < kN; ++j) Mat3MulVec(R, p[j], Rp[j]);
 
     // t = M1_inv * mean_j[(F_j - I) * R * p_j]
     Vec3 M2 = {0.0, 0.0, 0.0};
     for (int j = 0; j < kN; ++j) {
-      Vec3 term;
-      Mat3MulVec(F_minus_I[j], Rp[j], term);
-      for (int a = 0; a < 3; ++a) M2[a] += term[a];
+      Vec3 Term;
+      Mat3MulVec(FMinusI[j], Rp[j], Term);
+      for (int a = 0; a < 3; ++a) M2[a] += Term[a];
     }
     for (int a = 0; a < 3; ++a) M2[a] /= kN;
     Mat3MulVec(M1_inv, M2, t);
 
-    // q_j = F_j * (R p_j + t); M3 = sum_j (q_j - q_mean) p_res_j'
+    // q_j = F_j * (R p_j + t); M3 = sum_j (q_j - QMean) p_res_j'
     Vec3 q[kN];
-    Vec3 q_mean = {0.0, 0.0, 0.0};
+    Vec3 QMean = {0.0, 0.0, 0.0};
     for (int j = 0; j < kN; ++j) {
-      Vec3 sum;
-      for (int a = 0; a < 3; ++a) sum[a] = Rp[j][a] + t[a];
-      Mat3MulVec(F[j], sum, q[j]);
-      for (int a = 0; a < 3; ++a) q_mean[a] += q[j][a];
+      Vec3 Sum;
+      for (int a = 0; a < 3; ++a) Sum[a] = Rp[j][a] + t[a];
+      Mat3MulVec(F[j], Sum, q[j]);
+      for (int a = 0; a < 3; ++a) QMean[a] += q[j][a];
     }
-    for (int a = 0; a < 3; ++a) q_mean[a] /= kN;
+    for (int a = 0; a < 3; ++a) QMean[a] /= kN;
 
     Mat3 M3;
     for (int a = 0; a < 3; ++a)
       for (int b = 0; b < 3; ++b) M3[a][b] = 0.0;
     for (int j = 0; j < kN; ++j)
       for (int a = 0; a < 3; ++a)
-        for (int b = 0; b < 3; ++b) M3[a][b] += (q[j][a] - q_mean[a]) * p_res[j][b];
+        for (int b = 0; b < 3; ++b) M3[a][b] += (q[j][a] - QMean[a]) * p_res[j][b];
 
     if (!NearestOrthogonal(M3, R)) {
-      if (steps_run != nullptr) *steps_run = step;
+      if (pStepsRun != nullptr) *pStepsRun = Step;
       return HUGE_VAL;
     }
     // libapriltag's proper-rotation fixup: negate R's third column when the
@@ -387,115 +435,120 @@ double OrthogonalIteration(const Vec3 *v, const Vec3 *p, Vec3 t, Mat3 R, int n_s
     }
 
     // error = sum_j || (I - F_j)(R p_j + t) ||^2, with the new R.
-    error = 0.0;
+    Error = 0.0;
     for (int j = 0; j < kN; ++j) {
-      Vec3 Rp_new, sum, e;
+      Vec3 Rp_new, Sum, e;
       Mat3MulVec(R, p[j], Rp_new);
-      for (int a = 0; a < 3; ++a) sum[a] = Rp_new[a] + t[a];
+      for (int a = 0; a < 3; ++a) Sum[a] = Rp_new[a] + t[a];
       // (I - F_j) = -(F_j - I)
-      Mat3MulVec(F_minus_I[j], sum, e);
-      error += Vec3Dot(e, e);
+      Mat3MulVec(FMinusI[j], Sum, e);
+      Error += Vec3Dot(e, e);
     }
 
     // Converged when neither rotation nor translation moved since the previous step (so the first
     // step always runs).
-    if (tol > 0.0 && have_prev) {
+    if (Tol > 0.0 && HavePrev) {
       // Avoids std::max: windows.h min/max macros would break it on MSVC.
       double dR = 0.0;
       for (int a = 0; a < 3; ++a) {
         for (int b = 0; b < 3; ++b) {
-          const double d = std::fabs(R[a][b] - R_prev[a][b]);
+          const double d = std::fabs(R[a][b] - RPrev[a][b]);
           if (d > dR) dR = d;
         }
       }
       double dt = 0.0;
-      double t_norm = 0.0;
+      double Norm = 0.0;
       for (int a = 0; a < 3; ++a) {
-        const double d = std::fabs(t[a] - t_prev[a]);
+        const double d = std::fabs(t[a] - Prev[a]);
         if (d > dt) dt = d;
         const double m = std::fabs(t[a]);
-        if (m > t_norm) t_norm = m;
+        if (m > Norm) Norm = m;
       }
       // R entries are O(1), so an absolute bound suffices; t is bounded relatively (absolute at
       // the origin).
-      const double dt_rel = (t_norm > 0.0) ? dt / t_norm : dt;
-      if (dR < tol && dt_rel < tol) {
-        ++step;  // Count the step that established convergence.
+      const double dt_rel = (Norm > 0.0) ? dt / Norm : dt;
+      if (dR < Tol && dt_rel < Tol) {
+        ++Step;  // Count the step that established convergence.
         break;
       }
     }
-    Mat3Copy(R, R_prev);
-    for (int a = 0; a < 3; ++a) t_prev[a] = t[a];
-    have_prev = true;
+    Mat3Copy(R, RPrev);
+    for (int a = 0; a < 3; ++a) Prev[a] = t[a];
+    HavePrev = true;
   }
-  if (steps_run != nullptr) *steps_run = step;
-  return error;
+  if (pStepsRun != nullptr) *pStepsRun = Step;
+  return Error;
 }
 
-// Second local minimum of the pose error (Schweighofer/Pinz 2006), libapriltag's
-// fix_pose_ambiguities; writes its rotation to out_R and returns true if one exists.
-bool FixPoseAmbiguities(const Vec3 *v, const Vec3 *p, const Vec3 t, const Mat3 R, Mat3 out_R) {
-  // 1. Build R_t, an orthonormal basis whose third row is t normalized.
-  Vec3 R_t_3 = {t[0], t[1], t[2]};
-  if (!Vec3Normalize(R_t_3)) return false;
+// Finds the second local minimum of the pose error (Schweighofer/Pinz 2006), libapriltag's fix_pose_ambiguities.
+// Returns false unless exactly one other minimum exists.
+// v: the four image rays.
+// p: the four tag points.
+// t: the current translation.
+// R: the current rotation.
+// OutR: receives the other minimum's rotation.
+bool FixPoseAmbiguities(const Vec3 *v, const Vec3 *p, const Vec3 t, const Mat3 R, Mat3 OutR) {
+  // 1. Build R_t, an orthonormal basis whose third row is t normalised.
+  Vec3 RT3 = {t[0], t[1], t[2]};
+  if (!Vec3Normalise(RT3)) return false;
 
-  // Gram-Schmidt e_x against R_t_3; degenerate (rejected) when t is parallel to e_x.
-  Vec3 R_t_1 = {1.0 - R_t_3[0] * R_t_3[0], -R_t_3[0] * R_t_3[1], -R_t_3[0] * R_t_3[2]};
-  if (!Vec3Normalize(R_t_1)) return false;
+  // Gram-Schmidt e_x against RT3; degenerate (rejected) when t is parallel to e_x.
+  Vec3 RT1 = {1.0 - RT3[0] * RT3[0], -RT3[0] * RT3[1], -RT3[0] * RT3[2]};
+  if (!Vec3Normalise(RT1)) return false;
 
-  Vec3 R_t_2;
-  Vec3Cross(R_t_3, R_t_1, R_t_2);
+  Vec3 RT2;
+  Vec3Cross(RT3, RT1, RT2);
 
   // Each basis vector becomes a row of R_t.
-  Mat3 R_t = {{R_t_1[0], R_t_1[1], R_t_1[2]},
-              {R_t_2[0], R_t_2[1], R_t_2[2]},
-              {R_t_3[0], R_t_3[1], R_t_3[2]}};
+  Mat3 R_t = {{RT1[0], RT1[1], RT1[2]},
+              {RT2[0], RT2[1], RT2[2]},
+              {RT3[0], RT3[1], RT3[2]}};
 
   // 2. R_z from the bottom row of R_t * R.
-  Mat3 R_1_prime;
-  Mat3Mul(R_t, R, R_1_prime);
-  double r31 = R_1_prime[2][0];
-  double r32 = R_1_prime[2][1];
-  double hypotenuse = std::sqrt(r31 * r31 + r32 * r32);
-  if (hypotenuse < 1e-100) {
+  Mat3 R1Prime;
+  Mat3Mul(R_t, R, R1Prime);
+  double r31 = R1Prime[2][0];
+  double r32 = R1Prime[2][1];
+  double Hypotenuse = std::sqrt(r31 * r31 + r32 * r32);
+  if (Hypotenuse < 1e-100) {
     r31 = 1.0;
     r32 = 0.0;
-    hypotenuse = 1.0;
+    Hypotenuse = 1.0;
   }
-  Mat3 R_z = {{r31 / hypotenuse, -r32 / hypotenuse, 0.0},
-              {r32 / hypotenuse, r31 / hypotenuse, 0.0},
+  Mat3 R_z = {{r31 / Hypotenuse, -r32 / Hypotenuse, 0.0},
+              {r32 / Hypotenuse, r31 / Hypotenuse, 0.0},
               {0.0, 0.0, 1.0}};
 
   // 3. Parameters of the error function E(beta).
-  Mat3 R_trans;
-  Mat3Mul(R_1_prime, R_z, R_trans);
-  const double sin_gamma = -R_trans[0][1];
-  const double cos_gamma = R_trans[1][1];
-  Mat3 R_gamma = {{cos_gamma, -sin_gamma, 0.0}, {sin_gamma, cos_gamma, 0.0}, {0.0, 0.0, 1.0}};
+  Mat3 RTrans;
+  Mat3Mul(R1Prime, R_z, RTrans);
+  const double SinGamma = -RTrans[0][1];
+  const double CosGamma = RTrans[1][1];
+  Mat3 RGamma = {{CosGamma, -SinGamma, 0.0}, {SinGamma, CosGamma, 0.0}, {0.0, 0.0, 1.0}};
 
-  const double sin_beta = -R_trans[2][0];
-  const double cos_beta = R_trans[2][2];
-  const double t_initial = std::atan2(sin_beta, cos_beta);
+  const double SinBeta = -RTrans[2][0];
+  const double CosBeta = RTrans[2][2];
+  const double Initial = std::atan2(SinBeta, CosBeta);
 
-  Vec3 v_trans[kN], p_trans[kN];
-  Mat3 F_trans[kN];
-  Mat3 avg_F_trans;
+  Vec3 VTrans[kN], PTrans[kN];
+  Mat3 FTrans[kN];
+  Mat3 AvgFTrans;
   for (int a = 0; a < 3; ++a)
-    for (int b = 0; b < 3; ++b) avg_F_trans[a][b] = 0.0;
+    for (int b = 0; b < 3; ++b) AvgFTrans[a][b] = 0.0;
   for (int i = 0; i < kN; ++i) {
-    Mat3TransposedMulVec(R_z, p[i], p_trans[i]);
-    Mat3MulVec(R_t, v[i], v_trans[i]);
-    CalculateF(v_trans[i], F_trans[i]);
+    Mat3TransposedMulVec(R_z, p[i], PTrans[i]);
+    Mat3MulVec(R_t, v[i], VTrans[i]);
+    CalculateF(VTrans[i], FTrans[i]);
     for (int a = 0; a < 3; ++a)
-      for (int b = 0; b < 3; ++b) avg_F_trans[a][b] += F_trans[i][a][b];
+      for (int b = 0; b < 3; ++b) AvgFTrans[a][b] += FTrans[i][a][b];
   }
   for (int a = 0; a < 3; ++a)
-    for (int b = 0; b < 3; ++b) avg_F_trans[a][b] /= kN;
+    for (int b = 0; b < 3; ++b) AvgFTrans[a][b] /= kN;
 
-  Mat3 I_minus_avg, G;
+  Mat3 IMinusAvg, G;
   for (int a = 0; a < 3; ++a)
-    for (int b = 0; b < 3; ++b) I_minus_avg[a][b] = ((a == b) ? 1.0 : 0.0) - avg_F_trans[a][b];
-  if (!Mat3Inverse(I_minus_avg, G)) return false;
+    for (int b = 0; b < 3; ++b) IMinusAvg[a][b] = ((a == b) ? 1.0 : 0.0) - AvgFTrans[a][b];
+  if (!Mat3Inverse(IMinusAvg, G)) return false;
   for (int a = 0; a < 3; ++a)
     for (int b = 0; b < 3; ++b) G[a][b] /= kN;
 
@@ -504,23 +557,23 @@ bool FixPoseAmbiguities(const Vec3 *v, const Vec3 *p, const Vec3 t, const Mat3 R
 
   Vec3 b0 = {0.0, 0.0, 0.0}, b1 = {0.0, 0.0, 0.0}, b2 = {0.0, 0.0, 0.0};
   for (int i = 0; i < kN; ++i) {
-    Mat3 Fi_minus_I;
+    Mat3 FiMinusI;
     for (int a = 0; a < 3; ++a)
-      for (int b = 0; b < 3; ++b) Fi_minus_I[a][b] = F_trans[i][a][b] - ((a == b) ? 1.0 : 0.0);
+      for (int b = 0; b < 3; ++b) FiMinusI[a][b] = FTrans[i][a][b] - ((a == b) ? 1.0 : 0.0);
 
-    Vec3 Rg_p, M1_p, M2_p, Rg_M1_p, Rg_M2_p, tmp;
-    Mat3MulVec(R_gamma, p_trans[i], Rg_p);
-    Mat3MulVec(M1, p_trans[i], M1_p);
-    Mat3MulVec(M2, p_trans[i], M2_p);
-    Mat3MulVec(R_gamma, M1_p, Rg_M1_p);
-    Mat3MulVec(R_gamma, M2_p, Rg_M2_p);
+    Vec3 Rg_p, M1_p, M2_p, RgM1P, RgM2P, Tmp;
+    Mat3MulVec(RGamma, PTrans[i], Rg_p);
+    Mat3MulVec(M1, PTrans[i], M1_p);
+    Mat3MulVec(M2, PTrans[i], M2_p);
+    Mat3MulVec(RGamma, M1_p, RgM1P);
+    Mat3MulVec(RGamma, M2_p, RgM2P);
 
-    Mat3MulVec(Fi_minus_I, Rg_p, tmp);
-    for (int a = 0; a < 3; ++a) b0[a] += tmp[a];
-    Mat3MulVec(Fi_minus_I, Rg_M1_p, tmp);
-    for (int a = 0; a < 3; ++a) b1[a] += tmp[a];
-    Mat3MulVec(Fi_minus_I, Rg_M2_p, tmp);
-    for (int a = 0; a < 3; ++a) b2[a] += tmp[a];
+    Mat3MulVec(FiMinusI, Rg_p, Tmp);
+    for (int a = 0; a < 3; ++a) b0[a] += Tmp[a];
+    Mat3MulVec(FiMinusI, RgM1P, Tmp);
+    for (int a = 0; a < 3; ++a) b1[a] += Tmp[a];
+    Mat3MulVec(FiMinusI, RgM2P, Tmp);
+    for (int a = 0; a < 3; ++a) b2[a] += Tmp[a];
   }
 
   Vec3 b0_, b1_, b2_;
@@ -530,26 +583,26 @@ bool FixPoseAmbiguities(const Vec3 *v, const Vec3 *p, const Vec3 t, const Mat3 R
 
   double a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0, a4 = 0.0;
   for (int i = 0; i < kN; ++i) {
-    Mat3 I_minus_Fi;
+    Mat3 IMinusFi;
     for (int a = 0; a < 3; ++a)
-      for (int b = 0; b < 3; ++b) I_minus_Fi[a][b] = ((a == b) ? 1.0 : 0.0) - F_trans[i][a][b];
+      for (int b = 0; b < 3; ++b) IMinusFi[a][b] = ((a == b) ? 1.0 : 0.0) - FTrans[i][a][b];
 
-    Vec3 Rg_p, M1_p, M2_p, Rg_M1_p, Rg_M2_p;
-    Mat3MulVec(R_gamma, p_trans[i], Rg_p);
-    Mat3MulVec(M1, p_trans[i], M1_p);
-    Mat3MulVec(M2, p_trans[i], M2_p);
-    Mat3MulVec(R_gamma, M1_p, Rg_M1_p);
-    Mat3MulVec(R_gamma, M2_p, Rg_M2_p);
+    Vec3 Rg_p, M1_p, M2_p, RgM1P, RgM2P;
+    Mat3MulVec(RGamma, PTrans[i], Rg_p);
+    Mat3MulVec(M1, PTrans[i], M1_p);
+    Mat3MulVec(M2, PTrans[i], M2_p);
+    Mat3MulVec(RGamma, M1_p, RgM1P);
+    Mat3MulVec(RGamma, M2_p, RgM2P);
 
     Vec3 s0, s1, s2, c0, c1, c2;
     for (int a = 0; a < 3; ++a) {
       s0[a] = Rg_p[a] + b0_[a];
-      s1[a] = Rg_M1_p[a] + b1_[a];
-      s2[a] = Rg_M2_p[a] + b2_[a];
+      s1[a] = RgM1P[a] + b1_[a];
+      s2[a] = RgM2P[a] + b2_[a];
     }
-    Mat3MulVec(I_minus_Fi, s0, c0);
-    Mat3MulVec(I_minus_Fi, s1, c1);
-    Mat3MulVec(I_minus_Fi, s2, c2);
+    Mat3MulVec(IMinusFi, s0, c0);
+    Mat3MulVec(IMinusFi, s1, c1);
+    Mat3MulVec(IMinusFi, s2, c2);
 
     a0 += Vec3Dot(c0, c0);
     a1 += 2.0 * Vec3Dot(c0, c1);
@@ -560,53 +613,60 @@ bool FixPoseAmbiguities(const Vec3 *v, const Vec3 *p, const Vec3 t, const Mat3 R
 
   // 4. Minima of E: roots of its derivative, as a quartic in the half-angle
   // tangent.
-  const double poly[5] = {a1, 2.0 * a2 - 4.0 * a0, 3.0 * a3 - 3.0 * a1, 4.0 * a4 - 2.0 * a2,
+  const double Poly[5] = {a1, 2.0 * a2 - 4.0 * a0, 3.0 * a3 - 3.0 * a1, 4.0 * a4 - 2.0 * a2,
                           -a3};
-  double roots[5];
-  int n_roots = 0;
-  SolvePolyApprox(poly, 4, roots, &n_roots);
+  double Roots[5];
+  int NRoots = 0;
+  SolvePolyApprox(Poly, 4, Roots, &NRoots);
 
-  double minima[5];
-  int n_minima = 0;
-  for (int i = 0; i < n_roots; ++i) {
-    const double t1 = roots[i];
+  double Minima[5];
+  int NMinima = 0;
+  for (int i = 0; i < NRoots; ++i) {
+    const double t1 = Roots[i];
     const double t2 = t1 * t1;
     const double t3 = t1 * t2;
     const double t4 = t1 * t3;
     const double t5 = t1 * t4;
-    const double second_derivative = a2 - 2.0 * a0 + (3.0 * a3 - 6.0 * a1) * t1 +
+    const double SecondDerivative = a2 - 2.0 * a0 + (3.0 * a3 - 6.0 * a1) * t1 +
                                      (6.0 * a4 - 8.0 * a2 + 10.0 * a0) * t2 +
                                      (-8.0 * a3 + 6.0 * a1) * t3 +
                                      (-6.0 * a4 + 3.0 * a2) * t4 + a3 * t5;
-    if (second_derivative >= 0.0) {
+    if (SecondDerivative >= 0.0) {
       // Keep only a minimum different from the current one.
-      const double t_cur = 2.0 * std::atan(roots[i]);
-      if (std::fabs(t_cur - t_initial) > 0.1) minima[n_minima++] = roots[i];
+      const double Cur = 2.0 * std::atan(Roots[i]);
+      if (std::fabs(Cur - Initial) > 0.1) Minima[NMinima++] = Roots[i];
     }
   }
 
   // 5. Recover the pose for the single new minimum; more than one means a poor prior (give up).
-  if (n_minima != 1) return false;
+  if (NMinima != 1) return false;
 
-  const double t_cur = minima[0];
-  Mat3 R_beta;
+  const double Cur = Minima[0];
+  Mat3 RBeta;
   for (int a = 0; a < 3; ++a)
     for (int b = 0; b < 3; ++b) {
-      // ((M2 * t_cur) + M1) * t_cur + I, all scaled by 1/(1 + t_cur^2).
-      R_beta[a][b] = ((M2[a][b] * t_cur + M1[a][b]) * t_cur + ((a == b) ? 1.0 : 0.0)) /
-                     (1.0 + t_cur * t_cur);
+      // ((M2 * Cur) + M1) * Cur + I, all scaled by 1/(1 + Cur^2).
+      RBeta[a][b] = ((M2[a][b] * Cur + M1[a][b]) * Cur + ((a == b) ? 1.0 : 0.0)) /
+                     (1.0 + Cur * Cur);
     }
 
-  // out_R = R_t' * R_gamma * R_beta * R_z'
-  Mat3 tmp1, tmp2;
-  Mat3Mul(R_gamma, R_beta, tmp1);
-  Mat3MulTransposed(tmp1, R_z, tmp2);
-  Mat3TransposedMul(R_t, tmp2, out_R);
+  // OutR = R_t' * RGamma * RBeta * R_z'
+  Mat3 Tmp1, Tmp2;
+  Mat3Mul(RGamma, RBeta, Tmp1);
+  Mat3MulTransposed(Tmp1, R_z, Tmp2);
+  Mat3TransposedMul(R_t, Tmp2, OutR);
   return true;
 }
 
-// libapriltag's homography_to_pose, writing R and t separately; the scale uses double precision
-// rather than libapriltag's sqrtf.
+// Splits a homography into rotation and translation, as libapriltag's homography_to_pose but scaling in double
+// precision. Returns false if it is degenerate.
+// H: the homography.
+// fx: focal length in pixels.
+// fy: focal length in pixels.
+// cx: principal point in pixels.
+// cy: principal point in pixels.
+// R: receives the rotation.
+// t: receives the translation, in units of half the tag size.
 bool HomographyToPose(const double H[3][3], double fx, double fy, double cx, double cy, Mat3 R,
                       Vec3 t) {
   double R20 = H[2][0];
@@ -620,11 +680,11 @@ bool HomographyToPose(const double H[3][3], double fx, double fy, double cx, dou
   double TY = (H[1][2] - cy * TZ) / fy;
 
   // Scale so the rotation columns are unit length (geometric mean of the two).
-  const double length1 = std::sqrt(R00 * R00 + R10 * R10 + R20 * R20);
-  const double length2 = std::sqrt(R01 * R01 + R11 * R11 + R21 * R21);
-  const double denom = std::sqrt(length1 * length2);
-  if (!(denom > 0.0) || !std::isfinite(denom)) return false;
-  double s = 1.0 / denom;
+  const double Length1 = std::sqrt(R00 * R00 + R10 * R10 + R20 * R20);
+  const double Length2 = std::sqrt(R01 * R01 + R11 * R11 + R21 * R21);
+  const double Denom = std::sqrt(Length1 * Length2);
+  if (!(Denom > 0.0) || !std::isfinite(Denom)) return false;
+  double s = 1.0 / Denom;
 
   // The tag must sit in front of the camera, which looks along -Z.
   if (TZ > 0.0) s *= -1.0;
@@ -645,8 +705,8 @@ bool HomographyToPose(const double H[3][3], double fx, double fy, double cx, dou
   const double R22 = R00 * R11 - R10 * R01;
 
   // Polar decomposition without a determinant fixup, as libapriltag.
-  const Mat3 raw = {{R00, R01, R02}, {R10, R11, R12}, {R20, R21, R22}};
-  if (!NearestOrthogonal(raw, R)) return false;
+  const Mat3 Raw = {{R00, R01, R02}, {R10, R11, R12}, {R20, R21, R22}};
+  if (!NearestOrthogonal(Raw, R)) return false;
 
   t[0] = TX;
   t[1] = TY;
@@ -661,122 +721,122 @@ bool HomographyToPose(const double H[3][3], double fx, double fy, double cx, dou
 
 }  // namespace
 
-PoseEstimator::PoseEstimator(CameraIntrinsics intrinsics, double tagsize, uint32_t cpu_threads,
-                             double convergence_tol, std::shared_ptr<WorkerPool> pool)
-    : intrinsics_(intrinsics),
-      tagsize_(tagsize),
-      convergence_tol_(convergence_tol > 0.0 ? convergence_tol : 0.0),
-      pool_(pool ? std::move(pool) : std::make_shared<WorkerPool>(ResolveThreadCount(cpu_threads), "pose-worker")) {
-  const auto positive = [](double v) { return std::isfinite(v) && v > 0.0; };
-  if (!positive(tagsize) || !positive(intrinsics.fx) || !positive(intrinsics.fy) ||
-      !std::isfinite(intrinsics.cx) || !std::isfinite(intrinsics.cy)) {
+PoseEstimator::PoseEstimator(CameraIntrinsics Intrinsics, double TagSize, uint32_t CpuThreads,
+                             double ConvergenceTol, std::shared_ptr<WorkerPool> pPool)
+    : m_Intrinsics(Intrinsics),
+      m_TagSize(TagSize),
+      m_ConvergenceTol(ConvergenceTol > 0.0 ? ConvergenceTol : 0.0),
+      m_pPool(pPool ? std::move(pPool) : std::make_shared<WorkerPool>(CpuThreads, "pose-worker")) {
+  const auto Positive = [](double v) { return std::isfinite(v) && v > 0.0; };
+  if (!Positive(TagSize) || !Positive(Intrinsics.fx) || !Positive(Intrinsics.fy) ||
+      !std::isfinite(Intrinsics.cx) || !std::isfinite(Intrinsics.cy)) {
     throw std::invalid_argument(
-        "PoseEstimator: tagsize, fx and fy must be finite and positive, cx and cy finite");
+        "PoseEstimator: TagSize, fx and fy must be finite and positive, cx and cy finite");
   }
 }
 
 TagPose PoseEstimator::EstimateSeed(const double H[3][3]) const {
-  TagPose out;
+  TagPose Out;
   Mat3 R;
   Vec3 t;
   // The negated fx and diag(1, -1, -1) correction are libapriltag's.
-  if (!HomographyToPose(H, -intrinsics_.fx, intrinsics_.fy, intrinsics_.cx, intrinsics_.cy, R,
+  if (!HomographyToPose(H, -m_Intrinsics.fx, m_Intrinsics.fy, m_Intrinsics.cx, m_Intrinsics.cy, R,
                         t)) {
-    return out;
+    return Out;
   }
 
-  const double scale = tagsize_ / 2.0;
-  for (int a = 0; a < 3; ++a) t[a] *= scale;
+  const double Scale = m_TagSize / 2.0;
+  for (int a = 0; a < 3; ++a) t[a] *= Scale;
 
-  const double fix[3] = {1.0, -1.0, -1.0};
+  const double Fix[3] = {1.0, -1.0, -1.0};
   for (int a = 0; a < 3; ++a) {
-    out.t[a] = fix[a] * t[a];
-    for (int b = 0; b < 3; ++b) out.R[a][b] = fix[a] * R[a][b];
+    Out.t[a] = Fix[a] * t[a];
+    for (int b = 0; b < 3; ++b) Out.R[a][b] = Fix[a] * R[a][b];
   }
-  out.valid = true;
-  return out;
+  Out.Valid = true;
+  return Out;
 }
 
-TagPosePair PoseEstimator::EstimateBoth(const double corners[4][2], const double H[3][3],
-                                        int iterations) const {
-  TagPosePair out;
+TagPosePair PoseEstimator::EstimateBoth(const double Corners[4][2], const double H[3][3],
+                                        int Iterations) const {
+  TagPosePair Out;
 
-  const double scale = tagsize_ / 2.0;
-  const Vec3 p[kN] = {{-scale, scale, 0.0},
-                      {scale, scale, 0.0},
-                      {scale, -scale, 0.0},
-                      {-scale, -scale, 0.0}};
+  const double Scale = m_TagSize / 2.0;
+  const Vec3 p[kN] = {{-Scale, Scale, 0.0},
+                      {Scale, Scale, 0.0},
+                      {Scale, -Scale, 0.0},
+                      {-Scale, -Scale, 0.0}};
   Vec3 v[kN];
   for (int i = 0; i < kN; ++i) {
-    v[i][0] = (corners[i][0] - intrinsics_.cx) / intrinsics_.fx;
-    v[i][1] = (corners[i][1] - intrinsics_.cy) / intrinsics_.fy;
+    v[i][0] = (Corners[i][0] - m_Intrinsics.cx) / m_Intrinsics.fx;
+    v[i][1] = (Corners[i][1] - m_Intrinsics.cy) / m_Intrinsics.fy;
     v[i][2] = 1.0;
   }
 
-  const TagPose seed = EstimateSeed(H);
-  if (!seed.valid) return out;
+  const TagPose Seed = EstimateSeed(H);
+  if (!Seed.Valid) return Out;
 
   Mat3 R1;
   Vec3 t1;
   for (int a = 0; a < 3; ++a) {
-    t1[a] = seed.t[a];
-    for (int b = 0; b < 3; ++b) R1[a][b] = seed.R[a][b];
+    t1[a] = Seed.t[a];
+    for (int b = 0; b < 3; ++b) R1[a][b] = Seed.R[a][b];
   }
-  int steps1 = 0;
-  const double err1 = OrthogonalIteration(v, p, t1, R1, iterations, convergence_tol_, &steps1);
-  if (std::isfinite(err1)) {
-    out.solution1.error = err1;
-    out.solution1.iterations = steps1;
-    out.solution1.valid = true;
+  int Steps1 = 0;
+  const double Err1 = OrthogonalIteration(v, p, t1, R1, Iterations, m_ConvergenceTol, &Steps1);
+  if (std::isfinite(Err1)) {
+    Out.Solution1.Error = Err1;
+    Out.Solution1.Iterations = Steps1;
+    Out.Solution1.Valid = true;
     for (int a = 0; a < 3; ++a) {
-      out.solution1.t[a] = t1[a];
-      for (int b = 0; b < 3; ++b) out.solution1.R[a][b] = R1[a][b];
+      Out.Solution1.t[a] = t1[a];
+      for (int b = 0; b < 3; ++b) Out.Solution1.R[a][b] = R1[a][b];
     }
   } else {
-    return out;
+    return Out;
   }
 
   Mat3 R2;
   if (FixPoseAmbiguities(v, p, t1, R1, R2)) {
     Vec3 t2 = {0.0, 0.0, 0.0};
-    int steps2 = 0;
-    const double err2 = OrthogonalIteration(v, p, t2, R2, iterations, convergence_tol_, &steps2);
-    if (std::isfinite(err2)) {
-      out.solution2.error = err2;
-      out.solution2.iterations = steps2;
-      out.solution2.valid = true;
+    int Steps2 = 0;
+    const double Err2 = OrthogonalIteration(v, p, t2, R2, Iterations, m_ConvergenceTol, &Steps2);
+    if (std::isfinite(Err2)) {
+      Out.Solution2.Error = Err2;
+      Out.Solution2.Iterations = Steps2;
+      Out.Solution2.Valid = true;
       for (int a = 0; a < 3; ++a) {
-        out.solution2.t[a] = t2[a];
-        for (int b = 0; b < 3; ++b) out.solution2.R[a][b] = R2[a][b];
+        Out.Solution2.t[a] = t2[a];
+        for (int b = 0; b < 3; ++b) Out.Solution2.R[a][b] = R2[a][b];
       }
     }
   }
-  return out;
+  return Out;
 }
 
-TagPose PoseEstimator::Estimate(const double corners[4][2], const double H[3][3]) const {
-  const TagPosePair both = EstimateBoth(corners, H);
-  if (!both.solution1.valid) return both.solution1;
-  if (!both.solution2.valid) return both.solution1;
+TagPose PoseEstimator::Estimate(const double Corners[4][2], const double H[3][3]) const {
+  const TagPosePair Both = EstimateBoth(Corners, H);
+  if (!Both.Solution1.Valid) return Both.Solution1;
+  if (!Both.Solution2.Valid) return Both.Solution1;
   // As libapriltag: solution 1 wins ties.
-  return (both.solution1.error <= both.solution2.error) ? both.solution1 : both.solution2;
+  return (Both.Solution1.Error <= Both.Solution2.Error) ? Both.Solution1 : Both.Solution2;
 }
 
-void PoseEstimator::EstimateAll(std::span<const Detection> detections, std::vector<TagPose> &out) const {
-  out.assign(detections.size(), TagPose{});
-  pool_->ParallelFor(detections.size(), [&](size_t i, unsigned /*slot*/) {
-    const Detection &det = detections[i];
+void PoseEstimator::EstimateAll(std::span<const Detection> Detections, std::vector<TagPose> &Out) const {
+  Out.assign(Detections.size(), TagPose{});
+  m_pPool->ParallelFor(Detections.size(), [&](size_t i, unsigned /*slot*/) {
+    const Detection &Det = Detections[i];
     double H[3][3];
     for (int a = 0; a < 3; ++a)
-      for (int b = 0; b < 3; ++b) H[a][b] = det.H[a * 3 + b];
-    double corners[4][2];
+      for (int b = 0; b < 3; ++b) H[a][b] = Det.H[a * 3 + b];
+    double Corners[4][2];
     for (int c = 0; c < 4; ++c) {
-      corners[c][0] = det.p[c][0];
-      corners[c][1] = det.p[c][1];
+      Corners[c][0] = Det.p[c][0];
+      Corners[c][1] = Det.p[c][1];
     }
     // Each entry is written by exactly one task, in input order.
-    out[i] = Estimate(corners, H);
+    Out[i] = Estimate(Corners, H);
   });
 }
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

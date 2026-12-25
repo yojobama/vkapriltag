@@ -3,7 +3,6 @@
 // Captures chosen frames with RenderDoc's in-application API when the tool runs under RenderDoc
 // (built with VKAPRILTAG_HAVE_RENDERDOC); otherwise every call does nothing.
 
-#include <cstdint>
 #include <cstdio>
 #include <string>
 
@@ -22,61 +21,67 @@
 #endif
 #endif
 
-namespace apriltag_vulkan::validate {
+namespace vkat::validate {
 
 class RenderDocCapture {
  public:
-  // `frame` < 0 disables; `path_template` empty keeps RenderDoc's default.
-  RenderDocCapture(int frame, const std::string &path_template) : frame_(frame) {
+  // Loads RenderDoc's API, if a frame is to be captured; prints a message if it cannot capture.
+  // Frame: the index of the frame to capture; negative disables.
+  // PathTemplate: the capture file path template; empty keeps RenderDoc's default.
+  RenderDocCapture(int Frame, const std::string &PathTemplate) : m_Frame(Frame) {
 #ifdef VKAPRILTAG_HAVE_RENDERDOC
-    if (frame_ < 0) return;
-    pRENDERDOC_GetAPI get = nullptr;
+    if (m_Frame < 0) return;
+    pRENDERDOC_GetAPI Get = nullptr;
 #ifdef _WIN32
     if (HMODULE m = GetModuleHandleA("renderdoc.dll")) {
-      get = reinterpret_cast<pRENDERDOC_GetAPI>(GetProcAddress(m, "RENDERDOC_GetAPI"));
+      Get = reinterpret_cast<pRENDERDOC_GetAPI>(GetProcAddress(m, "RENDERDOC_GetAPI"));
     }
 #else
     if (void *m = dlopen("librenderdoc.so", RTLD_NOW | RTLD_NOLOAD)) {
-      get = reinterpret_cast<pRENDERDOC_GetAPI>(dlsym(m, "RENDERDOC_GetAPI"));
+      Get = reinterpret_cast<pRENDERDOC_GetAPI>(dlsym(m, "RENDERDOC_GetAPI"));
     }
 #endif
-    if (get == nullptr || get(eRENDERDOC_API_Version_1_6_0, reinterpret_cast<void **>(&api_)) != 1) {
-      api_ = nullptr;
+    if (Get == nullptr || Get(eRENDERDOC_API_Version_1_6_0, reinterpret_cast<void **>(&m_pApi)) != 1) {
+      m_pApi = nullptr;
       std::fprintf(stderr, "--renderdoc-capture: not running under RenderDoc; no capture taken\n");
       return;
     }
-    if (!path_template.empty()) api_->SetCaptureFilePathTemplate(path_template.c_str());
+    if (!PathTemplate.empty()) m_pApi->SetCaptureFilePathTemplate(PathTemplate.c_str());
 #else
-    if (frame_ >= 0) {
+    if (m_Frame >= 0) {
       std::fprintf(stderr, "--renderdoc-capture: built without renderdoc_app.h; no capture taken\n");
     }
 #endif
   }
 
-  void BeforeFrame(int index) {
+  // Starts the capture if this is the chosen frame.
+  // Index: the frame about to be processed.
+  void BeforeFrame(int Index) {
 #ifdef VKAPRILTAG_HAVE_RENDERDOC
-    if (api_ != nullptr && index == frame_) api_->StartFrameCapture(nullptr, nullptr);
+    if (m_pApi != nullptr && Index == m_Frame) m_pApi->StartFrameCapture(nullptr, nullptr);
 #else
-    (void)index;
+    (void)Index;
 #endif
   }
 
-  void AfterFrame(int index) {
+  // Ends the capture if this is the chosen frame and prints whether it was written.
+  // Index: the frame just processed.
+  void AfterFrame(int Index) {
 #ifdef VKAPRILTAG_HAVE_RENDERDOC
-    if (api_ != nullptr && index == frame_) {
-      std::printf("RenderDoc capture of frame %d: %s\n", index,
-                  api_->EndFrameCapture(nullptr, nullptr) == 1 ? "written" : "failed");
+    if (m_pApi != nullptr && Index == m_Frame) {
+      std::printf("RenderDoc capture of frame %d: %s\n", Index,
+                  m_pApi->EndFrameCapture(nullptr, nullptr) == 1 ? "written" : "failed");
     }
 #else
-    (void)index;
+    (void)Index;
 #endif
   }
 
  private:
-  int frame_;
+  int m_Frame;
 #ifdef VKAPRILTAG_HAVE_RENDERDOC
-  RENDERDOC_API_1_6_0 *api_ = nullptr;
+  RENDERDOC_API_1_6_0 *m_pApi = nullptr;
 #endif
 };
 
-}  // namespace apriltag_vulkan::validate
+}  // namespace vkat::validate

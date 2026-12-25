@@ -2,20 +2,20 @@
 
 #include <cstdint>
 
-namespace apriltag_vulkan {
+namespace vkat {
 
 // A non-owning view of an 8-bit grey image: row y starts at data + y * stride.
 struct Image {
-  const uint8_t *data = nullptr;
-  int32_t width = 0;
-  int32_t height = 0;
-  int32_t stride = 0;
+  const uint8_t *pData = nullptr;
+  int32_t Width = 0;
+  int32_t Height = 0;
+  int32_t Stride = 0;
 };
 
-// A tag candidate: corners in full-resolution pixels, counter-clockwise on screen.
+// A tag candidate: corners in full-resolution pixels, clockwise on screen.
 struct Quad {
   float p[4][2] = {};
-  bool reversed_border = false;
+  bool ReversedBorder = false;
 };
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

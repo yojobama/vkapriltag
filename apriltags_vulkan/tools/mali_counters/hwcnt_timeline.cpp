@@ -38,68 +38,72 @@ static const char *kNames[] = {
     "Full warps",
 };
 
-int main(int argc, char **argv) {
-  if (argc < 4) {
+// Samples the counters in kNames while a command runs and writes them as CSV. Returns 1 on a usage error, 3 if sampling
+// cannot start and otherwise 0.
+// Argc: the number of command line arguments.
+// pArgv: the sampling period in microseconds, the CSV file, then the command and its arguments.
+int main(int Argc, char **pArgv) {
+  if (Argc < 4) {
     std::fprintf(stderr, "usage: hwcnt_timeline PERIOD_US OUT.csv cmd [args...]\n");
     return 1;
   }
-  const long period_us = std::atol(argv[1]);
-  FILE *out = std::fopen(argv[2], "w");
-  auto gpu = hwcpipe::gpu(0);
+  const long PeriodUs = std::atol(pArgv[1]);
+  FILE *pOut = std::fopen(pArgv[2], "w");
+  auto Gpu = hwcpipe::gpu(0);
   auto db = hwcpipe::counter_database{};
-  auto config = hwcpipe::sampler_config(gpu);
-  std::vector<hwcpipe_counter> chosen;
-  std::vector<std::string> chosen_names;
-  hwcpipe::counter_metadata meta;
-  for (const char *want : kNames) {
-    for (hwcpipe_counter c : db.counters_for_gpu(gpu)) {
-      (void)db.describe_counter(c, meta);
-      if (std::strcmp(meta.name, want) == 0 && !config.add_counter(c)) {
-        chosen.push_back(c);
-        chosen_names.push_back(want);
+  auto Config = hwcpipe::sampler_config(Gpu);
+  std::vector<hwcpipe_counter> Chosen;
+  std::vector<std::string> ChosenNames;
+  hwcpipe::counter_metadata Meta;
+  for (const char *pWant : kNames) {
+    for (hwcpipe_counter c : db.counters_for_gpu(Gpu)) {
+      (void)db.describe_counter(c, Meta);
+      if (std::strcmp(Meta.name, pWant) == 0 && !Config.add_counter(c)) {
+        Chosen.push_back(c);
+        ChosenNames.push_back(pWant);
       }
     }
   }
-  auto sampler = hwcpipe::sampler<>(config);
-  if (sampler.start_sampling()) return 3;
-  (void)sampler.sample_now();
-  std::fprintf(out, "t_ns");
-  for (auto &n : chosen_names) std::fprintf(out, ",%s", n.c_str());
-  std::fprintf(out, "\n");
+  auto Sampler = hwcpipe::sampler<>(Config);
+  if (Sampler.start_sampling()) return 3;
+  (void)Sampler.sample_now();
+  std::fprintf(pOut, "t_ns");
+  for (auto &n : ChosenNames) std::fprintf(pOut, ",%s", n.c_str());
+  std::fprintf(pOut, "\n");
 
-  const pid_t pid = fork();
-  if (pid == 0) {
-    execvp(argv[3], argv + 3);
+  const pid_t Pid = fork();
+  if (Pid == 0) {
+    execvp(pArgv[3], pArgv + 3);
     _exit(127);
   }
-  timespec next;
-  clock_gettime(CLOCK_MONOTONIC, &next);
-  int status = 0;
-  hwcpipe::counter_sample sample;
-  while (waitpid(pid, &status, WNOHANG) == 0) {
-    next.tv_nsec += period_us * 1000;
-    while (next.tv_nsec >= 1000000000) {
-      next.tv_nsec -= 1000000000;
-      ++next.tv_sec;
+  timespec Next;
+  clock_gettime(CLOCK_MONOTONIC, &Next);
+  int ExitStatus = 0;
+  hwcpipe::counter_sample Sample;
+  while (waitpid(Pid, &ExitStatus, WNOHANG) == 0) {
+    Next.tv_nsec += PeriodUs * 1000;
+    while (Next.tv_nsec >= 1000000000) {
+      Next.tv_nsec -= 1000000000;
+      ++Next.tv_sec;
     }
-    clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, nullptr);
-    if (sampler.sample_now()) continue;
-    bool first = true;
-    for (hwcpipe_counter c : chosen) {
-      if (sampler.get_counter_value(c, sample)) continue;
-      if (first) {
-        std::fprintf(out, "%llu", static_cast<unsigned long long>(sample.timestamp));
-        first = false;
+    clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &Next, nullptr);
+    if (Sampler.sample_now()) continue;
+    bool First = true;
+    for (hwcpipe_counter c : Chosen) {
+      if (Sampler.get_counter_value(c, Sample)) continue;
+      if (First) {
+        std::fprintf(pOut, "%llu", static_cast<unsigned long long>(Sample.timestamp));
+        First = false;
       }
-      if (sample.type == hwcpipe::counter_sample::type::uint64) {
-        std::fprintf(out, ",%llu", static_cast<unsigned long long>(sample.value.uint64));
+      if (Sample.type == hwcpipe::counter_sample::type::uint64) {
+        std::fprintf(pOut, ",%llu", static_cast<unsigned long long>(Sample.value.uint64));
       } else {
-        std::fprintf(out, ",%.6g", sample.value.float64);
+        std::fprintf(pOut, ",%.6g", Sample.value.float64);
       }
     }
-    std::fprintf(out, "\n");
+    std::fprintf(pOut, "\n");
   }
-  (void)sampler.stop_sampling();
-  std::fclose(out);
+  (void)Sampler.stop_sampling();
+  std::fclose(pOut);
   return 0;
 }

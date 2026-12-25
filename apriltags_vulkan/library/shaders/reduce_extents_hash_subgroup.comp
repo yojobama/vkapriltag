@@ -1,12 +1,6 @@
 #version 450
-// Subgroup-aggregated variant of the extents reduction, selected at runtime
-// when the subgroup supports BALLOT, ARITHMETIC and SHUFFLE in COMPUTE.
-//
-// Reduce by key: each iteration takes the first remaining lane as leader,
-// reduces the lanes sharing its key (identity elements stand in for the rest)
-// and lets the leader issue the atomics. At most popcount(valid lanes)
-// iterations. Ballots are uvec4 (subgroup_ballot128.glsl) as subgroups can
-// exceed 32 lanes.
+// Subgroup-aggregated variant of the extents reduction, for subgroups with BALLOT, ARITHMETIC and SHUFFLE.
+// Ballots are uvec4 (subgroup_ballot128.glsl) as subgroups can exceed 32 lanes.
 #extension GL_GOOGLE_include_directive : require
 #extension GL_KHR_shader_subgroup_basic : require
 #extension GL_KHR_shader_subgroup_ballot : require
@@ -17,34 +11,36 @@
 
 layout(local_size_x_id = 0, local_size_x = 256) in;
 
-layout(std430, binding = 0) readonly buffer Compacted { uint compacted[]; };
-layout(std430, binding = 1) readonly buffer PointSlot { uint point_slot[]; };
-layout(std430, binding = 2) readonly buffer SlotDense { uint slot_dense[]; };
-layout(std430, binding = 3) buffer Extents { MinMaxExtentsGpu extents[]; };
+layout(std430, binding = 0) readonly buffer CompactedBlock { uint Compacted[]; };
+layout(std430, binding = 1) readonly buffer PointSlotBlock { uint PointSlot[]; };
+layout(std430, binding = 2) readonly buffer SlotDenseBlock { uint SlotDense[]; };
+layout(std430, binding = 3) buffer ExtentsBlock { MinMaxExtentsGpu Extents[]; };
 // Same device-side count as the scalar variants.
-layout(std430, binding = 5) readonly buffer CountBuf { uint count_buf; };
+layout(std430, binding = 5) readonly buffer CountBufBlock { uint CountBuf; };
 
 layout(push_constant) uniform PushConstants {
-  uint count;
-  uint max_raw_blobs;
-  uint count_from_buffer;
-} pc;
+  uint Count;
+  uint MaxRawBlobs;
+  uint CountFromBuffer;
+} Pc;
 
+// Reduces boundary points into each blob's extents by key: lanes sharing the first remaining lane's blob are
+// combined and that lane does the atomics. Reads Compacted[], PointSlot[] and SlotDense[]; writes Extents[].
 void main() {
   uint i = gl_GlobalInvocationID.x;
-  bool is_active = i < (pc.count_from_buffer != 0u ? min(count_buf, pc.count) : pc.count);
+  bool IsActive = i < (Pc.CountFromBuffer != 0u ? min(CountBuf, Pc.Count) : Pc.Count);
 
-  // bi is 0xFFFFFFFFu for lanes that are out of range, unmatched or dropped
-  // (the sentinel hash_group.comp's point_slot[] uses).
+  // Bi is 0xFFFFFFFFu for lanes that are out of range, unmatched or dropped
+  // (the sentinel hash_group.comp's PointSlot[] uses).
   uint bi = 0xFFFFFFFFu;
   int x = 0, y = 0, gx = 0, gy = 0;
-  if (is_active) {
-    uint slot = point_slot[i];
-    if (slot != 0xFFFFFFFFu) {
-      uint bi_raw = slot_dense[slot];
-      if (bi_raw != 0u && bi_raw <= pc.max_raw_blobs) {
-        bi = bi_raw - 1u;
-        QBPoint p = UnpackQBPoint(compacted[i]);
+  if (IsActive) {
+    uint Slot = PointSlot[i];
+    if (Slot != 0xFFFFFFFFu) {
+      uint BiRaw = SlotDense[Slot];
+      if (BiRaw != 0u && BiRaw <= Pc.MaxRawBlobs) {
+        bi = BiRaw - 1u;
+        QBPoint p = UnpackQBPoint(Compacted[i]);
         x = int(p.x);
         y = int(p.y);
         gx = p.gx;
@@ -52,37 +48,36 @@ void main() {
       }
     }
   }
-  bool valid = (bi != 0xFFFFFFFFu);
+  bool Valid = (bi != 0xFFFFFFFFu);
 
-  uvec4 remaining = subgroupBallot(valid);
+  uvec4 Remaining = subgroupBallot(Valid);
 
-  while (AnyBits128(remaining)) {
-    uint leaderLane = FindLSB128(remaining);
-    uint leaderKey = subgroupShuffle(bi, leaderLane);
-    bool sameKey = valid && (bi == leaderKey);
-    uvec4 sameKeyMask = subgroupBallot(sameKey);
+  while (AnyBits128(Remaining)) {
+    uint LeaderLane = FindLSB128(Remaining);
+    uint LeaderKey = subgroupShuffle(bi, LeaderLane);
+    bool SameKey = Valid && (bi == LeaderKey);
+    uvec4 SameKeyMask = subgroupBallot(SameKey);
 
-    int redMinX = subgroupMin(sameKey ? x : 0x7FFFFFFF);
-    int redMinY = subgroupMin(sameKey ? y : 0x7FFFFFFF);
-    int redMaxX = subgroupMax(sameKey ? x : (-2147483647));
-    int redMaxY = subgroupMax(sameKey ? y : (-2147483647));
-    int redGxSum = subgroupAdd(sameKey ? gx : 0);
-    int redGySum = subgroupAdd(sameKey ? gy : 0);
-    int redPxgxPygy = subgroupAdd(sameKey ? (x * gx + y * gy) : 0);
-    uint redCount = PopCount128(sameKeyMask);
+    int RedMinX = subgroupMin(SameKey ? x : 0x7FFFFFFF);
+    int RedMinY = subgroupMin(SameKey ? y : 0x7FFFFFFF);
+    int RedMaxX = subgroupMax(SameKey ? x : (-2147483647));
+    int RedMaxY = subgroupMax(SameKey ? y : (-2147483647));
+    int RedGxSum = subgroupAdd(SameKey ? gx : 0);
+    int RedGySum = subgroupAdd(SameKey ? gy : 0);
+    int RedPxgxPygy = subgroupAdd(SameKey ? (x * gx + y * gy) : 0);
+    uint RedCount = PopCount128(SameKeyMask);
 
-    if (gl_SubgroupInvocationID == leaderLane) {
-      atomicMin(extents[leaderKey].min_x, redMinX);
-      atomicMin(extents[leaderKey].min_y, redMinY);
-      atomicMax(extents[leaderKey].max_x, redMaxX);
-      atomicMax(extents[leaderKey].max_y, redMaxY);
-      atomicAdd(extents[leaderKey].count, redCount);
-      // No != 0 guard on the gx/gy sums: they are already reduced across the
-      // subgroup, so zero sums are rare.
-      atomicAdd(extents[leaderKey].gx_sum, redGxSum);
-      atomicAdd(extents[leaderKey].gy_sum, redGySum);
-      atomicAdd(extents[leaderKey].pxgx_plus_pygy_sum, redPxgxPygy);
+    if (gl_SubgroupInvocationID == LeaderLane) {
+      atomicMin(Extents[LeaderKey].MinX, RedMinX);
+      atomicMin(Extents[LeaderKey].MinY, RedMinY);
+      atomicMax(Extents[LeaderKey].MaxX, RedMaxX);
+      atomicMax(Extents[LeaderKey].MaxY, RedMaxY);
+      atomicAdd(Extents[LeaderKey].Count, RedCount);
+      // No != 0 guard on the gx/gy sums: they are already reduced across the subgroup, so zero sums are rare.
+      atomicAdd(Extents[LeaderKey].GxSum, RedGxSum);
+      atomicAdd(Extents[LeaderKey].GySum, RedGySum);
+      atomicAdd(Extents[LeaderKey].PxgxPlusPygySum, RedPxgxPygy);
     }
-    remaining = AndNot128(remaining, sameKeyMask);
+    Remaining = AndNot128(Remaining, SameKeyMask);
   }
 }

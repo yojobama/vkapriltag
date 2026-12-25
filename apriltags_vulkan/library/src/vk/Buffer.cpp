@@ -5,40 +5,42 @@
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
-#include <utility>
 
 #ifndef _WIN32
 #include <unistd.h>
 #endif
 
-namespace apriltag_vulkan::vk {
+namespace vkat::vk {
 
 namespace {
 
 struct MemoryRequest {
-  VkMemoryPropertyFlags required;
-  VkMemoryPropertyFlags preferred;
-  bool map;
+  VkMemoryPropertyFlags Required;
+  VkMemoryPropertyFlags Preferred;
+  bool Map;
 };
 
-MemoryRequest RequestFor(const Context &ctx, MemoryKind kind) {
-  switch (kind) {
-    case MemoryKind::DeviceLocal:
+// Returns the memory properties required and preferred for a kind, and whether to map it.
+// Ctx: the context, for its capabilities.
+// Kind: where the memory should live.
+MemoryRequest RequestFor(const Context &Ctx, MemoryKind Kind) {
+  switch (Kind) {
+    case MemoryKind::kDeviceLocal:
       return {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, false};
-    case MemoryKind::HostVisible:
+    case MemoryKind::kHostVisible:
       return {VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0, true};
-    case MemoryKind::HostVisibleCached:
+    case MemoryKind::kHostVisibleCached:
       // COHERENT is not required; Read()/Write() flush/invalidate when the type is non-coherent.
       return {VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
-              ctx.caps().has_host_cached
+              Ctx.GetCaps().HasHostCached
                   ? static_cast<VkMemoryPropertyFlags>(VK_MEMORY_PROPERTY_HOST_CACHED_BIT)
                   : static_cast<VkMemoryPropertyFlags>(0),
               true};
-    case MemoryKind::DeviceLocalMapped:
+    case MemoryKind::kDeviceLocalMapped:
       return {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                   VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
               0, true};
-    case MemoryKind::DeviceCoherentHost:
+    case MemoryKind::kDeviceCoherentHost:
 #ifdef VK_AMD_device_coherent_memory
       return {VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
                   VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD,
@@ -52,312 +54,323 @@ MemoryRequest RequestFor(const Context &ctx, MemoryKind kind) {
 
 }  // namespace
 
-Buffer::Buffer(const Context &ctx, VkDeviceSize size, VkBufferUsageFlags usage, MemoryKind kind,
-               const std::vector<uint32_t> &concurrent_families)
-    : device_(ctx.device()), size_(std::max<VkDeviceSize>(size, 4)) {
+Buffer::Buffer(const Context &Ctx, VkDeviceSize Size, VkBufferUsageFlags Usage, MemoryKind Kind,
+               const std::vector<uint32_t> &ConcurrentFamilies)
+    : m_Device(Ctx.GetDevice()), m_Size(std::max<VkDeviceSize>(Size, 4)) {
   // Releases whatever was created so far if a later step throws.
   struct Cleanup {
-    Buffer *self;
+    Buffer *pSelf;
     ~Cleanup() {
-      if (self != nullptr) self->Destroy();
+      if (pSelf != nullptr) pSelf->Destroy();
     }
-  } cleanup{this};
-  VkBufferCreateInfo buffer_info{};
-  buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-  buffer_info.size = size_;
-  buffer_info.usage = usage;
-  buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-  if (concurrent_families.size() >= 2) {
-    buffer_info.sharingMode = VK_SHARING_MODE_CONCURRENT;
-    buffer_info.queueFamilyIndexCount = static_cast<uint32_t>(concurrent_families.size());
-    buffer_info.pQueueFamilyIndices = concurrent_families.data();
+  } Guard{this};
+  VkBufferCreateInfo BufferInfo{};
+  BufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+  BufferInfo.size = m_Size;
+  BufferInfo.usage = Usage;
+  BufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  if (ConcurrentFamilies.size() >= 2) {
+    BufferInfo.sharingMode = VK_SHARING_MODE_CONCURRENT;
+    BufferInfo.queueFamilyIndexCount = static_cast<uint32_t>(ConcurrentFamilies.size());
+    BufferInfo.pQueueFamilyIndices = ConcurrentFamilies.data();
   }
-  CheckVk(vkCreateBuffer(device_, &buffer_info, nullptr, &buffer_), "vkCreateBuffer");
+  CheckVk(vkCreateBuffer(m_Device, &BufferInfo, nullptr, &m_Buffer), "vkCreateBuffer");
 
-  VkMemoryRequirements mem_reqs{};
-  vkGetBufferMemoryRequirements(device_, buffer_, &mem_reqs);
+  VkMemoryRequirements MemReqs{};
+  vkGetBufferMemoryRequirements(m_Device, m_Buffer, &MemReqs);
 
-  MemoryRequest request = RequestFor(ctx, kind);
-  uint32_t type_index =
-      ctx.FindMemoryType(mem_reqs.memoryTypeBits, request.required, request.preferred);
+  MemoryRequest Request = RequestFor(Ctx, Kind);
+  uint32_t TypeIndex =
+      Ctx.FindMemoryType(MemReqs.memoryTypeBits, Request.Required, Request.Preferred);
 
   // Best-effort: falls back to plain device-local, and the caller stages via a host buffer.
-  if (type_index == UINT32_MAX &&
-      kind == MemoryKind::DeviceLocalMapped) {
-    request = RequestFor(ctx, MemoryKind::DeviceLocal);
-    type_index = ctx.FindMemoryType(mem_reqs.memoryTypeBits, request.required, request.preferred);
+  if (TypeIndex == UINT32_MAX &&
+      Kind == MemoryKind::kDeviceLocalMapped) {
+    Request = RequestFor(Ctx, MemoryKind::kDeviceLocal);
+    TypeIndex = Ctx.FindMemoryType(MemReqs.memoryTypeBits, Request.Required, Request.Preferred);
   }
-  if (type_index == UINT32_MAX) {
+  if (TypeIndex == UINT32_MAX) {
     throw DeviceError("No Vulkan memory type satisfies this buffer's requirements");
   }
 
-  VkMemoryAllocateInfo alloc_info{};
-  alloc_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-  alloc_info.allocationSize = mem_reqs.size;
-  alloc_info.memoryTypeIndex = type_index;
-  CheckVk(vkAllocateMemory(device_, &alloc_info, nullptr, &memory_), "vkAllocateMemory");
-  CheckVk(vkBindBufferMemory(device_, buffer_, memory_, 0), "vkBindBufferMemory");
+  VkMemoryAllocateInfo AllocInfo{};
+  AllocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+  AllocInfo.allocationSize = MemReqs.size;
+  AllocInfo.memoryTypeIndex = TypeIndex;
+  CheckVk(vkAllocateMemory(m_Device, &AllocInfo, nullptr, &m_Memory), "vkAllocateMemory");
+  CheckVk(vkBindBufferMemory(m_Device, m_Buffer, m_Memory, 0), "vkBindBufferMemory");
 
   // Map once, for the buffer's whole lifetime.
-  if (request.map) {
-    CheckVk(vkMapMemory(device_, memory_, 0, VK_WHOLE_SIZE, 0, &mapped_), "vkMapMemory");
-    coherent_ = (ctx.MemoryTypeFlags(type_index) & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
-    host_cached_ = (ctx.MemoryTypeFlags(type_index) & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0;
-    non_coherent_atom_size_ = ctx.caps().non_coherent_atom_size;
+  if (Request.Map) {
+    CheckVk(vkMapMemory(m_Device, m_Memory, 0, VK_WHOLE_SIZE, 0, &m_pMapped), "vkMapMemory");
+    m_Coherent = (Ctx.MemoryTypeFlags(TypeIndex) & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
+    m_HostCached = (Ctx.MemoryTypeFlags(TypeIndex) & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0;
+    m_NonCoherentAtomSize = Ctx.GetCaps().NonCoherentAtomSize;
   }
-  cleanup.self = nullptr;
+  Guard.pSelf = nullptr;
 }
 
 Buffer::~Buffer() { Destroy(); }
 
 namespace {
 
-VkBuffer CreateExternalBuffer(VkDevice device, VkDeviceSize size, VkBufferUsageFlags usage,
-                              VkExternalMemoryHandleTypeFlagBits handle_type) {
-  VkExternalMemoryBufferCreateInfo external{};
-  external.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO;
-  external.handleTypes = handle_type;
-  VkBufferCreateInfo info{};
-  info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-  info.pNext = &external;
-  info.size = size;
-  info.usage = usage;
-  info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-  VkBuffer buffer = VK_NULL_HANDLE;
-  CheckVk(vkCreateBuffer(device, &info, nullptr, &buffer), "vkCreateBuffer (external)");
-  return buffer;
+// Returns a new buffer, without memory, that external memory can be bound to. Throws DeviceError on failure.
+// Device: the logical device.
+// Size: size in bytes.
+// Usage: Vulkan buffer usage flags.
+// HandleType: the kind of external memory.
+VkBuffer CreateExternalBuffer(VkDevice Device, VkDeviceSize Size, VkBufferUsageFlags Usage,
+                              VkExternalMemoryHandleTypeFlagBits HandleType) {
+  VkExternalMemoryBufferCreateInfo External{};
+  External.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO;
+  External.handleTypes = HandleType;
+  VkBufferCreateInfo Info{};
+  Info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+  Info.pNext = &External;
+  Info.size = Size;
+  Info.usage = Usage;
+  Info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  VkBuffer NewBuffer = VK_NULL_HANDLE;
+  CheckVk(vkCreateBuffer(Device, &Info, nullptr, &NewBuffer), "vkCreateBuffer (external)");
+  return NewBuffer;
 }
 
-uint32_t LowestSetBit(uint32_t bits) {
+// Returns the index of the lowest set bit, or UINT32_MAX if none is set.
+// Bits: the mask to search.
+uint32_t LowestSetBit(uint32_t Bits) {
   for (uint32_t i = 0; i < 32; ++i) {
-    if (bits & (1u << i)) return i;
+    if (Bits & (1u << i)) return i;
   }
   return UINT32_MAX;
 }
 
 }  // namespace
 
-Buffer Buffer::ImportHostPointer(const Context &ctx, void *ptr, VkDeviceSize size,
-                                 VkBufferUsageFlags usage) {
+Buffer Buffer::ImportHostPointer(const Context &Ctx, void *pMemory, VkDeviceSize Size,
+                                 VkBufferUsageFlags Usage) {
   Buffer b;
-  b.device_ = ctx.device();
-  b.size_ = size;
-  b.buffer_ = CreateExternalBuffer(b.device_, size, usage,
-                                   VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT);
-  VkMemoryRequirements reqs{};
-  vkGetBufferMemoryRequirements(b.device_, b.buffer_, &reqs);
-  const uint32_t type = LowestSetBit(reqs.memoryTypeBits & ctx.HostPointerMemoryTypeBits(ptr));
-  if (type == UINT32_MAX) throw UnsupportedError("No memory type can import this host pointer");
+  b.m_Device = Ctx.GetDevice();
+  b.m_Size = Size;
+  b.m_Buffer = CreateExternalBuffer(b.m_Device, Size, Usage,
+                                    VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT);
+  VkMemoryRequirements Reqs{};
+  vkGetBufferMemoryRequirements(b.m_Device, b.m_Buffer, &Reqs);
+  const uint32_t Type = LowestSetBit(Reqs.memoryTypeBits & Ctx.HostPointerMemoryTypeBits(pMemory));
+  if (Type == UINT32_MAX) throw UnsupportedError("No memory type can import this host pointer");
 
-  VkImportMemoryHostPointerInfoEXT import_info{};
-  import_info.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT;
-  import_info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
-  import_info.pHostPointer = ptr;
-  VkMemoryAllocateInfo alloc{};
-  alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-  alloc.pNext = &import_info;
-  alloc.allocationSize = size;
-  alloc.memoryTypeIndex = type;
-  CheckVk(vkAllocateMemory(b.device_, &alloc, nullptr, &b.memory_), "vkAllocateMemory (host import)");
-  CheckVk(vkBindBufferMemory(b.device_, b.buffer_, b.memory_, 0), "vkBindBufferMemory");
+  VkImportMemoryHostPointerInfoEXT ImportInfo{};
+  ImportInfo.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT;
+  ImportInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+  ImportInfo.pHostPointer = pMemory;
+  VkMemoryAllocateInfo Alloc{};
+  Alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+  Alloc.pNext = &ImportInfo;
+  Alloc.allocationSize = Size;
+  Alloc.memoryTypeIndex = Type;
+  CheckVk(vkAllocateMemory(b.m_Device, &Alloc, nullptr, &b.m_Memory), "vkAllocateMemory (host import)");
+  CheckVk(vkBindBufferMemory(b.m_Device, b.m_Buffer, b.m_Memory, 0), "vkBindBufferMemory");
   return b;
 }
 
-Buffer Buffer::ImportDmaBuf(const Context &ctx, int fd, VkDeviceSize size,
-                            VkBufferUsageFlags usage) {
+Buffer Buffer::ImportDmaBuf(const Context &Ctx, int fd, VkDeviceSize Size,
+                            VkBufferUsageFlags Usage) {
 #ifdef _WIN32
-  (void)ctx; (void)fd; (void)size; (void)usage;
+  (void)Ctx; (void)fd; (void)Size; (void)Usage;
   throw UnsupportedError("dma-buf import is not available on Windows");
 #else
   Buffer b;
-  b.device_ = ctx.device();
-  b.size_ = size;
-  b.buffer_ = CreateExternalBuffer(b.device_, size, usage,
-                                   VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
-  VkMemoryRequirements reqs{};
-  vkGetBufferMemoryRequirements(b.device_, b.buffer_, &reqs);
-  const uint32_t type = LowestSetBit(reqs.memoryTypeBits & ctx.DmaBufMemoryTypeBits(fd));
-  if (type == UINT32_MAX) throw UnsupportedError("No memory type can import this dma-buf");
+  b.m_Device = Ctx.GetDevice();
+  b.m_Size = Size;
+  b.m_Buffer = CreateExternalBuffer(b.m_Device, Size, Usage,
+                                    VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
+  VkMemoryRequirements Reqs{};
+  vkGetBufferMemoryRequirements(b.m_Device, b.m_Buffer, &Reqs);
+  const uint32_t Type = LowestSetBit(Reqs.memoryTypeBits & Ctx.DmaBufMemoryTypeBits(fd));
+  if (Type == UINT32_MAX) throw UnsupportedError("No memory type can import this dma-buf");
 
-  const int owned_fd = dup(fd);  // Vulkan takes ownership of the descriptor on success
-  if (owned_fd < 0) throw std::invalid_argument("dup() of the dma-buf descriptor failed");
-  VkImportMemoryFdInfoKHR import_info{};
-  import_info.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR;
-  import_info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
-  import_info.fd = owned_fd;
-  VkMemoryDedicatedAllocateInfo dedicated{};
-  dedicated.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
-  dedicated.buffer = b.buffer_;
-  import_info.pNext = &dedicated;
-  VkMemoryAllocateInfo alloc{};
-  alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-  alloc.pNext = &import_info;
-  alloc.allocationSize = reqs.size;
-  alloc.memoryTypeIndex = type;
-  const VkResult r = vkAllocateMemory(b.device_, &alloc, nullptr, &b.memory_);
-  if (r != VK_SUCCESS) close(owned_fd);
+  const int OwnedFd = dup(fd);  // Vulkan takes ownership of the descriptor on success
+  if (OwnedFd < 0) throw std::invalid_argument("dup() of the dma-buf descriptor failed");
+  VkImportMemoryFdInfoKHR ImportInfo{};
+  ImportInfo.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR;
+  ImportInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+  ImportInfo.fd = OwnedFd;
+  VkMemoryDedicatedAllocateInfo Dedicated{};
+  Dedicated.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
+  Dedicated.buffer = b.m_Buffer;
+  ImportInfo.pNext = &Dedicated;
+  VkMemoryAllocateInfo Alloc{};
+  Alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+  Alloc.pNext = &ImportInfo;
+  Alloc.allocationSize = Reqs.size;
+  Alloc.memoryTypeIndex = Type;
+  const VkResult r = vkAllocateMemory(b.m_Device, &Alloc, nullptr, &b.m_Memory);
+  if (r != VK_SUCCESS) close(OwnedFd);
   CheckVk(r, "vkAllocateMemory (dma-buf import)");
-  CheckVk(vkBindBufferMemory(b.device_, b.buffer_, b.memory_, 0), "vkBindBufferMemory");
+  CheckVk(vkBindBufferMemory(b.m_Device, b.m_Buffer, b.m_Memory, 0), "vkBindBufferMemory");
   return b;
 #endif
 }
 
 void Buffer::Destroy() {
-  if (mapped_ != nullptr && memory_ != VK_NULL_HANDLE) {
-    vkUnmapMemory(device_, memory_);
+  if (m_pMapped != nullptr && m_Memory != VK_NULL_HANDLE) {
+    vkUnmapMemory(m_Device, m_Memory);
   }
-  if (buffer_) vkDestroyBuffer(device_, buffer_, nullptr);
-  if (memory_) vkFreeMemory(device_, memory_, nullptr);
-  buffer_ = VK_NULL_HANDLE;
-  memory_ = VK_NULL_HANDLE;
-  mapped_ = nullptr;
-  size_ = 0;
+  if (m_Buffer) vkDestroyBuffer(m_Device, m_Buffer, nullptr);
+  if (m_Memory) vkFreeMemory(m_Device, m_Memory, nullptr);
+  m_Buffer = VK_NULL_HANDLE;
+  m_Memory = VK_NULL_HANDLE;
+  m_pMapped = nullptr;
+  m_Size = 0;
 }
 
-Buffer::Buffer(Buffer &&other) noexcept
-    : device_(other.device_),
-      buffer_(other.buffer_),
-      memory_(other.memory_),
-      size_(other.size_),
-      mapped_(other.mapped_),
-      coherent_(other.coherent_),
-      host_cached_(other.host_cached_),
-      non_coherent_atom_size_(other.non_coherent_atom_size_) {
-  other.buffer_ = VK_NULL_HANDLE;
-  other.memory_ = VK_NULL_HANDLE;
-  other.mapped_ = nullptr;
-  other.size_ = 0;
+Buffer::Buffer(Buffer &&Other) noexcept
+    : m_Device(Other.m_Device),
+      m_Buffer(Other.m_Buffer),
+      m_Memory(Other.m_Memory),
+      m_Size(Other.m_Size),
+      m_pMapped(Other.m_pMapped),
+      m_Coherent(Other.m_Coherent),
+      m_HostCached(Other.m_HostCached),
+      m_NonCoherentAtomSize(Other.m_NonCoherentAtomSize) {
+  Other.m_Buffer = VK_NULL_HANDLE;
+  Other.m_Memory = VK_NULL_HANDLE;
+  Other.m_pMapped = nullptr;
+  Other.m_Size = 0;
 }
 
-Buffer &Buffer::operator=(Buffer &&other) noexcept {
-  if (this != &other) {
+Buffer &Buffer::operator=(Buffer &&Other) noexcept {
+  if (this != &Other) {
     Destroy();
-    device_ = other.device_;
-    buffer_ = other.buffer_;
-    memory_ = other.memory_;
-    size_ = other.size_;
-    mapped_ = other.mapped_;
-    coherent_ = other.coherent_;
-    host_cached_ = other.host_cached_;
-    non_coherent_atom_size_ = other.non_coherent_atom_size_;
-    other.buffer_ = VK_NULL_HANDLE;
-    other.memory_ = VK_NULL_HANDLE;
-    other.mapped_ = nullptr;
-    other.size_ = 0;
+    m_Device = Other.m_Device;
+    m_Buffer = Other.m_Buffer;
+    m_Memory = Other.m_Memory;
+    m_Size = Other.m_Size;
+    m_pMapped = Other.m_pMapped;
+    m_Coherent = Other.m_Coherent;
+    m_HostCached = Other.m_HostCached;
+    m_NonCoherentAtomSize = Other.m_NonCoherentAtomSize;
+    Other.m_Buffer = VK_NULL_HANDLE;
+    Other.m_Memory = VK_NULL_HANDLE;
+    Other.m_pMapped = nullptr;
+    Other.m_Size = 0;
   }
   return *this;
 }
 
 namespace {
-// Flush/invalidate need an offset aligned to nonCoherentAtomSize and a size that is a multiple of
-// it or VK_WHOLE_SIZE; the range is rounded outward. A range reaching the buffer's end takes
-// VK_WHOLE_SIZE, since the rounded size may pass the end of the allocation.
-VkMappedMemoryRange AlignedRange(VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize bytes,
-                                 VkDeviceSize atom, VkDeviceSize buffer_size) {
-  const VkDeviceSize aligned_offset = (offset / atom) * atom;
-  const VkDeviceSize end = std::min(offset + bytes, buffer_size);
-  VkDeviceSize aligned_size = ((end - aligned_offset + atom - 1) / atom) * atom;
-  if (aligned_offset + aligned_size >= buffer_size) aligned_size = VK_WHOLE_SIZE;
+// Returns the range to flush or invalidate, rounded outward to nonCoherentAtomSize. A range reaching the buffer's end
+// takes VK_WHOLE_SIZE, since the rounded size may pass the end of the allocation.
+// Memory: the allocation.
+// Offset: first byte accessed.
+// Bytes: number of bytes accessed.
+// Atom: nonCoherentAtomSize.
+// BufferSize: size of the buffer in bytes.
+VkMappedMemoryRange AlignedRange(VkDeviceMemory Memory, VkDeviceSize Offset, VkDeviceSize Bytes,
+                                 VkDeviceSize Atom, VkDeviceSize BufferSize) {
+  const VkDeviceSize AlignedOffset = (Offset / Atom) * Atom;
+  const VkDeviceSize End = std::min(Offset + Bytes, BufferSize);
+  VkDeviceSize AlignedSize = ((End - AlignedOffset + Atom - 1) / Atom) * Atom;
+  if (AlignedOffset + AlignedSize >= BufferSize) AlignedSize = VK_WHOLE_SIZE;
 
-  VkMappedMemoryRange range{};
-  range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-  range.memory = memory;
-  range.offset = aligned_offset;
-  range.size = aligned_size;
-  return range;
+  VkMappedMemoryRange Range{};
+  Range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+  Range.memory = Memory;
+  Range.offset = AlignedOffset;
+  Range.size = AlignedSize;
+  return Range;
 }
 }  // namespace
 
-void Buffer::Write(const void *src, VkDeviceSize bytes, VkDeviceSize offset) {
-  if (mapped_ == nullptr) {
+void Buffer::Write(const void *pSrc, VkDeviceSize Bytes, VkDeviceSize Offset) {
+  if (m_pMapped == nullptr) {
     throw std::runtime_error("Buffer::Write on a buffer that is not host visible");
   }
-  if (offset + bytes > size_) {
+  if (Offset + Bytes > m_Size) {
     throw std::runtime_error("Buffer::Write out of range");
   }
-  std::memcpy(static_cast<uint8_t *>(mapped_) + offset, src, static_cast<size_t>(bytes));
-  if (!coherent_ && bytes > 0) {
-    VkMappedMemoryRange range =
-        AlignedRange(memory_, offset, bytes, non_coherent_atom_size_, size_);
-    vkFlushMappedMemoryRanges(device_, 1, &range);
+  std::memcpy(static_cast<uint8_t *>(m_pMapped) + Offset, pSrc, static_cast<size_t>(Bytes));
+  if (!m_Coherent && Bytes > 0) {
+    VkMappedMemoryRange Range =
+        AlignedRange(m_Memory, Offset, Bytes, m_NonCoherentAtomSize, m_Size);
+    vkFlushMappedMemoryRanges(m_Device, 1, &Range);
   }
 }
 
-void Buffer::Read(void *dst, VkDeviceSize bytes, VkDeviceSize offset) const {
-  if (mapped_ == nullptr) {
+void Buffer::Read(void *pDst, VkDeviceSize Bytes, VkDeviceSize Offset) const {
+  if (m_pMapped == nullptr) {
     throw std::runtime_error("Buffer::Read on a buffer that is not host visible");
   }
-  if (offset + bytes > size_) {
+  if (Offset + Bytes > m_Size) {
     throw std::runtime_error("Buffer::Read out of range");
   }
-  if (!coherent_ && bytes > 0) {
-    VkMappedMemoryRange range =
-        AlignedRange(memory_, offset, bytes, non_coherent_atom_size_, size_);
-    vkInvalidateMappedMemoryRanges(device_, 1, &range);
+  if (!m_Coherent && Bytes > 0) {
+    VkMappedMemoryRange Range =
+        AlignedRange(m_Memory, Offset, Bytes, m_NonCoherentAtomSize, m_Size);
+    vkInvalidateMappedMemoryRanges(m_Device, 1, &Range);
   }
-  std::memcpy(dst, static_cast<const uint8_t *>(mapped_) + offset, static_cast<size_t>(bytes));
+  std::memcpy(pDst, static_cast<const uint8_t *>(m_pMapped) + Offset, static_cast<size_t>(Bytes));
 }
 
-void Buffer::InvalidateRange(VkDeviceSize offset, VkDeviceSize bytes) const {
+void Buffer::InvalidateRange(VkDeviceSize Offset, VkDeviceSize Bytes) const {
   // Read()'s invalidate without the copy; a no-op on coherent memory.
-  if (mapped_ == nullptr) {
+  if (m_pMapped == nullptr) {
     throw std::runtime_error("Buffer::InvalidateRange on a buffer that is not host visible");
   }
-  if (offset + bytes > size_) {
+  if (Offset + Bytes > m_Size) {
     throw std::runtime_error("Buffer::InvalidateRange out of range");
   }
-  if (!coherent_ && bytes > 0) {
-    VkMappedMemoryRange range =
-        AlignedRange(memory_, offset, bytes, non_coherent_atom_size_, size_);
-    vkInvalidateMappedMemoryRanges(device_, 1, &range);
+  if (!m_Coherent && Bytes > 0) {
+    VkMappedMemoryRange Range =
+        AlignedRange(m_Memory, Offset, Bytes, m_NonCoherentAtomSize, m_Size);
+    vkInvalidateMappedMemoryRanges(m_Device, 1, &Range);
   }
 }
 
-void Buffer::RecordCopyFrom(VkCommandBuffer cmd, const Buffer &src, VkDeviceSize bytes,
-                            VkDeviceSize src_offset, VkDeviceSize dst_offset) const {
-  if (bytes == 0) return;
-  VkBufferCopy region{};
-  region.srcOffset = src_offset;
-  region.dstOffset = dst_offset;
-  region.size = bytes;
+void Buffer::RecordCopyFrom(VkCommandBuffer Cmd, const Buffer &Src, VkDeviceSize Bytes,
+                            VkDeviceSize SrcOffset, VkDeviceSize DstOffset) const {
+  if (Bytes == 0) return;
+  VkBufferCopy Region{};
+  Region.srcOffset = SrcOffset;
+  Region.dstOffset = DstOffset;
+  Region.size = Bytes;
   if (DispatchTrace::Active()) {
-    DispatchTrace::Note("copy bytes=" + std::to_string(bytes) + " src_offset=" + std::to_string(src_offset) +
-                        " dst_offset=" + std::to_string(dst_offset));
+    DispatchTrace::Note("copy bytes=" + std::to_string(Bytes) + " src_offset=" + std::to_string(SrcOffset) +
+                        " dst_offset=" + std::to_string(DstOffset));
   }
-  vkCmdCopyBuffer(cmd, src.buffer_, buffer_, 1, &region);
+  vkCmdCopyBuffer(Cmd, Src.m_Buffer, m_Buffer, 1, &Region);
 }
 
-void Buffer::RecordCopyTo(VkCommandBuffer cmd, const Buffer &dst, VkDeviceSize bytes,
-                          VkDeviceSize src_offset, VkDeviceSize dst_offset) const {
-  if (bytes == 0) return;
-  VkBufferCopy region{};
-  region.srcOffset = src_offset;
-  region.dstOffset = dst_offset;
-  region.size = bytes;
+void Buffer::RecordCopyTo(VkCommandBuffer Cmd, const Buffer &Dst, VkDeviceSize Bytes,
+                          VkDeviceSize SrcOffset, VkDeviceSize DstOffset) const {
+  if (Bytes == 0) return;
+  VkBufferCopy Region{};
+  Region.srcOffset = SrcOffset;
+  Region.dstOffset = DstOffset;
+  Region.size = Bytes;
   if (DispatchTrace::Active()) {
-    DispatchTrace::Note("copy bytes=" + std::to_string(bytes) + " src_offset=" + std::to_string(src_offset) +
-                        " dst_offset=" + std::to_string(dst_offset));
+    DispatchTrace::Note("copy bytes=" + std::to_string(Bytes) + " src_offset=" + std::to_string(SrcOffset) +
+                        " dst_offset=" + std::to_string(DstOffset));
   }
-  vkCmdCopyBuffer(cmd, buffer_, dst.buffer_, 1, &region);
+  vkCmdCopyBuffer(Cmd, m_Buffer, Dst.m_Buffer, 1, &Region);
 }
 
-void Buffer::FillZero(VkCommandBuffer cmd) const {
-  if (DispatchTrace::Active()) DispatchTrace::Note("fill offset=0 bytes=" + std::to_string(size_));
-  vkCmdFillBuffer(cmd, buffer_, 0, size_, 0);
+void Buffer::FillZero(VkCommandBuffer Cmd) const {
+  if (DispatchTrace::Active()) DispatchTrace::Note("fill offset=0 bytes=" + std::to_string(m_Size));
+  vkCmdFillBuffer(Cmd, m_Buffer, 0, m_Size, 0);
 }
 
-void Buffer::FillZeroRange(VkCommandBuffer cmd, VkDeviceSize offset, VkDeviceSize bytes) const {
-  if (bytes == 0) return;
+void Buffer::FillZeroRange(VkCommandBuffer Cmd, VkDeviceSize Offset, VkDeviceSize Bytes) const {
+  if (Bytes == 0) return;
   // vkCmdFillBuffer needs a 4-byte aligned offset and size.
-  const VkDeviceSize aligned_offset = offset & ~VkDeviceSize(3);
-  VkDeviceSize aligned_bytes = (bytes + (offset - aligned_offset) + 3) & ~VkDeviceSize(3);
-  if (aligned_offset >= size_) return;
-  aligned_bytes = std::min(aligned_bytes, size_ - aligned_offset);
-  if (aligned_bytes == 0) return;
+  const VkDeviceSize AlignedOffset = Offset & ~VkDeviceSize(3);
+  VkDeviceSize AlignedBytes = (Bytes + (Offset - AlignedOffset) + 3) & ~VkDeviceSize(3);
+  if (AlignedOffset >= m_Size) return;
+  AlignedBytes = std::min(AlignedBytes, m_Size - AlignedOffset);
+  if (AlignedBytes == 0) return;
   if (DispatchTrace::Active()) {
-    DispatchTrace::Note("fill offset=" + std::to_string(aligned_offset) + " bytes=" + std::to_string(aligned_bytes));
+    DispatchTrace::Note("fill offset=" + std::to_string(AlignedOffset) + " bytes=" + std::to_string(AlignedBytes));
   }
-  vkCmdFillBuffer(cmd, buffer_, aligned_offset, aligned_bytes, 0);
+  vkCmdFillBuffer(Cmd, m_Buffer, AlignedOffset, AlignedBytes, 0);
 }
 
-}  // namespace apriltag_vulkan::vk
+}  // namespace vkat::vk

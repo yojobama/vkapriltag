@@ -1,39 +1,39 @@
 #version 450
-// Points every node at its root and adds its length to the root's count while that is below min_blob_pixels.
-// A pixel's root is then the parent of its node.
 #extension GL_GOOGLE_include_directive : require
 
-layout(std430, binding = 0) buffer Parent { uint parent[]; };
-layout(std430, binding = 2) buffer BlobSize { uint blob_size[]; };
+layout(std430, binding = 0) buffer ParentBlock { uint Parent[]; };
+layout(std430, binding = 2) buffer BlobSizeBlock { uint BlobSize[]; };
 layout(push_constant) uniform PushConstants {
-  uint width;
-  uint height;
-  // Must equal blob_diff_runs.comp's min_blob_pixels.
-  uint min_blob_pixels;
-} pc;
+  uint Width;
+  uint Height;
+  // Must equal blob_diff_runs.comp's MinBlobPixels.
+  uint MinBlobPixels;
+} Pc;
 #define MASK_BINDING 1
 #define CELL_LIST_BINDING 3
 #include "bit_runs.glsl"
 
+// Points every node at its root and adds its length to the root's BlobSize[] while that is below MinBlobPixels;
+// a pixel's root is then the parent of its node. Reads Masks[], updates Parent[].
 void main() {
-  uint x0, y, place;
-  if (!ThreadWord(x0, y, place)) return;
-  uint planes = Planes(masks[y * MaskWords() + x0 / 16u]);
-  uint run_starts = RunStarts(planes);
-  for (uint todo = Starts(planes) & Share(); todo != 0u; todo &= todo - 1u) {
-    uint position = Position(run_starts, Pixel(LowestBit(todo)));
-    uint node = place * 16u + position;
-    uint i = Entry(place, position);
-    uint n = parent[i];
-    if (n == node) continue;
-    uint p = parent[Slot(n)];
+  uint x0, y, Place;
+  if (!ThreadWord(x0, y, Place)) return;
+  uint WordPlanes = Planes(Masks[y * MaskWords() + x0 / 16u]);
+  uint WordStarts = RunStarts(WordPlanes);
+  for (uint Todo = Starts(WordPlanes) & Share(); Todo != 0u; Todo &= Todo - 1u) {
+    uint RunPosition = Position(WordStarts, Pixel(LowestBit(Todo)));
+    uint Node = Place * 16u + RunPosition;
+    uint i = Entry(Place, RunPosition);
+    uint n = Parent[i];
+    if (n == Node) continue;
+    uint p = Parent[Slot(n)];
     while (p != n) {
       n = p;
-      p = parent[Slot(n)];
+      p = Parent[Slot(n)];
     }
-    parent[i] = n;
+    Parent[i] = n;
     // i is not a root, so no other invocation writes its entry.
-    uint root = Slot(n);
-    if (blob_size[root] < pc.min_blob_pixels) atomicAdd(blob_size[root], blob_size[i]);
+    uint Root = Slot(n);
+    if (BlobSize[Root] < Pc.MinBlobPixels) atomicAdd(BlobSize[Root], BlobSize[i]);
   }
 }

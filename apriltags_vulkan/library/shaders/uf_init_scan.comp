@@ -3,7 +3,9 @@
 // The shader is in uf_init_scan_body.glsl.
 #extension GL_GOOGLE_include_directive : require
 
-layout(std430, binding = 1) readonly buffer Thresholded { uint thresholded[]; };
-#define THRESHOLDED_AT(i) (thresholded[(i)])
+layout(std430, binding = 1) readonly buffer ThresholdedBlock { uint Thresholded[]; };
+// Reads the threshold value of one pixel from Thresholded.
+// i: the pixel's index.
+#define THRESHOLDED_AT(i) (Thresholded[(i)])
 
 #include "uf_init_scan_body.glsl"

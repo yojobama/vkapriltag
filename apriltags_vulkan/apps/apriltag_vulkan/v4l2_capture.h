@@ -4,38 +4,49 @@
 #include <string>
 #include <vector>
 
-namespace apriltag_vulkan {
+namespace vkat {
 
 // Minimal V4L2 mmap-mode capture device requesting a YUYV stream and exposing only the luma plane.
 class V4l2Capture {
  public:
-  V4l2Capture(const std::string &device, uint32_t width, uint32_t height);
+  // Opens the device, sets a YUYV format, maps the buffers and starts streaming. Throws std::runtime_error on failure.
+  // Device: the device's path, such as /dev/video0.
+  // Width: the requested width in pixels; the driver may choose another, see GetWidth().
+  // Height: the requested height in pixels; the driver may choose another, see GetHeight().
+  V4l2Capture(const std::string &Device, uint32_t Width, uint32_t Height);
+
+  // Stops streaming, unmaps the buffers and closes the device.
   ~V4l2Capture();
 
   V4l2Capture(const V4l2Capture &) = delete;
   V4l2Capture &operator=(const V4l2Capture &) = delete;
 
-  uint32_t width() const { return width_; }
-  uint32_t height() const { return height_; }
+  // Returns the frame width in pixels that the driver chose.
+  uint32_t GetWidth() const { return m_Width; }
 
-  // Waits up to `timeout_ms` for the next frame and extracts its luma plane into `out` (resized
-  // to width() * height()). Returns false on a timeout, a signal or a frame the driver marked bad;
-  // throws std::runtime_error on V4L2 failure.
-  bool CaptureGrayFrame(std::vector<uint8_t> &out, int timeout_ms);
+  // Returns the frame height in pixels that the driver chose.
+  uint32_t GetHeight() const { return m_Height; }
+
+  // Waits for the next frame and extracts its luma plane. Returns false on a timeout, a signal or a frame that
+  // the driver marked bad or that is too short; throws std::runtime_error on V4L2 failure.
+  // Out: receives the luma, resized to GetWidth() * GetHeight() bytes; unchanged when false is returned.
+  // TimeoutMs: the longest wait in milliseconds.
+  bool CaptureGreyFrame(std::vector<uint8_t> &Out, int TimeoutMs);
 
  private:
   struct MappedBuffer {
-    void *start = nullptr;
-    size_t length = 0;
+    void *pStart = nullptr;
+    size_t Length = 0;
   };
 
+  // Stops streaming, unmaps the buffers and closes the device; does nothing if it is already closed.
   void Release();
 
-  int fd_ = -1;
-  uint32_t width_ = 0;
-  uint32_t height_ = 0;
-  uint32_t stride_ = 0;  // bytes per YUYV row
-  std::vector<MappedBuffer> buffers_;
+  int m_Fd = -1;
+  uint32_t m_Width = 0;
+  uint32_t m_Height = 0;
+  uint32_t m_Stride = 0;  // bytes per YUYV row
+  std::vector<MappedBuffer> m_Buffers;
 };
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

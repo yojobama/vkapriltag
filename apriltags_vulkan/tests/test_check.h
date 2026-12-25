@@ -5,12 +5,15 @@
 
 // Minimal assertion helpers: a failed check prints its location and the run exits non-zero.
 namespace testcheck {
+// Returns the run's count of failed checks, which the caller may change.
 inline int &Failures() {
-  static int failures = 0;
-  return failures;
+  static int s_Failures = 0;
+  return s_Failures;
 }
 }  // namespace testcheck
 
+// Prints the location and counts a failure when a condition is false.
+// cond: the expression that must be true.
 #define CHECK(cond)                                                                \
   do {                                                                             \
     if (!(cond)) {                                                                 \
@@ -19,6 +22,11 @@ inline int &Failures() {
     }                                                                              \
   } while (0)
 
+// Prints the location and both values and counts a failure when two numbers differ by more than a tolerance, or when
+// one is not a number.
+// a: the value found.
+// b: the value expected.
+// tol: the largest difference allowed.
 #define CHECK_NEAR(a, b, tol)                                                                   \
   do {                                                                                          \
     const double va_ = (a), vb_ = (b), vt_ = (tol);                                             \

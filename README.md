@@ -13,11 +13,10 @@ upstream `apriltag`.
 | Document | What it is |
 | --- | --- |
 | [apriltags_vulkan/ARCHITECTURE.md](apriltags_vulkan/ARCHITECTURE.md) | The pipeline as built: GPU stages, submit structure, device-class forks, CPU tail, composites, tests, gotchas |
-| [apriltags_vulkan/DECISIONS.md](apriltags_vulkan/DECISIONS.md) | Every idea tried, kept or dropped, with the key number and where it is recorded |
-| [apriltags_vulkan/PERFORMANCE.md](apriltags_vulkan/PERFORMANCE.md) | Environment switch reference (generated), current numbers, per-device guidance, how to measure |
+| [apriltags_vulkan/DECISIONS.md](apriltags_vulkan/DECISIONS.md) | Every idea tried, kept or dropped, with the key number and what superseded it |
+| [apriltags_vulkan/PERFORMANCE.md](apriltags_vulkan/PERFORMANCE.md) | Environment variables and settings (generated), current numbers, per-device guidance, how to measure |
 | [apriltags_vulkan/DESIGN.md](apriltags_vulkan/DESIGN.md) | Why it is built this way |
 | [CHANGELOG.md](CHANGELOG.md) | Per-version changes |
-| [apriltags_vulkan/archive/](apriltags_vulkan/archive/) | Frozen history: optimisation notes, performance history, old design notes, old README |
 
 ## Pipeline
 
@@ -27,7 +26,7 @@ upstream `apriltag`.
 2. **`QuadDecode`**: fits a quad to each blob's boundary points (DP corner seeding with a peaks fallback; optional hull and
    small-tag rescue).
 3. **`TagDecoder`**: per-candidate steps (early reject, edge refinement, decode, recoveries, family limits), then reconcile. Edge
-   refinement is the dense-profile fit by default (`APRILTAG_VK_REFINE=exact` selects the older gradient search). The decode is
+   refinement is the dense-profile fit; the older gradient search is only its fallback. The decode is
    the in-house `OwnDecode`, with family tables generated into the library.
 4. **`PoseEstimator`** (optional): 6-DoF pose from the four corners, about 50 times faster than upstream's solver.
 
@@ -42,7 +41,8 @@ most frames of a slow scene), `MultiLevelDetector` (several decimations; slower 
   8-bit grey, tightly packed or with a row stride (such frames are copied).
 - Defaults favour accuracy: dense-profile refinement, grey-margin and third-bit recoveries, per-family correction limits, early
   reject, block-averaging decimation and a noise-adaptive contrast floor (the last needs 8-bit storage). Opt-in accuracy features:
-  `SMALL_RESCUE`, `HULL_QUAD`, `POLISH`. Each switch is listed in the generated table in `PERFORMANCE.md` section 2.
+  `SmallTagRescue`, `HullQuad`, `Polish` (`DetectorOptions`). `PERFORMANCE.md` section 2 lists the environment variables and
+  internal settings.
 
 ## Requirements
 
@@ -84,25 +84,25 @@ hands back a software device that is 50 to 500 times slower; the detector refuse
 
 ```cpp
 #include "vkapriltag/Detector.h"
-using namespace apriltag_vulkan;
 
-DetectorOptions options;
-options.width = width;  options.height = height;      // tag36h11, decimation 2, refinement on by default
-Detector detector(options);                            // opens the GPU
+vkat::DetectorOptions Options;
+Options.Width = Width;  Options.Height = Height;       // tag36h11, decimation 2, refinement on by default
+vkat::Detector TagDetector(Options);                   // opens the GPU
 
-// Per frame (grey: width * height tightly packed bytes, or pass the row stride as a second argument):
-const Result &result = detector.Detect(grey);          // valid until the next call
-for (const Detection &tag : result.detections) {
-  // tag.id, tag.hamming, tag.decision_margin, tag.c (centre), tag.p[4][2] (corners), tag.H (homography)
+// Per frame (pGrey: Width * Height tightly packed bytes, or pass the row stride as a second argument):
+const vkat::Result &FrameResult = TagDetector.Detect(pGrey);  // valid until the next call
+for (const vkat::Detection &Tag : FrameResult.Detections) {
+  // Tag.Id, Tag.Hamming, Tag.DecisionMargin, Tag.c (centre), Tag.p[4][2] (corners), Tag.H (homography)
 }
 ```
 
-Everything else is an option: `options.mode` is `Mode::kSync`, `kPipelined` (the GPU works on this frame while the CPU decodes
-the previous one; keep each frame unchanged until its result is back, or call `DetectCopy`) or `kTracking` (slow scenes skip the GPU on most frames); `options.levels` runs several decimations;
-`options.small_tag_rescue`, `hull_quad` and `polish` trade time for recall and precision; `options.min_white_black_diff`,
-`min_cluster_pixels`, `min_tag_pixels` and `probe_margin` filter candidates; `options.tag_size` with
-`options.intrinsics` adds a pose per detection (`result.poses`); several cameras share one `Device`. Failures throw
-`apriltag_vulkan::Error` with a code. `apps/apriltag_vulkan/main.cpp` is a complete V4L2 example.
+Everything else is an option: `Options.DetectionMode` is `vkat::Mode::kSync`, `kPipelined` (the GPU works on this frame while
+the CPU decodes the previous one; keep each frame unchanged until its result is back, or call `DetectCopy`) or `kTracking`
+(slow scenes skip the GPU on most frames); `Options.Levels` runs several decimations; `Options.SmallTagRescue`, `HullQuad`
+and `Polish` trade time for recall and precision; `Options.MinWhiteBlackDiff`, `MinClusterPixels`, `MinTagPixels` and
+`ProbeMargin` filter candidates; `Options.TagSize` with `Options.Intrinsics` adds a pose per detection
+(`FrameResult.Poses`); several cameras share one `Device`. Failures throw `vkat::Error` with a code.
+`apps/apriltag_vulkan/main.cpp` is a complete V4L2 example.
 
 Corners, pixel coordinates and ids are described in `vkapriltag/Detection.h`. A frame that the GPU did not finish, for example after a
 driver reset, throws `Error` with `ErrorCode::kDevice`; make a new `Detector` then. `ImportHostFrame` is experimental.
@@ -135,16 +135,36 @@ One `Detector` replaces the separate stages, and libapriltag's types are gone.
 | 1.x | 2.0 |
 | --- | --- |
 | `vk::Context`, `DetectorConfig`, `GpuDetector`, `QuadDecode`, `TagDecoder` | `Detector` with `DetectorOptions` (`Detector.h`) |
-| `apriltag_detector_t` with families added | `options.families = {"tag36h11"}` |
+| `apriltag_detector_t` with families added | `Options.Families = {"tag36h11"}` |
 | `config.tag_width`, `reversed_border`, `normal_border` | taken from the family |
-| `td->refine_edges` | `options.refine_edges` (now on by default) |
-| `Detect()`, then two `Decode()` calls | `detector.Detect(grey)`, then `result.detections` |
-| `zarray_t *` of `apriltag_detection_t *` | `std::vector<Detection>`; the same `id`, `hamming`, `decision_margin`, `c` and `p`, with `H` as `double[9]` |
-| `PoseEstimator` | `options.tag_size` and `options.intrinsics`, then `result.poses` |
-| `FramePipeline`, `TrackingDetector`, `MultiLevelDetector` | `Mode::kPipelined`, `Mode::kTracking`, `options.levels` |
+| `td->refine_edges` | `Options.RefineEdges` (now on by default) |
+| `Detect()`, then two `Decode()` calls | `TagDetector.Detect(pGrey)`, then `FrameResult.Detections` |
+| `zarray_t *` of `apriltag_detection_t *` | `std::vector<vkat::Detection>`; `Id`, `Hamming` and `DecisionMargin` for `id`, `hamming` and `decision_margin`, the same `c` and `p`, with `H` as `double[9]` |
+| `PoseEstimator` | `Options.TagSize` and `Options.Intrinsics`, then `FrameResult.Poses` |
+| `FramePipeline`, `TrackingDetector`, `MultiLevelDetector` | `Mode::kPipelined`, `Mode::kTracking`, `Options.Levels` |
 | several cameras on one `Context` | one `Device` passed to each `Detector` |
 
-Failures throw `apriltag_vulkan::Error`. The `APRILTAG_VK_*` environment variables still override the options.
+Failures throw `vkat::Error`. Options are set in code: no environment variable overrides `DetectorOptions`
+(`PERFORMANCE.md` section 2 lists the few that are read).
+
+## Moving from a 2.0 pre-release
+
+The namespace is now `vkat` (was `apriltag_vulkan`). Names are in Pascal case, so `pipeline_depth` is `PipelineDepth`,
+`decision_margin` is `DecisionMargin` and so on. These do not follow that rule mechanically:
+
+| Before | Now |
+| --- | --- |
+| `DetectorOptions::mode` | `DetectionMode` |
+| `Result::timing` | `FrameTiming` |
+| `Detector::width()`, `height()` | `GetWidth()`, `GetHeight()` |
+| `Error::code()` | `GetCode()` |
+| `Device::impl()` | `GetImpl()` |
+| `Detection::family` | `pFamily` |
+| `Family::name`, `codes`, `bit_x`, `bit_y` | `pName`, `pCodes`, `pBitX`, `pBitY` |
+| `Family::ncodes`, `nbits` | `NumCodes`, `NumBits` |
+| Python `family_name()`, `centre_x()`, `corner_x(i)` and the other accessors | `GetFamilyName()`, `GetCentreX()`, `GetCornerX(i)` and so on |
+
+Most environment variables are gone. The [changelog](CHANGELOG.md) has the complete tables of names and variables.
 
 ## Performance
 
@@ -157,9 +177,8 @@ Medians over the 26-scenario corpus at the defaults:
 | Frame total, RX 9060 XT, decimation 1 / 2 | 0.923 / 0.556 ms | 0.356 / 0.299 ms | 0.340 / 0.240 ms |
 | Frame total, Orange Pi 5 Plus, decimation 1 / 2 | 2.549 / 1.230 ms | 1.058 / 0.743 ms | 0.872 / 0.513 ms |
 
-A good CPU detector can be faster on small frames; the GPU path pays off on large frames and at decimation 1. On the Orange Pi set the A76 CPU governors to `performance` (`PERFORMANCE.md` section 4). Per-version detail for 1.8.0
-and 1.9.0 is in [apriltags_vulkan/archive/README-1.10-history.md](apriltags_vulkan/archive/README-1.10-history.md) and the
-[changelog](CHANGELOG.md); its tables predate the current defaults and name refinement methods that no longer exist.
+A good CPU detector can be faster on small frames; the GPU path pays off on large frames and at decimation 1. On the Orange Pi set the A76 CPU governors to `performance` (`PERFORMANCE.md` section 4). Per-version detail is in the
+[changelog](CHANGELOG.md).
 
 ## Verifying correctness
 
@@ -167,7 +186,8 @@ The default `ctest` needs no upstream: it compares the in-house decode bit for b
 `tests/own_decode_vectors.bin`, runs the golden detections and the unit tests. The tools built with
 `-DVKAPRILTAG_UPSTREAM_VALIDATION=ON` compare against live upstream: `apriltag_vulkan_validate --data <images>` (tag ids and corner
 RMS), `apriltag_pose_validate` (pose solver against upstream at four levels), `apriltag_pose_e2e_validate` and
-`apriltag_synth_ground_truth` (end-to-end pose against a known pose). `vk_eval --list-options` prints the switch reference.
+`apriltag_synth_ground_truth` (end-to-end pose against a known pose). `vk_eval --list-options` prints the reference of
+environment variables and settings.
 
 ## Project layout
 
@@ -179,11 +199,10 @@ apriltags_vulkan/
   tools/       vk_eval, eval.sh, track_eval, the corpus generators and scorers, validation tools, benchmarks, Mali counters
   tests/       unit, golden, differential and lint tests, the committed corpus subset
   cmake/       shader compilation and embedding
-  ARCHITECTURE.md  DECISIONS.md  PERFORMANCE.md  DESIGN.md  archive/
-research/      surveys and per-topic progress logs of the 2026-11 work
+  ARCHITECTURE.md  DECISIONS.md  PERFORMANCE.md  DESIGN.md
 ```
 
-## License
+## Licence
 
 Licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution: this project is based on frc971's
 `apriltags_cuda` and contains code derived from AprilRobotics' `apriltag` (BSD-2-Clause): the tag family code tables and the decode

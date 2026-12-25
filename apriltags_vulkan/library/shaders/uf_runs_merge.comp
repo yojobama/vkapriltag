@@ -1,47 +1,50 @@
 #version 450
-// Joins each run piece with the pieces of the same colour that overlap it in the row below (4-connected).
 #extension GL_GOOGLE_include_directive : require
 
-layout(std430, binding = 0) buffer Parent { uint parent[]; };
+layout(std430, binding = 0) buffer ParentBlock { uint Parent[]; };
 layout(push_constant) uniform PushConstants {
-  uint width;
-  uint height;
-} pc;
+  uint Width;
+  uint Height;
+} Pc;
 #define MASK_BINDING 1
 #define CELL_LIST_BINDING 3
 #include "bit_runs.glsl"
+// Gives the entry of a node for union_find.glsl.
+// n: the node's number.
 #define SLOT(n) Slot(n)
 #include "union_find.glsl"
 
+// Joins each run piece in Parent[] with the pieces of the same colour that overlap it in the row below
+// (4-connected). Reads Masks[].
 void main() {
-  uint x0, y, place;
-  if (!ThreadWord(x0, y, place) || y + 1u >= pc.height) return;
-  uint row = MaskWords();
-  uint word = y * row + x0 / 16u;
-  uint top = masks[word];
-  uint bottom = masks[word + row];
-  if ((top & bottom) == 0u) return;
-  top = Planes(top);
-  bottom = Planes(bottom);
-  uint overlap = top & bottom;
-  uint todo = Starts(overlap) & Share();
-  uint starts = Starts(bottom);
+  uint x0, y, Place;
+  if (!ThreadWord(x0, y, Place) || y + 1u >= Pc.Height) return;
+  uint RowWords = MaskWords();
+  uint Word = y * RowWords + x0 / 16u;
+  uint Top = Masks[Word];
+  uint Bottom = Masks[Word + RowWords];
+  if ((Top & Bottom) == 0u) return;
+  Top = Planes(Top);
+  Bottom = Planes(Bottom);
+  uint Overlap = Top & Bottom;
+  uint Todo = Starts(Overlap) & Share();
+  uint StartBits = Starts(Bottom);
   // An overlap that continues from the word to the left was joined there.
   if (x0 > 0u) {
-    uint bottom_left = Planes(masks[word + row - 1u]);
-    uint left = Planes(masks[word - 1u] & masks[word + row - 1u]);
-    todo &= ~((left >> 15u) & 0x00010001u);
-    starts &= ~((bottom_left >> 15u) & 0x00010001u);
+    uint BottomLeft = Planes(Masks[Word + RowWords - 1u]);
+    uint Left = Planes(Masks[Word - 1u] & Masks[Word + RowWords - 1u]);
+    Todo &= ~((Left >> 15u) & 0x00010001u);
+    StartBits &= ~((BottomLeft >> 15u) & 0x00010001u);
   }
   // Linked by uf_runs_init.comp: the first overlap of a piece that starts in this word. Added to the pixels without
   // an overlap, its start carries on to there.
-  if (((y + 1u) & 3u) != 0u) todo &= ~((bottom & ~overlap & 0x7FFF7FFFu) + starts);
-  if (todo == 0u) return;
-  uint top_starts = RunStarts(top);
-  uint bottom_starts = RunStarts(bottom);
-  uint lower = LowerPlace(place);
-  for (; todo != 0u; todo &= todo - 1u) {
-    uint bit = Pixel(LowestBit(todo));
-    doUnion(place * 16u + Position(top_starts, bit), lower * 16u + Position(bottom_starts, bit));
+  if (((y + 1u) & 3u) != 0u) Todo &= ~((Bottom & ~Overlap & 0x7FFF7FFFu) + StartBits);
+  if (Todo == 0u) return;
+  uint TopStarts = RunStarts(Top);
+  uint BottomStarts = RunStarts(Bottom);
+  uint Lower = LowerPlace(Place);
+  for (; Todo != 0u; Todo &= Todo - 1u) {
+    uint Bit = Pixel(LowestBit(Todo));
+    DoUnion(Place * 16u + Position(TopStarts, Bit), Lower * 16u + Position(BottomStarts, Bit));
   }
 }

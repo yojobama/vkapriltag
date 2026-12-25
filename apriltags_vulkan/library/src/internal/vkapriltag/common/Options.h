@@ -8,76 +8,117 @@
 #include <utility>
 #include <vector>
 
-namespace apriltag_vulkan {
+namespace vkat {
 
-// The one place the library reads the environment. Every variable is a row of Table(); reading an
+// The one place the library reads the environment. Every setting is a row of OptionTable(); using an
 // unregistered name throws std::logic_error.
 //
-// Precedence: an environment variable overrides the configuration field it matches. Each row's
-// `precedence` names the exceptions: APRILTAG_CPU_THREADS (a non-zero configured value wins), switches
-// that can only turn a feature on or only turn it off, and variables with no configuration field.
+// Environment variables (and the platform ones) are read from the process environment. Internal settings
+// are never read from it: Options::Override() sets them.
 //
-// Resolution: Options::FromEnvironment() copies every registered variable once; the accessors then read
-// that copy. A detector, decoder or context takes one copy at construction. A process-wide static takes
-// one at first use, so it is read once per process.
+// Resolution: Options::Current() copies the environment variables and applies the overrides once; the
+// accessors then read that copy. A detector, decoder or context takes one copy at construction. A
+// process-wide static takes one at first use, so it is read once per process.
 
 enum class OptionType { kBool, kInt, kFloat, kEnum, kString, kMask, kSize };
-enum class OptionCategory { kFeature, kTuning, kDeviceForcing, kDiagnostic, kPlatform };
-enum class OptionPrecedence { kEnvWins, kConfigWins, kEnvOnly, kEnableOnly, kDisableOnly, kPlatform };
+enum class OptionCategory { kEnvironment, kPlatform, kInternal };
+// How a value relates to the configuration field it names.
+enum class OptionPrecedence { kWins, kAlone, kEnableOnly, kDisableOnly, kFallback };
 
 struct OptionDescriptor {
-  const char *name;
-  OptionType type;
-  const char *default_text;  // the value used when the variable is unset; may depend on the device
-  OptionCategory category;
-  OptionPrecedence precedence;
-  const char *config;  // the configuration field it overrides ("" if none)
-  const char *doc;     // one line
+  const char *pName;
+  OptionType Type;
+  const char *pDefaultText;  // the value used when unset; may depend on the device
+  OptionCategory Category;
+  OptionPrecedence Precedence;
+  const char *pConfig;  // the configuration field it overrides ("" if none)
+  const char *pDoc;     // one line
 };
 
-// Every registered variable, grouped by category.
+// Returns every registered setting, grouped by category.
 std::span<const OptionDescriptor> OptionTable();
-const char *OptionTypeName(OptionType type);
-const char *OptionCategoryName(OptionCategory category);
-const char *OptionPrecedenceName(OptionPrecedence precedence);
 
-// The switch reference as markdown, one table per category (printed by `vk_eval --list-options`).
+// Returns the name of a setting's value type as shown in the switch reference.
+// Type: the value type; an unlisted value gives an empty string.
+const char *OptionTypeName(OptionType Type);
+
+// Returns the words for how a setting relates to its configuration field.
+// Precedence: the relation; an unlisted value gives an empty string.
+const char *OptionPrecedenceName(OptionPrecedence Precedence);
+
+// Returns the switch reference as markdown: a table of environment variables and one of internal settings.
 std::string OptionsMarkdown();
 
 class Options {
  public:
-  // Reads every registered variable once.
-  static Options FromEnvironment();
+  // Returns a copy of the environment variables with the overrides applied.
+  static Options Current();
 
-  // Set, even to an empty string.
-  bool Has(const char *name) const;
-  // Set: true unless the first character is '0' (an empty value is true); unset: `fallback`.
-  bool Bool(const char *name, bool fallback) const;
-  // Set, non-empty and not starting with '0'.
-  bool Flag(const char *name) const;
-  // Set: atoi of the value; unset: `fallback`.
-  int Int(const char *name, int fallback) const;
-  // Set: strtol / strtoul of the value (base 10, no error check).
-  std::optional<long> Long(const char *name) const;
-  std::optional<unsigned long> ULong(const char *name) const;
-  // Set: atof of the value; unset: `fallback`.
-  double Float(const char *name, double fallback) const;
-  // Unset or empty: nothing. Otherwise the integer, or throws std::runtime_error if malformed.
-  std::optional<int> StrictInt(const char *name) const;
-  // "<w>x<h>" with both positive; nothing if unset or malformed.
-  std::optional<std::pair<uint32_t, uint32_t>> WxH(const char *name) const;
-  // Index in `values` of the exact value, or -1 (unset or not listed).
-  int Choice(const char *name, std::initializer_list<const char *> values) const;
-  // The raw value if set.
-  std::optional<std::string> String(const char *name) const;
+  // Sets or removes the override of a registered setting for the whole process. Thread safe.
+  // pName: the registered name of the setting; an unknown one throws std::logic_error.
+  // pValue: the value text; null removes the override.
+  static void Override(const char *pName, const char *pValue);
+
+  // Returns true if the setting is set, even to an empty string.
+  // pName: the registered name of the setting.
+  bool Has(const char *pName) const;
+
+  // Returns true if the set value does not start with '0' (an empty value is true).
+  // pName: the registered name of the setting.
+  // Fallback: returned when the setting is unset.
+  bool Bool(const char *pName, bool Fallback) const;
+
+  // Returns true if the value is set, non-empty and does not start with '0'.
+  // pName: the registered name of the setting.
+  bool Flag(const char *pName) const;
+
+  // Returns atoi of the value.
+  // pName: the registered name of the setting.
+  // Fallback: returned when the setting is unset.
+  int Int(const char *pName, int Fallback) const;
+
+  // Returns strtol of the value (base 10, no error check), or nothing when unset.
+  // pName: the registered name of the setting.
+  std::optional<long> Long(const char *pName) const;
+
+  // Returns strtoul of the value (base 10, no error check), or nothing when unset.
+  // pName: the registered name of the setting.
+  std::optional<unsigned long> ULong(const char *pName) const;
+
+  // Returns atof of the value.
+  // pName: the registered name of the setting.
+  // Fallback: returned when the setting is unset.
+  double Float(const char *pName, double Fallback) const;
+
+  // Returns the value as an integer, or nothing when unset or empty. Throws std::runtime_error if it is malformed or
+  // out of range.
+  // pName: the registered name of the setting.
+  std::optional<int> StrictInt(const char *pName) const;
+
+  // Returns the width and height of a "<w>x<h>" value with both positive, or nothing if unset or malformed.
+  // pName: the registered name of the setting.
+  std::optional<std::pair<uint32_t, uint32_t>> WxH(const char *pName) const;
+
+  // Returns the index in `Values` of the exact value, or -1 when unset or not listed.
+  // pName: the registered name of the setting.
+  // Values: the accepted value texts.
+  int Choice(const char *pName, std::initializer_list<const char *> Values) const;
+
+  // Returns the raw value, or nothing when unset.
+  // pName: the registered name of the setting.
+  std::optional<std::string> String(const char *pName) const;
 
  private:
-  const std::optional<std::string> &Raw(const char *name) const;
-  std::vector<std::optional<std::string>> values_;
+  // Returns the stored value of a setting; empty when unset.
+  // pName: the registered name of the setting; an unknown one throws std::logic_error.
+  const std::optional<std::string> &Raw(const char *pName) const;
+  std::vector<std::optional<std::string>> m_Values;
 };
 
-// Small-tag rescue is one concept read by the GPU labelling, the quad fit and the tag decoder; all
-// three take their value from here.
-bool ResolveSmallTagRescue(const Options &env, bool configured);
+// Returns the names of the APRILTAG_VK_ and APRILTAG_CPU_ variables of the process environment that are not registered.
+std::vector<std::string> IgnoredEnvironmentVariables();
 
-}  // namespace apriltag_vulkan
+// Prints one line naming the unregistered variables to stderr, the first time it finds any.
+void WarnIgnoredEnvironmentVariables();
+
+}  // namespace vkat

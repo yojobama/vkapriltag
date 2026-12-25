@@ -30,7 +30,7 @@ either expressed or implied, of the Regents of The University of Michigan.
 
 #include <cstdint>
 
-namespace apriltag_vulkan {
+namespace vkat {
 
 namespace {
 
@@ -53,4 +53,4 @@ const uint32_t kBitY[21] = {4294967294u, 4294967294u, 4294967294u, 1u, 1u, 1u, 2
 
 const Family kTagCircle21h7 = {"tagCircle21h7", 38, kCodes, 5, 9, true, 21, kBitX, kBitY, 7};
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

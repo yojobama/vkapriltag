@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Checks that the options registry is the only place that reads the environment.
 
-1. No getenv("APRILTAG_...") outside library/src/common/Options.cpp, and no getenv at all in the library.
-2. Every APRILTAG_VK_* / APRILTAG_CPU_* name mentioned in the sources is a registry entry.
+1. No getenv at all in the library outside library/src/common/Options.cpp, and no getenv of an unregistered name
+   anywhere (a few variables of the tools and tests are listed below).
+2. Every APRILTAG_VK_* / APRILTAG_CPU_* name in the sources is a registered environment variable.
 3. The switch reference in PERFORMANCE.md equals what `vk_eval --list-options` prints.
 """
 import argparse
@@ -13,6 +14,12 @@ import sys
 
 BEGIN = "<!-- options:begin -->"
 END = "<!-- options:end -->"
+
+# Variables that tools and tests read for themselves.
+OWN_VARIABLES = {"VK_EVAL_GAP_MS", "GPU_TRACE_UPDATE", "OWN_DECODE_TEST_SABOTAGE"}
+# A compile definition, not a variable.
+DEFINITIONS = {"APRILTAG_VK_EVAL_REF"}
+SUFFIXES = {".cpp", ".h", ".hpp", ".mm", ".py", ".sh", ".i", ".cmake", ".json"}
 
 
 def main():
@@ -29,18 +36,19 @@ def main():
                                check=True).stdout.replace("\r\n", "\n")
     failures = []
 
-    sources = [p for d in ("library", "apps", "tools") for p in (root / d).rglob("*")
-               if p.suffix in (".cpp", ".h", ".hpp", ".mm") and p.resolve() != registry]
+    sources = [p for d in ("library", "apps", "tools", "tests", "bindings") for p in (root / d).rglob("*")
+               if (p.suffix in SUFFIXES or p.name == "CMakeLists.txt") and p.resolve() != registry]
     for path in sources:
         text = path.read_text(encoding="utf-8", errors="replace")
         rel = path.relative_to(root).as_posix()
-        for m in re.finditer(r'getenv\s*\(\s*"APRILTAG_', text):
-            failures.append(f"{rel}: reads an APRILTAG_ variable outside the registry")
+        for m in re.finditer(r'\bgetenv\s*\(\s*"([^"]*)"', text):
+            if m.group(1) not in names | OWN_VARIABLES:
+                failures.append(f"{rel}: getenv of the unregistered name {m.group(1)}")
         if rel.startswith("library/") and re.search(r"\bgetenv\s*\(", text):
             failures.append(f"{rel}: getenv outside the registry")
         for m in re.finditer(r"\bAPRILTAG_(?:VK|CPU)_[A-Z0-9_]*[A-Z0-9]", text):
-            if m.group(0) not in names:
-                failures.append(f"{rel}: {m.group(0)} is not in the registry")
+            if m.group(0) not in names | DEFINITIONS:
+                failures.append(f"{rel}: {m.group(0)} is not a registered environment variable")
 
     doc = (root / "PERFORMANCE.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     if BEGIN not in doc or END not in doc:
@@ -53,7 +61,7 @@ def main():
 
     for f in sorted(set(failures)):
         print("FAIL", f)
-    print(f"checked {len(sources)} sources against {len(names)} registered variables")
+    print(f"checked {len(sources)} sources against {len(names)} registered settings")
     return 1 if failures else 0
 
 

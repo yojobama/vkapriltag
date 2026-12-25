@@ -1,27 +1,31 @@
-// Shared definitions for the AprilTag Vulkan compute shaders. Core GLSL/SPIR-V
-// only: no vendor extensions, no shaderInt64 / shaderFloat64.
+// Shared definitions for the AprilTag Vulkan compute shaders. They need only core GLSL/SPIR-V: no vendor extensions,
+// no shaderInt64 / shaderFloat64.
 #ifndef APRILTAG_COMMON_GLSL
 #define APRILTAG_COMMON_GLSL
 
-// Packs a pixel coordinate pair into 14 bits each (max 16383 per axis); shared
-// by QBPoint and IPoint.
+// Packs a pixel coordinate pair into 14 bits each (max 16383 per axis); shared by QBPoint and IPoint.
+// x: the column.
+// y: the row.
 uint PackXY(uint x, uint y) {
   return (x & 0x3FFFu) | ((y & 0x3FFFu) << 14u);
 }
+
+// Gives the x of a pair packed by PackXY, from the low 14 bits.
+// xy: the packed pair.
 uint UnpackX(uint xy) { return xy & 0x3FFFu; }
+
+// Gives the y of a pair packed by PackXY, from the next 14 bits.
+// xy: the packed pair.
 uint UnpackY(uint xy) { return (xy >> 14u) & 0x3FFFu; }
 
-// --- Threshold codes ---
-//
-// The thresholded buffer holds 0 (black), 127 (ambiguous) or 255 (white); the code is 0, 1 or 2.
+// Threshold codes: the thresholded buffer holds 0 (black), 127 (ambiguous) or 255 (white); the code is 0, 1 or 2.
 // The mapping is monotonic, so comparisons and v0 + vN == 255 tests carry over to the codes.
 
-// 0/127/255 -> 0/1/2, branch-free and monotonic.
+// Turns a threshold value of 0, 127 or 255 into the code 0, 1 or 2, without branches.
+// v: the threshold value.
 uint PackThreshCode(uint v) { return (v + 1u) >> 7u; }
 
-// A boundary candidate point (frc971::apriltag::QuadBoundaryPoint) packed into
-// one uint32: x, y via PackXY, and gx, gy in {-1, 0, 1} stored as +1 in 2 bits
-// each.
+// A boundary candidate point (frc971::apriltag::QuadBoundaryPoint) in one uint32, gx and gy in {-1, 0, 1}.
 // Layout: bits [0:13] x, [14:27] y, [28:29] gx+1, [30:31] gy+1.
 struct QBPoint {
   uint x;
@@ -30,78 +34,82 @@ struct QBPoint {
   int gy;
 };
 
+// Packs a boundary point into one word in QBPoint's layout.
+// x: the column.
+// y: the row.
+// gx: the gradient sign along x.
+// gy: the gradient sign along y.
 uint PackQBPoint(uint x, uint y, int gx, int gy) {
   return PackXY(x, y) | (uint(gx + 1) << 28u) | (uint(gy + 1) << 30u);
 }
 
-QBPoint UnpackQBPoint(uint packed) {
+// Unpacks a word made by PackQBPoint into its fields.
+// Packed: the packed point.
+QBPoint UnpackQBPoint(uint Packed) {
   QBPoint p;
-  p.x = UnpackX(packed);
-  p.y = UnpackY(packed);
-  p.gx = int((packed >> 28u) & 0x3u) - 1;
-  p.gy = int((packed >> 30u) & 0x3u) - 1;
+  p.x = UnpackX(Packed);
+  p.y = UnpackY(Packed);
+  p.gx = int((Packed >> 28u) & 0x3u) - 1;
+  p.gy = int((Packed >> 30u) & 0x3u) - 1;
   return p;
 }
 
-// Min/max extents and summary statistics of one (rep0, rep1) blob pair
-// (frc971::apriltag::MinMaxExtents without starting_offset, rep0, rep1).
-//
-// The accumulator is replicated kExtentsCopies ways, each workgroup writing its
-// own copy; select_blobs.comp folds the copies into copy 0 as it reads them.
-// hash_group.comp initialises every copy. Only blob indices below
-// kPrivateExtentsBlobs are replicated; higher ones use the shared slot.
-//
-//   copy 0, any bi      -> bi
-//   copy c>0, bi < P    -> max_raw_blobs + (c - 1) * P + bi
-//   copy c>0, bi >= P   -> bi
+// Min/max extents and statistics of one (rep0, rep1) blob pair (frc971::apriltag::MinMaxExtents). Workgroups write
+// kExtentsCopies copies of blobs below kPrivateExtentsBlobs, folded by select_blobs.comp; see ExtentsSlot.
 const uint kExtentsCopies = 8u;
 const uint kPrivateExtentsBlobs = 4096u;
 
-uint ExtentsSlot(uint bi, uint copy, uint max_raw_blobs) {
-  if (copy == 0u || bi >= kPrivateExtentsBlobs) return bi;
-  return max_raw_blobs + (copy - 1u) * kPrivateExtentsBlobs + bi;
+// Gives the index in the extents buffer of one copy of a blob's accumulator. Copy 0 is at bi, and copy c > 0
+// of a blob below kPrivateExtentsBlobs is at MaxRawBlobs + (c - 1) * kPrivateExtentsBlobs + bi.
+// bi: the blob's index.
+// Copy: the copy's number.
+// MaxRawBlobs: the number of blobs copy 0 has room for.
+uint ExtentsSlot(uint bi, uint Copy, uint MaxRawBlobs) {
+  if (Copy == 0u || bi >= kPrivateExtentsBlobs) return bi;
+  return MaxRawBlobs + (Copy - 1u) * kPrivateExtentsBlobs + bi;
 }
 
-// Field order matters: `count` and `pxgx_plus_pygy_sum` are adjacent at byte
-// offset 16, forming one aligned 64-bit word (u64 index slot * 4 + 2) used by
-// reduce_extents_hash_atomic64_x4.comp.
+// Field order matters: Count and PxgxPlusPygySum are adjacent at byte offset 16, forming one aligned
+// 64-bit word (u64 index slot * 4 + 2) used by reduce_extents_hash_atomic64_x4.comp.
 struct MinMaxExtentsGpu {
-  int min_x;
-  int min_y;
-  int max_x;
-  int max_y;
-  uint count;
-  int pxgx_plus_pygy_sum;
-  int gx_sum;
-  int gy_sum;
+  int MinX;
+  int MinY;
+  int MaxX;
+  int MaxY;
+  uint Count;
+  int PxgxPlusPygySum;
+  int GxSum;
+  int GySum;
 };
 
-// A selected point with its compact blob index and an angle sort key around the
-// blob centroid (frc971::apriltag::IndexPoint without gx/gy and padding). x/y
-// use QBPoint's packed encoding.
+// A selected point with its compact blob index and an angle sort key around the blob centroid
+// (frc971::apriltag::IndexPoint without gx/gy and padding). x/y use QBPoint's packed encoding.
 struct IPoint {
-  uint blob_index;
+  uint BlobIndex;
   uint xy;
-  uint theta_key;
+  uint ThetaKey;
 };
 
-// Per-point line-fit record packed into two words. The host reconstructs the
-// moments from x2, y2, W (see RawLineFitPoint in Types.h). Bounds:
-//
-//   x2, y2      <= 16383 (14 bits each); x2 = 2*ix + 1 on the decimated grid.
-//   W           <= 361 (10 bits allocated); W = int(sqrt(gx*gx + gy*gy)) + 1
-//               with |gx|, |gy| <= 255.
-//   blob_index  < 65536 (22 bits allocated).
+// Line-fit record in two words; the host rebuilds the moments from x2, y2, W (RawLineFitPoint in Types.h).
+// x2, y2 are the point's doubled decimated coordinates plus 1.
+// Bounds: x2, y2 <= 16383; W <= 361 (gradient length + 1); BlobIndex < 65536.
 struct RawLineFitPoint {
   uint xy2;     // x2 in bits [0:13], y2 in bits [14:27]
-  uint w_blob;  // W in bits [0:9], blob_index in bits [10:31]
+  uint WBlob;  // W in bits [0:9], BlobIndex in bits [10:31]
 };
 
+// Packs the doubled coordinates into the xy2 word of a RawLineFitPoint.
+// x2: the doubled column.
+// y2: the doubled row.
 uint PackLineFitXY2(int x2, int y2) {
   return (uint(x2) & 0x3FFFu) | ((uint(y2) & 0x3FFFu) << 14u);
 }
-uint PackLineFitWBlob(int W, uint blob_index) {
-  return (uint(W) & 0x3FFu) | (blob_index << 10u);
+
+// Packs the weight and the blob index into the WBlob word of a RawLineFitPoint.
+// W: the gradient weight.
+// BlobIndex: the blob's index.
+uint PackLineFitWBlob(int W, uint BlobIndex) {
+  return (uint(W) & 0x3FFu) | (BlobIndex << 10u);
 }
 
 #endif // APRILTAG_COMMON_GLSL

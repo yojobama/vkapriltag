@@ -1,5 +1,5 @@
 // Runs a list of frames as a video sequence through TrackingDetector in several modes (full detector
-// on every frame, keyframe tracking, asynchronous tracking, each with or without the wide capture),
+// on every frame, keyframe tracking, asynchronous tracking with or without dropping lost tracks),
 // interleaved over rounds, and reports per-frame times, the path each frame took and the detections.
 #include <algorithm>
 #include <chrono>
@@ -29,21 +29,24 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+// Returns the value at a quantile of the sorted values, by nearest rank, or 0 if there are none.
+// v: the values, in any order.
+// q: the quantile, 0 to 1.
 double Percentile(std::vector<double> v, double q) {
   if (v.empty()) return 0.0;
   std::sort(v.begin(), v.end());
   return v[std::min(v.size() - 1, static_cast<size_t>(q * static_cast<double>(v.size() - 1) + 0.5))];
 }
 
-// User plus kernel CPU seconds of this process.
+// Returns the user plus kernel CPU seconds of this process.
 double ProcessCpuSeconds() {
 #ifdef _WIN32
-  FILETIME create, exit, kernel, user;
-  GetProcessTimes(GetCurrentProcess(), &create, &exit, &kernel, &user);
-  auto sec = [](const FILETIME &f) {
+  FILETIME Create, Exit, Kernel, User;
+  GetProcessTimes(GetCurrentProcess(), &Create, &Exit, &Kernel, &User);
+  auto Sec = [](const FILETIME &f) {
     return static_cast<double>((static_cast<unsigned long long>(f.dwHighDateTime) << 32) | f.dwLowDateTime) * 1e-7;
   };
-  return sec(kernel) + sec(user);
+  return Sec(Kernel) + Sec(User);
 #else
   rusage r;
   getrusage(RUSAGE_SELF, &r);
@@ -52,76 +55,85 @@ double ProcessCpuSeconds() {
 #endif
 }
 
-std::string DetsText(int index, const apriltag_vulkan::DetectionList &z) {
-  std::vector<const apriltag_vulkan::Detection *> dets;
-  for (const apriltag_vulkan::Detection &d : z) dets.push_back(&d);
-  std::sort(dets.begin(), dets.end(), [](auto *a, auto *b) { return a->id < b->id; });
-  std::ostringstream out;
-  out << "F " << index << ' ' << dets.size() << '\n';
-  char line[512];
-  for (const auto *d : dets) {
-    std::snprintf(line, sizeof line, "%d %d %.6g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", d->id,
-                  d->hamming, d->decision_margin, d->c[0], d->c[1], d->p[0][0], d->p[0][1], d->p[1][0],
+// Returns one frame's detections as text: an "F <index> <count>" line, then one line per detection, sorted by id.
+// Index: the frame number.
+// z: the frame's detections.
+std::string DetsText(int Index, const vkat::DetectionList &z) {
+  std::vector<const vkat::Detection *> pDetections;
+  for (const vkat::Detection &d : z) pDetections.push_back(&d);
+  std::sort(pDetections.begin(), pDetections.end(), [](auto *a, auto *b) { return a->Id < b->Id; });
+  std::ostringstream Out;
+  Out << "F " << Index << ' ' << pDetections.size() << '\n';
+  char Line[512];
+  for (const auto *d : pDetections) {
+    std::snprintf(Line, sizeof Line, "%d %d %.6g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", d->Id,
+                  d->Hamming, d->DecisionMargin, d->c[0], d->c[1], d->p[0][0], d->p[0][1], d->p[1][0],
                   d->p[1][1], d->p[2][0], d->p[2][1], d->p[3][0], d->p[3][1]);
-    out << line;
+    Out << Line;
   }
-  return out.str();
+  return Out.str();
 }
 
 struct Sample {
   double ms;
-  int path;  // 0 full, 1 tracked
+  int Path;  // 0 full, 1 tracked
 };
 
 struct ModeStats {
-  std::vector<Sample> samples;
-  double cpu_s = 0.0;
-  double wall_s = 0.0;
-  uint64_t frames = 0;
-  uint64_t background_runs = 0, tentative_accepted = 0, tentative_rejected = 0, tracks_dropped = 0;
-  double copy_ms = 0.0;
+  std::vector<Sample> Samples;
+  double CpuS = 0.0;
+  double WallS = 0.0;
+  uint64_t Frames = 0;
+  uint64_t BackgroundRuns = 0, TentativeAccepted = 0, TentativeRejected = 0, TracksDropped = 0;
+  double CopyMs = 0.0;
 };
 
 struct Mode {
-  std::string name;
-  bool enabled, async, drop_lost;
+  std::string Name;
+  bool Enabled, Async, DropLost;
 };
 
-bool ParseMode(const std::string &name, Mode *m) {
-  *m = {name, name != "full", name == "async" || name == "asyncsync", name != "asyncsync"};
-  return name == "full" || name == "key" || name == "async" || name == "asyncsync";
+// Fills in the settings of a named mode. Returns false if the name is not full, key, async or asyncsync.
+// Name: the mode's name.
+// m: receives the settings.
+bool ParseMode(const std::string &Name, Mode *m) {
+  *m = {Name, Name != "full", Name == "async" || Name == "asyncsync", Name != "asyncsync"};
+  return Name == "full" || Name == "key" || Name == "async" || Name == "asyncsync";
 }
 
 }  // namespace
 
-int main(int argc, char **argv) {
-  using namespace apriltag_vulkan;
-  std::string list, prefix, family = "tag36h11", mode_list = "full,key,async";
-  int rounds = 4, dump_rounds = 1;
-  double gap_ms = 0.0;
-  bool spin_gap = false;
-  uint32_t decimation = 2;
+// Runs the frames through each mode and prints the summaries. Returns 1 on a failure and 2 on a usage error.
+// Argc: the number of command line arguments.
+// pArgv: the options given in the usage message.
+int main(int Argc, char **pArgv) {
+  using namespace vkat;
+  std::string List, Prefix, TagFamily = "tag36h11", ModeList = "full,key,async";
+  int Rounds = 4, DumpRounds = 1;
+  double GapMs = 0.0;
+  bool SpinGap = false;
+  uint32_t Decimation = 2;
   TrackingConfig tc;
   try {
-    for (int i = 1; i < argc; ++i) {
-      const std::string a = argv[i];
-      auto next = [&]() -> std::string {
-        if (i + 1 >= argc) throw std::runtime_error("missing value for " + a);
-        return argv[++i];
+    for (int i = 1; i < Argc; ++i) {
+      const std::string a = pArgv[i];
+      auto Next = [&]() -> std::string {
+        if (i + 1 >= Argc) throw std::runtime_error("missing value for " + a);
+        return pArgv[++i];
       };
-      if (a == "--list") list = next();
-      else if (a == "--out-prefix") prefix = next();
-      else if (a == "--rounds") rounds = std::max(1, std::stoi(next()));
-      else if (a == "--dump-rounds") dump_rounds = std::max(1, std::stoi(next()));
-      else if (a == "--gap-ms") gap_ms = std::stod(next());
-      else if (a == "--spin-gap") spin_gap = true;
-      else if (a == "--decimation") decimation = static_cast<uint32_t>(std::stoi(next()));
-      else if (a == "--keyframe") tc.keyframe_interval = static_cast<uint32_t>(std::stoi(next()));
-      else if (a == "--modes") mode_list = next();
-      else if (a == "--async-interval") tc.async_interval = static_cast<uint32_t>(std::max(1, std::stoi(next())));
-      else if (a == "--bg-threads") tc.async_threads = static_cast<uint32_t>(std::max(0, std::stoi(next())));
-      else if (a == "--no-copy") tc.async_copy = false;
-      else if (a == "--family") family = next();
+      if (a == "--list") List = Next();
+      else if (a == "--out-prefix") Prefix = Next();
+      else if (a == "--rounds") Rounds = std::max(1, std::stoi(Next()));
+      else if (a == "--dump-rounds") DumpRounds = std::max(1, std::stoi(Next()));
+      else if (a == "--gap-ms") GapMs = std::stod(Next());
+      else if (a == "--spin-gap") SpinGap = true;
+      else if (a == "--decimation") Decimation = static_cast<uint32_t>(std::stoi(Next()));
+      else if (a == "--keyframe") tc.KeyframeInterval = static_cast<uint32_t>(std::stoi(Next()));
+      else if (a == "--modes") ModeList = Next();
+      else if (a == "--async-interval") tc.AsyncInterval = static_cast<uint32_t>(std::max(1, std::stoi(Next())));
+      else if (a == "--bg-threads") tc.AsyncThreads = static_cast<uint32_t>(std::max(0, std::stoi(Next())));
+      else if (a == "--no-copy") tc.AsyncCopy = false;
+      else if (a == "--family") TagFamily = Next();
       else throw std::runtime_error("unknown argument " + a);
     }
   } catch (const std::exception &e) {
@@ -130,154 +142,154 @@ int main(int argc, char **argv) {
                              "  [--bg-threads N] [--no-copy] [--family name]\n";
     return 2;
   }
-  std::vector<Mode> modes;
+  std::vector<Mode> Modes;
   {
-    std::istringstream in(mode_list);
-    for (std::string tok; std::getline(in, tok, ',');) {
+    std::istringstream in(ModeList);
+    for (std::string Tok; std::getline(in, Tok, ',');) {
       Mode m;
-      if (!ParseMode(tok, &m)) {
-        std::cerr << "unknown mode " << tok << "\n";
+      if (!ParseMode(Tok, &m)) {
+        std::cerr << "unknown mode " << Tok << "\n";
         return 2;
       }
-      modes.push_back(m);
+      Modes.push_back(m);
     }
   }
-  std::vector<std::vector<uint8_t>> frames;
-  uint32_t width = 0, height = 0;
+  std::vector<std::vector<uint8_t>> Frames;
+  uint32_t Width = 0, Height = 0;
   {
-    std::ifstream in(list);
+    std::ifstream in(List);
     if (!in) {
-      std::cerr << "cannot open " << list << "\n";
+      std::cerr << "cannot open " << List << "\n";
       return 1;
     }
-    for (std::string line; std::getline(in, line);) {
-      while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-      if (line.empty()) continue;
-      frames.emplace_back();
+    for (std::string Line; std::getline(in, Line);) {
+      while (!Line.empty() && (Line.back() == '\r' || Line.back() == ' ')) Line.pop_back();
+      if (Line.empty()) continue;
+      Frames.emplace_back();
       uint32_t w = 0, h = 0;
-      if (!LoadGrayPgm(line, &frames.back(), &w, &h)) {
-        std::cerr << "cannot load " << line << "\n";
+      if (!LoadGreyPgm(Line, &Frames.back(), &w, &h)) {
+        std::cerr << "cannot load " << Line << "\n";
         return 1;
       }
-      if (frames.size() == 1) {
-        width = w;
-        height = h;
-      } else if (w != width || h != height) {
-        std::cerr << "error: " << line << " is " << w << "x" << h << " but the first frame is " << width << "x"
-                  << height << "; all frames must have the same size\n";
+      if (Frames.size() == 1) {
+        Width = w;
+        Height = h;
+      } else if (w != Width || h != Height) {
+        std::cerr << "error: " << Line << " is " << w << "x" << h << " but the first frame is " << Width << "x"
+                  << Height << "; all frames must have the same size\n";
         return 1;
       }
     }
   }
-  if (frames.empty()) {
-    std::cerr << "error: no frames in " << list << "\n";
+  if (Frames.empty()) {
+    std::cerr << "error: no frames in " << List << "\n";
     return 1;
   }
-  const apriltag_vulkan::Family *tf = nullptr;
-  if (!setup_tag_family(&tf, family.c_str())) return 1;
+  const vkat::Family *tf = nullptr;
+  if (!SetupTagFamily(&tf, TagFamily.c_str())) return 1;
   int rc = 0;
   try {
-    vk::Context ctx;
-    TagDecoderConfig decoder_config;
-    decoder_config.families = {tf};
-    decoder_config.refine_edges = true;
-    DetectorConfig config;
-    config.width = width;
-    config.height = height;
-    config.decimation = decimation;
-    config.tag_width = static_cast<uint32_t>(tf->width_at_border);
-    config.reversed_border = tf->reversed_border;
-    config.normal_border = !tf->reversed_border;
-    tc.enabled = true;
-    TrackingDetector det(ctx, decoder_config, config, tc);
-    const TrackingConfig base = det.tracking();
+    vk::Context Ctx;
+    TagDecoderConfig DecoderConfig;
+    DecoderConfig.pFamilies = {tf};
+    DecoderConfig.RefineQuadEdges = true;
+    DetectorConfig Config;
+    Config.Width = Width;
+    Config.Height = Height;
+    Config.Decimation = Decimation;
+    Config.TagWidth = static_cast<uint32_t>(tf->WidthAtBorder);
+    Config.ReversedBorder = tf->ReversedBorder;
+    Config.NormalBorder = !tf->ReversedBorder;
+    tc.Enabled = true;
+    TrackingDetector Det(Ctx, DecoderConfig, Config, tc);
+    const TrackingConfig Base = Det.GetTracking();
 
-    const size_t nm = modes.size();
-    std::vector<ModeStats> stats(nm);
-    std::vector<std::vector<std::vector<double>>> frame_ms(nm, std::vector<std::vector<double>>(frames.size()));
-    for (int round = -1; round < rounds; ++round) {
-      for (size_t slot = 0; slot < nm; ++slot) {
+    const size_t nm = Modes.size();
+    std::vector<ModeStats> Stats(nm);
+    std::vector<std::vector<std::vector<double>>> FrameMs(nm, std::vector<std::vector<double>>(Frames.size()));
+    for (int Round = -1; Round < Rounds; ++Round) {
+      for (size_t Slot = 0; Slot < nm; ++Slot) {
         // Rotates the order each round, and reverses every other one.
-        const size_t r = static_cast<size_t>(round + 1);
-        const size_t mi = (r & 1) ? (nm - 1 - (slot + r / 2) % nm) : (slot + r / 2) % nm;
-        const Mode &m = modes[mi];
-        det.tracking() = base;
-        det.tracking().enabled = m.enabled;
-        det.tracking().async = m.async;
-        det.tracking().async_drop_lost = m.drop_lost;
-        det.Reset();
-        const bool dump = round >= 0 && round < dump_rounds && !prefix.empty();
-        std::vector<std::string> text;
-        const TrackingDetector::Stats before = det.stats();
-        const double cpu0 = ProcessCpuSeconds();
-        const auto wall0 = Clock::now();
-        for (size_t n = 0; n < frames.size(); ++n) {
-          if (gap_ms > 0 && spin_gap) {
-            const auto until = Clock::now() + std::chrono::microseconds(int(gap_ms * 1000));
-            while (Clock::now() < until) {
+        const size_t r = static_cast<size_t>(Round + 1);
+        const size_t mi = (r & 1) ? (nm - 1 - (Slot + r / 2) % nm) : (Slot + r / 2) % nm;
+        const Mode &m = Modes[mi];
+        Det.GetTracking() = Base;
+        Det.GetTracking().Enabled = m.Enabled;
+        Det.GetTracking().Async = m.Async;
+        Det.GetTracking().AsyncDropLost = m.DropLost;
+        Det.Reset();
+        const bool Dump = Round >= 0 && Round < DumpRounds && !Prefix.empty();
+        std::vector<std::string> Text;
+        const TrackingDetector::Stats Before = Det.GetStats();
+        const double Cpu0 = ProcessCpuSeconds();
+        const auto Wall0 = Clock::now();
+        for (size_t n = 0; n < Frames.size(); ++n) {
+          if (GapMs > 0 && SpinGap) {
+            const auto Until = Clock::now() + std::chrono::microseconds(int(GapMs * 1000));
+            while (Clock::now() < Until) {
             }
-          } else if (gap_ms > 0) {
-            std::this_thread::sleep_for(std::chrono::microseconds(int(gap_ms * 1000)));
+          } else if (GapMs > 0) {
+            std::this_thread::sleep_for(std::chrono::microseconds(int(GapMs * 1000)));
           }
           const auto t0 = Clock::now();
-          const DetectionList &dets = det.Detect(frames[n].data());
+          const DetectionList &Detections = Det.Detect(Frames[n].data());
           const auto t1 = Clock::now();
           const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-          if (round >= 0) {
-            stats[mi].samples.push_back({ms, static_cast<int>(det.last_path())});
-            frame_ms[mi][n].push_back(ms);
+          if (Round >= 0) {
+            Stats[mi].Samples.push_back({ms, static_cast<int>(Det.GetLastPath())});
+            FrameMs[mi][n].push_back(ms);
           }
-          if (dump) {
-            char tail[64];
-            std::snprintf(tail, sizeof tail, "# path %d ms %.4f\n", static_cast<int>(det.last_path()), ms);
-            text.push_back(DetsText(int(n), dets) + tail);
+          if (Dump) {
+            char Tail[64];
+            std::snprintf(Tail, sizeof Tail, "# path %d ms %.4f\n", static_cast<int>(Det.GetLastPath()), ms);
+            Text.push_back(DetsText(int(n), Detections) + Tail);
           }
         }
-        const double wall = std::chrono::duration<double>(Clock::now() - wall0).count();
-        const double cpu = ProcessCpuSeconds() - cpu0;
-        det.WaitBackground();
-        if (round >= 0) {
-          const TrackingDetector::Stats &after = det.stats();
-          stats[mi].cpu_s += cpu;
-          stats[mi].wall_s += wall;
-          stats[mi].frames += frames.size();
-          stats[mi].background_runs += after.background_runs - before.background_runs;
-          stats[mi].tentative_accepted += after.tentative_accepted - before.tentative_accepted;
-          stats[mi].tentative_rejected += after.tentative_rejected - before.tentative_rejected;
-          stats[mi].tracks_dropped += after.tracks_dropped - before.tracks_dropped;
-          stats[mi].copy_ms += after.copy_ms - before.copy_ms;
+        const double Wall = std::chrono::duration<double>(Clock::now() - Wall0).count();
+        const double Cpu = ProcessCpuSeconds() - Cpu0;
+        Det.WaitBackground();
+        if (Round >= 0) {
+          const TrackingDetector::Stats &After = Det.GetStats();
+          Stats[mi].CpuS += Cpu;
+          Stats[mi].WallS += Wall;
+          Stats[mi].Frames += Frames.size();
+          Stats[mi].BackgroundRuns += After.BackgroundRuns - Before.BackgroundRuns;
+          Stats[mi].TentativeAccepted += After.TentativeAccepted - Before.TentativeAccepted;
+          Stats[mi].TentativeRejected += After.TentativeRejected - Before.TentativeRejected;
+          Stats[mi].TracksDropped += After.TracksDropped - Before.TracksDropped;
+          Stats[mi].CopyMs += After.CopyMs - Before.CopyMs;
         }
-        if (dump) {
-          const std::string file = prefix + "_" + m.name + (round == 0 ? "" : "_r" + std::to_string(round)) + ".txt";
-          std::ofstream out(file, std::ios::trunc);
-          for (const std::string &t : text) out << t;
+        if (Dump) {
+          const std::string File = Prefix + "_" + m.Name + (Round == 0 ? "" : "_r" + std::to_string(Round)) + ".txt";
+          std::ofstream Out(File, std::ios::trunc);
+          for (const std::string &t : Text) Out << t;
         }
       }
     }
     for (size_t mi = 0; mi < nm; ++mi) {
-      std::vector<double> all, by_path[2];
-      for (const Sample &s : stats[mi].samples) {
-        all.push_back(s.ms);
-        by_path[s.path].push_back(s.ms);
+      std::vector<double> All, ByPath[2];
+      for (const Sample &s : Stats[mi].Samples) {
+        All.push_back(s.ms);
+        ByPath[s.Path].push_back(s.ms);
       }
-      const double total = static_cast<double>(all.size());
+      const double Total = static_cast<double>(All.size());
       std::printf("SUMMARY mode=%s frames=%zu median_ms=%.4f p95_ms=%.4f max_ms=%.4f mean_ms=%.4f cpu_ms_per_frame=%.4f",
-                  modes[mi].name.c_str(), frames.size(), Percentile(all, 0.5), Percentile(all, 0.95),
-                  all.empty() ? 0.0 : *std::max_element(all.begin(), all.end()),
-                  all.empty() ? 0.0 : std::accumulate(all.begin(), all.end(), 0.0) / total,
-                  stats[mi].frames ? 1000.0 * stats[mi].cpu_s / static_cast<double>(stats[mi].frames) : 0.0);
-      const char *names[2] = {"full", "tracked"};
+                  Modes[mi].Name.c_str(), Frames.size(), Percentile(All, 0.5), Percentile(All, 0.95),
+                  All.empty() ? 0.0 : *std::max_element(All.begin(), All.end()),
+                  All.empty() ? 0.0 : std::accumulate(All.begin(), All.end(), 0.0) / Total,
+                  Stats[mi].Frames ? 1000.0 * Stats[mi].CpuS / static_cast<double>(Stats[mi].Frames) : 0.0);
+      const char *pNames[2] = {"full", "tracked"};
       for (int p = 0; p < 2; ++p) {
-        std::printf(" %s=%.1f%%(med %.4f)", names[p], 100.0 * static_cast<double>(by_path[p].size()) / total,
-                    Percentile(by_path[p], 0.5));
+        std::printf(" %s=%.1f%%(med %.4f)", pNames[p], 100.0 * static_cast<double>(ByPath[p].size()) / Total,
+                    Percentile(ByPath[p], 0.5));
       }
-      if (modes[mi].async) {
-        const double runs = static_cast<double>(std::max<uint64_t>(stats[mi].background_runs, 1));
+      if (Modes[mi].Async) {
+        const double Runs = static_cast<double>(std::max<uint64_t>(Stats[mi].BackgroundRuns, 1));
         std::printf(" bg_runs=%.1f/round tent_ok=%.1f tent_rej=%.1f dropped=%.1f copy_us=%.1f",
-                    static_cast<double>(stats[mi].background_runs) / rounds,
-                    static_cast<double>(stats[mi].tentative_accepted) / rounds,
-                    static_cast<double>(stats[mi].tentative_rejected) / rounds,
-                    static_cast<double>(stats[mi].tracks_dropped) / rounds, 1000.0 * stats[mi].copy_ms / runs);
+                    static_cast<double>(Stats[mi].BackgroundRuns) / Rounds,
+                    static_cast<double>(Stats[mi].TentativeAccepted) / Rounds,
+                    static_cast<double>(Stats[mi].TentativeRejected) / Rounds,
+                    static_cast<double>(Stats[mi].TracksDropped) / Rounds, 1000.0 * Stats[mi].CopyMs / Runs);
       }
       std::printf("\n");
     }
@@ -285,6 +297,6 @@ int main(int argc, char **argv) {
     std::cerr << "error: " << e.what() << "\n";
     rc = 1;
   }
-  teardown_tag_family(&tf, family.c_str());
+  TeardownTagFamily(&tf, TagFamily.c_str());
   return rc;
 }

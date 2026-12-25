@@ -1,58 +1,62 @@
 #version 450
-// block_minmax.comp with a uint8_t DecimatedImage; UnfilteredMinMax stays
+// block_minmax.comp with a uint8_t Decimated[]; MinMaxUnfiltered[] stays
 // packed as (min | max<<8).
 #extension GL_EXT_shader_8bit_storage : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
 
 layout(local_size_x_id = 0, local_size_x = 16, local_size_y_id = 1, local_size_y = 16) in;
 
-layout(std430, binding = 0) readonly buffer DecimatedImage { uint8_t decimated[]; };
+layout(std430, binding = 0) readonly buffer DecimatedImageBlock { uint8_t Decimated[]; };
 // Binding 0 viewed as words of 4 pixels, for blocks whose rows are aligned words.
-layout(std430, binding = 0) readonly buffer DecimatedWords { uint decimated_words[]; };
-layout(std430, binding = 1) writeonly buffer UnfilteredMinMax { uint minmax_unfiltered[]; };
+layout(std430, binding = 0) readonly buffer DecimatedWordsBlock { uint DecimatedWords[]; };
+layout(std430, binding = 1) writeonly buffer UnfilteredMinMaxBlock { uint MinMaxUnfiltered[]; };
 
 layout(push_constant) uniform PushConstants {
-  uint decimated_width;
-  uint decimated_height;
-  uint block_width;
-  uint block_height;
-} pc;
+  uint DecimatedWidth;
+  uint DecimatedHeight;
+  uint BlockWidth;
+  uint BlockHeight;
+} Pc;
 
-// Coordinates past the image edge clamp to the edge pixel (ragged last block).
-uint sampleAt(uint x, uint y) {
-  x = min(x, pc.decimated_width - 1u);
-  y = min(y, pc.decimated_height - 1u);
-  return uint(decimated[y * pc.decimated_width + x]);
+// Reads one pixel of the decimated image, clamping coordinates past the edge to the edge pixel (ragged last block).
+// x: the pixel's column.
+// y: the pixel's row.
+uint SampleAt(uint x, uint y) {
+  x = min(x, Pc.DecimatedWidth - 1u);
+  y = min(y, Pc.DecimatedHeight - 1u);
+  return uint(Decimated[y * Pc.DecimatedWidth + x]);
 }
 
+// Finds the min and max of one 4x4 block of the decimated image.
+// Reads Decimated[] and writes MinMaxUnfiltered[] as (min | max<<8).
 void main() {
-  uint bw = pc.block_width;
-  uint bh = pc.block_height;
+  uint bw = Pc.BlockWidth;
+  uint bh = Pc.BlockHeight;
   uint bx = gl_GlobalInvocationID.x;
   uint by = gl_GlobalInvocationID.y;
   if (bx >= bw || by >= bh) return;
 
   uint mn = 255u;
   uint mx = 0u;
-  if ((pc.decimated_width & 3u) == 0u) {
+  if ((Pc.DecimatedWidth & 3u) == 0u) {
     for (uint j = 0u; j < 4u; ++j) {
-      uint y = min(by * 4u + j, pc.decimated_height - 1u);
-      uint w = decimated_words[(y * pc.decimated_width) / 4u + bx];
+      uint y = min(by * 4u + j, Pc.DecimatedHeight - 1u);
+      uint w = DecimatedWords[(y * Pc.DecimatedWidth) / 4u + bx];
       for (uint i = 0u; i < 4u; ++i) {
         uint v = (w >> (8u * i)) & 0xFFu;
         mn = min(mn, v);
         mx = max(mx, v);
       }
     }
-    minmax_unfiltered[by * bw + bx] = mn | (mx << 8u);
+    MinMaxUnfiltered[by * bw + bx] = mn | (mx << 8u);
     return;
   }
   for (uint j = 0; j < 4u; ++j) {
     for (uint i = 0; i < 4u; ++i) {
-      uint v = sampleAt(bx * 4u + i, by * 4u + j);
+      uint v = SampleAt(bx * 4u + i, by * 4u + j);
       mn = min(mn, v);
       mx = max(mx, v);
     }
   }
-  minmax_unfiltered[by * bw + bx] = mn | (mx << 8u);
+  MinMaxUnfiltered[by * bw + bx] = mn | (mx << 8u);
 }

@@ -48,55 +48,55 @@ def read_grey_png(path):
 
 width, height, frame = read_grey_png(corpus + "/one-tag/one-tag_640x480_000.png")
 options = vk.DetectorOptions()
-options.width, options.height = width, height
+options.Width, options.Height = width, height
 detector = vk.Detector(options)
-assert detector.width() == width and detector.height() == height
+assert detector.GetWidth() == width and detector.GetHeight() == height
 
 result = detector.DetectBuffer(frame)
-assert result.ready and len(result.detections) == 1, len(result.detections)
-tag = result.detections[0]
-assert tag.id == 316 and tag.family_name() == "tag36h11" and tag.hamming == 0
-assert 0 < tag.centre_x() < width and 0 < tag.centre_y() < height
-xs = [tag.corner_x(i) for i in range(4)]
-assert min(xs) < tag.centre_x() < max(xs)
-assert any(tag.homography(i) != 0.0 for i in range(9))
-assert result.timing.total_ms > 0 and result.timing.candidates >= 1
+assert result.Ready and len(result.Detections) == 1, len(result.Detections)
+tag = result.Detections[0]
+assert tag.Id == 316 and tag.GetFamilyName() == "tag36h11" and tag.Hamming == 0
+assert 0 < tag.GetCentreX() < width and 0 < tag.GetCentreY() < height
+xs = [tag.GetCornerX(i) for i in range(4)]
+assert min(xs) < tag.GetCentreX() < max(xs)
+assert any(tag.GetHomography(i) != 0.0 for i in range(9))
+assert result.FrameTiming.TotalMs > 0 and result.FrameTiming.Candidates >= 1
 
 # The result is a copy: it survives the next call.
 again = detector.DetectBuffer(bytearray(frame))
-assert again.detections[0].id == 316 and tag.id == 316
+assert again.Detections[0].Id == 316 and tag.Id == 316
 
 # Other input forms and the stride.
-assert detector.DetectBytes(vk.ByteVector(list(frame))).detections[0].id == 316
+assert detector.DetectBytes(vk.ByteVector(list(frame))).Detections[0].Id == 316
 padded = b"".join(frame[y * width:(y + 1) * width] + bytes(8) for y in range(height))
-assert detector.DetectBuffer(padded, width + 8).detections[0].id == 316
+assert detector.DetectBuffer(padded, width + 8).Detections[0].Id == 316
 
 try:
     import numpy as np
     arr = np.frombuffer(frame, dtype=np.uint8).reshape(height, width)
-    assert detector.DetectBuffer(arr).detections[0].id == 316
+    assert detector.DetectBuffer(arr).Detections[0].Id == 316
 except ImportError:
     pass
 
 # Pose and options.
 o = vk.DetectorOptions()
-o.width, o.height = width, height
-o.intrinsics.fx = o.intrinsics.fy = 600.0
-o.intrinsics.cx, o.intrinsics.cy = 320.0, 240.0
-o.tag_size = 0.1
-o.families = vk.StringVector(["tag36h11"])
-o.min_white_black_diff, o.probe_margin = 5, 0.0
+o.Width, o.Height = width, height
+o.Intrinsics.fx = o.Intrinsics.fy = 600.0
+o.Intrinsics.cx, o.Intrinsics.cy = 320.0, 240.0
+o.TagSize = 0.1
+o.Families = vk.StringVector(["tag36h11"])
+o.MinWhiteBlackDiff, o.ProbeMargin = 5, 0.0
 posed = vk.Detector(o).DetectBuffer(frame)
-assert len(posed.poses) == 1 and posed.poses[0].valid and posed.poses[0].translation(2) > 0
+assert len(posed.Poses) == 1 and posed.Poses[0].Valid and posed.Poses[0].GetTranslation(2) > 0
 
 # Pipelined mode through the same module.
-o.mode = vk.Mode_kPipelined
+o.DetectionMode = vk.Mode_kPipelined
 pipelined = vk.Detector(o)
-assert not pipelined.DetectBuffer(frame).ready
-assert pipelined.Flush().ready
+assert not pipelined.DetectBuffer(frame).Ready
+assert pipelined.Flush().Ready
 
 # The caller's buffer may change or go away between the calls.
-o.pipeline_depth = 2
+o.PipelineDepth = 2
 pipelined = vk.Detector(o)
 found = []
 for i in range(6):
@@ -104,13 +104,13 @@ for i in range(6):
     r = pipelined.DetectBuffer(scratch) if i % 2 else pipelined.DetectBytes(vk.ByteVector(list(scratch)))
     scratch[:] = bytes(len(scratch))
     del scratch
-    if r.ready:
-        found.append([d.id for d in r.detections])
+    if r.Ready:
+        found.append([d.Id for d in r.Detections])
 while True:
     r = pipelined.Flush()
-    if not r.ready:
+    if not r.Ready:
         break
-    found.append([d.id for d in r.detections])
+    found.append([d.Id for d in r.Detections])
 assert found == [[316]] * 6, found
 
 # Errors become Python exceptions.
@@ -125,8 +125,8 @@ for call, kind in (
     else:
         raise AssertionError("expected " + kind.__name__)
 bad = vk.DetectorOptions()
-bad.width, bad.height = width, height
-bad.families = vk.StringVector(["tagNope"])
+bad.Width, bad.Height = width, height
+bad.Families = vk.StringVector(["tagNope"])
 try:
     vk.Detector(bad)
 except ValueError as e:

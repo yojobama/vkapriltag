@@ -1,29 +1,85 @@
 # Changelog
 
-All notable changes to vkapriltag. Per-version detail with measurements for 1.8.0 and 1.9.0 is in the
-"What changed" sections of the old README ([archive](apriltags_vulkan/archive/README-1.10-history.md)); the current
-measurements are in [apriltags_vulkan/PERFORMANCE.md](apriltags_vulkan/PERFORMANCE.md), and the measurements behind older
-changes (sections such as 8ac or 8bb cited below) are in
-[apriltags_vulkan/archive/PERFORMANCE-history.md](apriltags_vulkan/archive/PERFORMANCE-history.md). The decision log is
+All notable changes to vkapriltag. The current measurements are in
+[apriltags_vulkan/PERFORMANCE.md](apriltags_vulkan/PERFORMANCE.md), and the decision log is
 [apriltags_vulkan/DECISIONS.md](apriltags_vulkan/DECISIONS.md).
 
 ## Unreleased
 
+### Changed (breaking for users of 2.0 pre-releases)
+
+- **C++ names.** The namespace is `vkat` (was `apriltag_vulkan`). Types, functions, data members and parameters are in Pascal case. Enum values
+  keep their `k` names. `c`, `p`, `H`, `R`, `t`, `fx`, `fy`, `cx`, `cy`, `h` and the methods `Detect`, `DetectCopy`, `Flush`, `Reset`,
+  `Describe`, `Create`, `ByName`, `All`, `ImportHostFrame` and `ImportDmaBufFrame` are unchanged.
+
+| Type | Old name -> new name |
+| --- | --- |
+| `DetectorOptions` | `width` -> `Width`, `height` -> `Height`, `families` -> `Families`, `decimation` -> `Decimation`, `mode` -> `DetectionMode`, `pipeline_depth` -> `PipelineDepth`, `tracking_async` -> `TrackingAsync`, `levels` -> `Levels`, `refine_edges` -> `RefineEdges`, `small_tag_rescue` -> `SmallTagRescue`, `hull_quad` -> `HullQuad`, `polish` -> `Polish`, `min_white_black_diff` -> `MinWhiteBlackDiff`, `min_cluster_pixels` -> `MinClusterPixels`, `min_tag_pixels` -> `MinTagPixels`, `probe_margin` -> `ProbeMargin`, `intrinsics` -> `Intrinsics`, `tag_size` -> `TagSize`, `cpu_threads` -> `CpuThreads`, `stream` -> `Stream` |
+| `Level` | `decimation` -> `Decimation`, `box` -> `Box`, `min_tag_pixels` -> `MinTagPixels`, `max_tag_pixels` -> `MaxTagPixels` |
+| `DeviceOptions` | `device_index` -> `DeviceIndex`, `allow_cpu_device` -> `AllowCpuDevice`, `expected_streams` -> `ExpectedStreams`, `verbose` -> `Verbose` |
+| `Detector`, `Device`, `Error` | `width()` -> `GetWidth()`, `height()` -> `GetHeight()`, `impl()` -> `GetImpl()`, `code()` -> `GetCode()` |
+| `Result` | `ready` -> `Ready`, `detections` -> `Detections`, `poses` -> `Poses`, `timing` -> `FrameTiming` |
+| `Timing` | `gpu_ms` -> `GpuMs`, `quad_ms` -> `QuadMs`, `decode_ms` -> `DecodeMs`, `pose_ms` -> `PoseMs`, `total_ms` -> `TotalMs`, `candidates` -> `Candidates`, `submits` -> `Submits` |
+| `Detection` | `family` -> `pFamily`, `id` -> `Id`, `hamming` -> `Hamming`, `decision_margin` -> `DecisionMargin` |
+| `Family` | `name` -> `pName`, `ncodes` -> `NumCodes`, `codes` -> `pCodes`, `width_at_border` -> `WidthAtBorder`, `total_width` -> `TotalWidth`, `reversed_border` -> `ReversedBorder`, `nbits` -> `NumBits`, `bit_x` -> `pBitX`, `bit_y` -> `pBitY`, `max_hamming` -> `MaxHamming` |
+| `TagPose`, `TagPosePair` | `error` -> `Error`, `valid` -> `Valid`, `iterations` -> `Iterations`, `solution1` -> `Solution1`, `solution2` -> `Solution2` |
+
+- **Python names** follow the C++ ones: `options.width` is `options.Width`, `result.detections` is `result.Detections`, `tag.id` is `tag.Id`.
+  The accessors are renamed: `family_name()` -> `GetFamilyName()`, `centre_x()`, `centre_y()` -> `GetCentreX()`, `GetCentreY()`,
+  `corner_x(i)`, `corner_y(i)` -> `GetCornerX(i)`, `GetCornerY(i)`, `homography(i)` -> `GetHomography(i)`, `rotation(i, j)` ->
+  `GetRotation(i, j)`, `translation(i)` -> `GetTranslation(i)`, `detector.width()`, `height()` -> `GetWidth()`, `GetHeight()`.
+- **Environment variables: 7 are read instead of 89.** A variable that is no longer read has no effect and is named in one warning line on
+  stderr when a device is opened. Names below are without the `APRILTAG_VK_` prefix unless they start with `APRILTAG_`. The internal settings
+  are for tests and measurements (`vk_eval --set name=value`); an application cannot set them.
+
+| Variable | Use now |
+| --- | --- |
+| `ALLOW_CPU`, `DEVICE`, `PIPELINE_CACHE`, `CACHE_DIR`, `VALIDATION`, `TIMESTAMPS`, `TRACE` | unchanged |
+| `SMALL_RESCUE`, `HULL_QUAD`, `POLISH` | `DetectorOptions::SmallTagRescue`, `HullQuad`, `Polish` |
+| `MIN_DIFF`, `MIN_TAG_PX`, `PROBE_MARGIN` | `DetectorOptions::MinWhiteBlackDiff`, `MinTagPixels`, `ProbeMargin` |
+| `TRACKING`, `TRACKING_ASYNC` | `DetectorOptions::DetectionMode = Mode::kTracking`, `TrackingAsync` |
+| `APRILTAG_CPU_THREADS` | `DetectorOptions::CpuThreads` |
+| `GPU_REFINE`, `GPU_POLISH`, `CPU_THRESHOLD`, `FLAG_POLL`, `APRILTAG_CPU_BIG_CORES`, `MAX_POINTS` | the new options below |
+| `QUADFIT`, `BOX_DECIMATE`, `ADAPTIVE_FLOOR`, `SORT_WG`, `SORT_SPLIT`, `SORT_COUNTING`, `SORT_RANK_ALL`, `KEEPALIVE_MS`, `PREWARM_LEAD_US`, `FUSE_SUBMITS`, `UF_VERIFY`, `PRERECORD`, `CPU_DECIMATE`, `DOT`, `FUSED_THRESHOLD`, `UF_INIT_SCAN`, `COUNT_RUNS`, `BIT_RUNS`, `SPARSE`, `MERGE_X4`, `MERGE_BAND`, `LEAN_TAIL`, `WG`, `WG2D`, `FORCE_NO_8BIT`, `FORCE_NO_SUBGROUP`, `FORCE_NO_INT64_ATOMIC`, `FORCE_NO_CONDITIONAL_RENDERING`, `MAX_INVOCATIONS`, `GPU_POLISH_TAGS`, `GPU_POLISH_QUOTA` | internal setting of the same name in lower case, for example `bit_runs=0` |
+| `REFINE`, `PROFILE_FEATURES`, `REFINE_ABORT` | removed: the profile refinement with all its parts |
+| `GREY_MARGIN`, `SIDE_ONE_OUT`, `THIRD_BIT`, `FAMILY_LIMITS`, `BORDER_PRECHECK`, `DARK_REJECT`, `EARLY_REJECT` | removed: always on |
+| `POLISH_N`, `POLISH_BLUREXTRA`, `POLISH_WINMULT`, `POLISH_MINWIN`, `POLISH_SMAXM`, `POLISH_TOL`, `POLISH_ITERS`, `POLISH_REACH`, `POLISH_DEV`, `GPU_POLISH_BATCH` | removed: fixed values |
+| `TRACKING_KEYFRAME`, `TRACKING_MIN_MARGIN`, `TRACKING_CONVERGE`, `TRACKING_ITERATIONS`, `TRACKING_ASYNC_INTERVAL`, `TRACKING_ASYNC_COPY`, `TRACKING_ASYNC_DROP`, `TRACKING_ASYNC_THREADS` | removed: fixed values |
+| `UF_CHUNK`, `SPIN_WAIT`, `PREWARM_BURST`, `PREWARM_GAP_US`, `PREWARM_GROUPS`, `DISPATCH_TIMES`, `PROBE_STATS`, `PROBE_CSV` | removed |
+
+- **New `DetectorOptions` fields**, replacing variables; the defaults behave as before.
+
+| Field | Default | Effect |
+| --- | --- | --- |
+| `GpuRefine` | `false` | refine part of the candidates of crowded frames on the GPU |
+| `GpuPolish` | `false` | polish the tags of crowded frames on the GPU (with `Polish`) |
+| `CpuThreshold` | `false` | threshold on the CPU together with the decimation |
+| `PollForCompletion` | `Toggle::kAuto` | poll for the GPU's completion instead of waiting on a fence (`kAuto`, `kOff`, `kOn`) |
+| `PinToBigCores` | `true` | pin CPU threads to the big cores where core capacities differ |
+| `MaxBoundaryPoints` | `0` | most boundary points kept per frame, which sets most of the device memory; 0 sizes it for the worst case |
+
 ### Added
 
-- **Polish on the GPU** (`APRILTAG_VK_GPU_POLISH=1`, off by default): with `polish` on, frames of 16 or more tags are polished by the GPU and the CPU
+- **Polish on the GPU** (`DetectorOptions::GpuPolish`, off by default): with `Polish` on, frames of 16 or more tags are polished by the GPU and the CPU
   together. For integrated GPUs with subgroups of at least 16 in mode `kSync`; elsewhere the CPU does all of it. Orange Pi 5 Plus, about 110 tags, decimation 2, four threads:
   15.5 to 8.9 ms per frame. Which tags the GPU takes depends on timing, so corners can differ by a few ten-thousandths of a pixel between runs.
-- **Corner refinement on the GPU** (`APRILTAG_VK_GPU_REFINE=1`, off by default), for crowded frames on integrated GPUs: 10 to 17% less time per
+- **Corner refinement on the GPU** (`DetectorOptions::GpuRefine`, off by default), for crowded frames on integrated GPUs: 10 to 17% less time per
   frame with one to three CPU threads, at most 2% with four.
 
 ### Changed
 
-- **Polish takes four steps instead of six** (`APRILTAG_VK_POLISH_ITERS`), with the same accuracy: 17.6 to 15.5 ms on the frames above.
+- **Polish takes four steps instead of six**, with the same accuracy: 17.6 to 15.5 ms on the frames above.
 - **Polish finds its starting blur in half the time**, with vector code.
+
+### Fixed
+
+- `APRILTAG_VK_TRACE` works in every program that uses `Detector`; only `vk_eval` read it before.
+- An exception while the CPU works during a GPU submission no longer lets the next frame reuse a fence that is still in use.
 
 ### Tests
 
+- `style_lint` checks function comments, names and British spelling in the sources.
+- `facade_gpu_*` run the detector tests with refinement and polish on the GPU.
 - The GPU trace tests turn prewarming off, whose submissions appeared in the trace now and then. The RX 9060 XT passes all tests again, and its
   traces are up to date.
 
@@ -154,9 +210,8 @@ Tested on the Orange Pi 5 Plus. The RX 9060 XT has not been tested since 2.0.0-p
 
 ### Documentation
 
-- `ARCHITECTURE.md` and `DECISIONS.md` added; `DESIGN.md` is now a short rationale page; `OPTIMIZATION_NOTES.md`, the two root idea
-  files, the chronological sections of `PERFORMANCE.md` and the old `DESIGN.md` and README moved unchanged to `apriltags_vulkan/archive/`;
-  `tools/check_links.py` checks the Markdown links.
+- `ARCHITECTURE.md` and `DECISIONS.md` added; `DESIGN.md` is now a short rationale page; the older notes are no longer part of the
+  documents; `tools/check_links.py` checks the Markdown links.
 
 ### Changed (API)
 
@@ -405,7 +460,7 @@ Library users set the matching `DetectorConfig` fields.
 Persistent-kernel tail, calling-thread CPU tail, shuffle and shared-memory variants of the labelling kernels,
 fused threshold and init scan, fused dispatch arguments, multi-level detection as a default, and four device
 extensions (subgroup size control, uniform control flow, scheduling controls, subgroup shuffle) gave no gain
-or a loss on the Mali; the measurements are in PERFORMANCE.md sections 8ac to 8ay.
+or a loss on the Mali.
 
 ### Release checks
 
@@ -413,5 +468,4 @@ Both machines (RX 9060 XT, Windows, MSVC; Orange Pi 5 Plus, Linux, GCC): the lib
 in Release; the validation tools against upstream libapriltag, the pose tools and the synthetic ground truth
 pass (21 of 21 checks on each; there are no `ctest` tests); the Khronos validation layer with
 synchronisation validation reports nothing in 75 runs on each; AddressSanitizer on the desktop (75 runs) and
-AddressSanitizer with UBSan and ThreadSanitizer on the Orange Pi (75 runs each) report nothing. Details in
-PERFORMANCE.md section 8bb.
+AddressSanitizer with UBSan and ThreadSanitizer on the Orange Pi (75 runs each) report nothing.

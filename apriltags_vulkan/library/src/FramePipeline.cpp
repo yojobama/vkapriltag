@@ -1,172 +1,170 @@
 #include "vkapriltag/FramePipeline.h"
 
 #include <stdexcept>
-#include <utility>
 
 #include "vkapriltag/common/Profiler.h"
 
-namespace apriltag_vulkan {
+namespace vkat {
 
-FramePipeline::FramePipeline(GpuDetector &detector, QuadDecode &quad_decode,
-                             TagDecoder &tag_decoder)
-    : quad_decode_(quad_decode), tag_decoder_(tag_decoder) {
-  slots_.push_back(std::make_unique<Slot>());
-  slots_[0]->detector = &detector;
+FramePipeline::FramePipeline(GpuDetector &Detector, QuadDecode &QuadDecoder,
+                             TagDecoder &DecodeStage)
+    : m_QuadDecode(QuadDecoder), m_TagDecoder(DecodeStage) {
+  m_pSlots.push_back(std::make_unique<Slot>());
+  m_pSlots[0]->pDetector = &Detector;
   Start();
 }
 
-FramePipeline::FramePipeline(GpuDetector &detector, GpuDetector &second_detector,
-                             QuadDecode &quad_decode, TagDecoder &tag_decoder)
-    : quad_decode_(quad_decode), tag_decoder_(tag_decoder) {
-  const DetectorConfig &a = detector.config(), &b = second_detector.config();
-  if (a.width != b.width || a.height != b.height || a.decimation != b.decimation) {
+FramePipeline::FramePipeline(GpuDetector &Detector, GpuDetector &SecondDetector,
+                             QuadDecode &QuadDecoder, TagDecoder &DecodeStage)
+    : m_QuadDecode(QuadDecoder), m_TagDecoder(DecodeStage) {
+  const DetectorConfig &a = Detector.GetConfig(), &b = SecondDetector.GetConfig();
+  if (a.Width != b.Width || a.Height != b.Height || a.Decimation != b.Decimation) {
     throw std::invalid_argument(
         "FramePipeline: both detectors need the same frame size and decimation");
   }
-  for (GpuDetector *d : {&detector, &second_detector}) {
-    slots_.push_back(std::make_unique<Slot>());
-    slots_.back()->detector = d;
+  for (GpuDetector *d : {&Detector, &SecondDetector}) {
+    m_pSlots.push_back(std::make_unique<Slot>());
+    m_pSlots.back()->pDetector = d;
   }
   Start();
 }
 
 void FramePipeline::Start() {
-  for (auto &slot : slots_) {
-    Slot *s = slot.get();
-    s->worker = std::thread([this, s] { WorkerLoop(*s); });
+  for (auto &WorkSlot : m_pSlots) {
+    Slot *s = WorkSlot.get();
+    s->Worker = std::thread([this, s] { WorkerLoop(*s); });
   }
 }
 
 FramePipeline::~FramePipeline() {
   // Drain first: joining while Detect() is running would destroy the members it uses.
-  for (auto &slot : slots_) {
-    if (!slot->in_flight) continue;
+  for (auto &WorkSlot : m_pSlots) {
+    if (!WorkSlot->InFlight) continue;
     try {
-      HarvestInFlight(*slot);
+      HarvestInFlight(*WorkSlot);
     } catch (...) {
       // A GPU error on the last frames must not escape a destructor.
     }
   }
   {
-    std::lock_guard<std::mutex> lock(mu_);
-    stop_ = true;
+    std::lock_guard<std::mutex> Lock(m_Mu);
+    m_Stop = true;
   }
-  cv_.notify_all();
-  for (auto &slot : slots_) slot->worker.join();
+  m_Cv.notify_all();
+  for (auto &WorkSlot : m_pSlots) WorkSlot->Worker.join();
 }
 
-void FramePipeline::WorkerLoop(Slot &slot) {
+void FramePipeline::WorkerLoop(Slot &WorkSlot) {
   prof::SetThreadName("gpu-driver");
   for (;;) {
-    const uint8_t *frame = nullptr;
+    const uint8_t *pFrame = nullptr;
     {
-      std::unique_lock<std::mutex> lock(mu_);
-      cv_.wait(lock, [&] { return slot.running || stop_; });
-      if (stop_ && !slot.running) return;
-      frame = slot.frame;
+      std::unique_lock<std::mutex> Lock(m_Mu);
+      m_Cv.wait(Lock, [&] { return WorkSlot.Running || m_Stop; });
+      if (m_Stop && !WorkSlot.Running) return;
+      pFrame = WorkSlot.pFrame;
     }
 
-    std::exception_ptr error;
+    std::exception_ptr Error;
     try {
       VKA_PROF_SCOPE("pipeline.gpu_pass");
-      slot.detector->Detect(frame);
+      WorkSlot.pDetector->Detect(pFrame);
     } catch (...) {
-      error = std::current_exception();
+      Error = std::current_exception();
     }
 
     {
-      std::lock_guard<std::mutex> lock(mu_);
-      slot.error = error;
-      slot.running = false;
-      slot.finished = true;
+      std::lock_guard<std::mutex> Lock(m_Mu);
+      WorkSlot.Error = Error;
+      WorkSlot.Running = false;
+      WorkSlot.Finished = true;
     }
-    cv_.notify_all();
+    m_Cv.notify_all();
   }
 }
 
-void FramePipeline::HarvestInFlight(Slot &slot) {
-  std::exception_ptr error;
+void FramePipeline::HarvestInFlight(Slot &WorkSlot) {
+  std::exception_ptr Error;
   {
     // Time the CPU tail waited for the GPU pass.
     VKA_PROF_SCOPE("pipeline.wait_gpu");
-    std::unique_lock<std::mutex> lock(mu_);
-    cv_.wait(lock, [&] { return slot.finished; });
-    slot.finished = false;
-    error = slot.error;
-    slot.error = nullptr;
+    std::unique_lock<std::mutex> Lock(m_Mu);
+    m_Cv.wait(Lock, [&] { return WorkSlot.Finished; });
+    WorkSlot.Finished = false;
+    Error = WorkSlot.Error;
+    WorkSlot.Error = nullptr;
   }
-  slot.in_flight = false;
+  WorkSlot.InFlight = false;
 
-  if (error) {
-    // The detector's results for this frame are undefined; drop it (have_done_ is unchanged).
-    std::rethrow_exception(error);
+  if (Error) {
+    // The detector's results for this frame are undefined; drop it (m_HaveDone is unchanged).
+    std::rethrow_exception(Error);
   }
 
   // The slot's worker is idle, so no lock is needed.
-  GpuDetector &detector = *slot.detector;
-  std::swap(done_extents_, detector.last_selected_extents);
-  // last_line_fit_points is a non-owning span overwritten by the next Detect(), so it is copied.
-  done_points_.assign(detector.last_line_fit_points.begin(),
-                      detector.last_line_fit_points.end());
-  done_profile_ = detector.last_profile();
-  done_frame_ = slot.decode_frame;
-  done_width_ = slot.width;
-  done_height_ = slot.height;
-  done_reversed_border_ = slot.reversed_border;
-  have_done_ = true;
+  GpuDetector &Detector = *WorkSlot.pDetector;
+  // LastLineFitPoints is a non-owning span overwritten by the next Detect(), so it is copied.
+  m_DonePoints.assign(Detector.LastLineFitPoints.begin(),
+                      Detector.LastLineFitPoints.end());
+  m_DoneProfile = Detector.GetLastProfile();
+  m_pDoneFrame = WorkSlot.pDecodeFrame;
+  m_DoneWidth = WorkSlot.Width;
+  m_DoneHeight = WorkSlot.Height;
+  m_DoneReversedBorder = WorkSlot.ReversedBorder;
+  m_HaveDone = true;
 }
 
 const DetectionList *FramePipeline::DecodeHarvested() {
-  if (!have_done_) return nullptr;
+  if (!m_HaveDone) return nullptr;
   VKA_PROF_SCOPE("pipeline.cpu_tail");
-  quads_ = quad_decode_.Decode(done_points_);
-  return &tag_decoder_.Decode(quads_, done_frame_, done_width_, done_height_, done_reversed_border_);
+  m_Quads = m_QuadDecode.Decode(m_DonePoints);
+  return &m_TagDecoder.Decode(m_Quads, m_pDoneFrame, m_DoneWidth, m_DoneHeight, m_DoneReversedBorder);
 }
 
-const DetectionList *FramePipeline::Push(const uint8_t *gray_frame, uint32_t width, uint32_t height,
-                                         bool reversed_border, const uint8_t *decode_frame) {
-  const DetectorConfig &config = slots_[next_]->detector->config();
-  if (width != config.width || height != config.height) {
+const DetectionList *FramePipeline::Push(const uint8_t *pGreyFrame, uint32_t Width, uint32_t Height,
+                                         bool ReversedBorder, const uint8_t *pDecodeFrame) {
+  const DetectorConfig &Config = m_pSlots[m_Next]->pDetector->GetConfig();
+  if (Width != Config.Width || Height != Config.Height) {
     throw std::invalid_argument("FramePipeline::Push: frame size differs from the detector's");
   }
-  Slot &slot = *slots_[next_];
-  const bool harvested = slot.in_flight;
-  if (harvested) HarvestInFlight(slot);
+  Slot &WorkSlot = *m_pSlots[m_Next];
+  const bool Harvested = WorkSlot.InFlight;
+  if (Harvested) HarvestInFlight(WorkSlot);
 
-  slot.frame = gray_frame;
-  slot.decode_frame = decode_frame != nullptr ? decode_frame : gray_frame;
-  slot.width = width;
-  slot.height = height;
-  slot.reversed_border = reversed_border;
+  WorkSlot.pFrame = pGreyFrame;
+  WorkSlot.pDecodeFrame = pDecodeFrame != nullptr ? pDecodeFrame : pGreyFrame;
+  WorkSlot.Width = Width;
+  WorkSlot.Height = Height;
+  WorkSlot.ReversedBorder = ReversedBorder;
   {
-    std::lock_guard<std::mutex> lock(mu_);
-    slot.running = true;
+    std::lock_guard<std::mutex> Lock(m_Mu);
+    WorkSlot.Running = true;
   }
-  cv_.notify_all();
-  slot.in_flight = true;
-  next_ = (next_ + 1) % slots_.size();
+  m_Cv.notify_all();
+  WorkSlot.InFlight = true;
+  m_Next = (m_Next + 1) % m_pSlots.size();
 
   // Runs on the caller's thread while the workers drive the GPU passes in flight.
-  return harvested ? DecodeHarvested() : nullptr;
+  return Harvested ? DecodeHarvested() : nullptr;
 }
 
-bool FramePipeline::InUse(const uint8_t *frame) const {
-  for (const auto &slot : slots_) {
-    if (slot->in_flight && (slot->frame == frame || slot->decode_frame == frame)) return true;
+bool FramePipeline::InUse(const uint8_t *pFrame) const {
+  for (const auto &WorkSlot : m_pSlots) {
+    if (WorkSlot->InFlight && (WorkSlot->pFrame == pFrame || WorkSlot->pDecodeFrame == pFrame)) return true;
   }
   return false;
 }
 
 const DetectionList *FramePipeline::Flush() {
-  // Slots are used in turn, so the first one in flight from next_ holds the oldest frame.
-  for (size_t k = 0; k < slots_.size(); ++k) {
-    Slot &slot = *slots_[(next_ + k) % slots_.size()];
-    if (!slot.in_flight) continue;
-    HarvestInFlight(slot);
+  // Slots are used in turn, so the first one in flight from m_Next holds the oldest frame.
+  for (size_t k = 0; k < m_pSlots.size(); ++k) {
+    Slot &WorkSlot = *m_pSlots[(m_Next + k) % m_pSlots.size()];
+    if (!WorkSlot.InFlight) continue;
+    HarvestInFlight(WorkSlot);
     return DecodeHarvested();
   }
-  have_done_ = false;
+  m_HaveDone = false;
   return nullptr;
 }
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

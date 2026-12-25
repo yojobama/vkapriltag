@@ -1,111 +1,111 @@
 #version 450
-// block_filter.comp and threshold_u8.comp in one pass: each thread takes one 4x4 block, folds the
-// 3x3 neighbourhood of block min/max (InternalBlockFilter) and thresholds the block's pixels.
 #extension GL_EXT_shader_8bit_storage : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
 
 layout(local_size_x_id = 0, local_size_x = 16, local_size_y_id = 1, local_size_y = 16) in;
 // Non-zero: the contrast floor is the one noise_floor.comp wrote, not the push constant.
 layout(constant_id = 3) const uint kAdaptiveFloor = 0u;
-// Non-zero: lists each 64 x 4 pixel cell that holds a block with contrast in cell_list (cell_list.glsl)
+// Non-zero: lists each 64 x 4 pixel cell that holds a block with contrast in CellList[] (cell_list.glsl)
 // and adds its four workgroups, one per pixel row, to the labelling passes' dispatch arguments.
 layout(constant_id = 4) const uint kSparse = 0u;
 // Non-zero: writes a byte of bit masks per 4 pixels in place of a code per pixel, and one workgroup per cell
 // (bit_runs.glsl).
 layout(constant_id = 5) const uint kBitRuns = 0u;
 
-layout(std430, binding = 0) readonly buffer DecimatedImage { uint8_t decimated[]; };
-layout(std430, binding = 1) readonly buffer UnfilteredMinMax { uint minmax_unfiltered[]; };
-layout(std430, binding = 2) writeonly buffer Thresholded { uint8_t thresholded[]; };
-layout(std430, binding = 3) readonly buffer Floor { uint contrast_floor[]; };
-layout(std430, binding = 4) buffer ActiveCells { uint active_cells[]; };
-layout(std430, binding = 5) writeonly buffer CellList { uint cell_list[]; };
+layout(std430, binding = 0) readonly buffer DecimatedImageBlock { uint8_t Decimated[]; };
+layout(std430, binding = 1) readonly buffer UnfilteredMinMaxBlock { uint MinMaxUnfiltered[]; };
+layout(std430, binding = 2) writeonly buffer ThresholdedBlock { uint8_t Thresholded[]; };
+layout(std430, binding = 3) readonly buffer FloorBlock { uint ContrastFloor[]; };
+layout(std430, binding = 4) buffer ActiveCellsBlock { uint ActiveCells[]; };
+layout(std430, binding = 5) writeonly buffer CellListBlock { uint CellList[]; };
 // Zeroed each frame.
-layout(std430, binding = 6) buffer CellArgs { uint cell_args[3]; };
+layout(std430, binding = 6) buffer CellArgsBlock { uint CellArgs[3]; };
 // Bindings 0 and 2 viewed as words of 4 pixels, for blocks whose rows are aligned words.
-layout(std430, binding = 0) readonly buffer DecimatedWords { uint decimated_words[]; };
-layout(std430, binding = 2) writeonly buffer ThresholdedWords { uint thresholded_words[]; };
+layout(std430, binding = 0) readonly buffer DecimatedWordsBlock { uint DecimatedWords[]; };
+layout(std430, binding = 2) writeonly buffer ThresholdedWordsBlock { uint ThresholdedWords[]; };
 
 layout(push_constant) uniform PushConstants {
-  uint decimated_width;
-  uint decimated_height;
-  uint min_white_black_diff;
-  uint block_width;
-  uint block_height;
-} pc;
+  uint DecimatedWidth;
+  uint DecimatedHeight;
+  uint MinWhiteBlackDiff;
+  uint BlockWidth;
+  uint BlockHeight;
+} Pc;
 
+// block_filter.comp and threshold_u8.comp in one pass: thresholds one 4x4 block against its 3x3 neighbourhood.
+// Reads Decimated[], MinMaxUnfiltered[] and ContrastFloor[]; writes Thresholded[] and, with kSparse, the cell list.
 void main() {
   uint bx = gl_GlobalInvocationID.x;
   uint by = gl_GlobalInvocationID.y;
-  if (bx >= pc.block_width || by >= pc.block_height) return;
+  if (bx >= Pc.BlockWidth || by >= Pc.BlockHeight) return;
 
   uint mn = 255u;
   uint mx = 0u;
   for (int j = -1; j <= 1; ++j) {
     int ry = int(by) + j;
-    if (ry < 0 || ry >= int(pc.block_height)) continue;
+    if (ry < 0 || ry >= int(Pc.BlockHeight)) continue;
     for (int i = -1; i <= 1; ++i) {
       int rx = int(bx) + i;
-      if (rx < 0 || rx >= int(pc.block_width)) continue;
-      uint v = minmax_unfiltered[uint(ry) * pc.block_width + uint(rx)];
+      if (rx < 0 || rx >= int(Pc.BlockWidth)) continue;
+      uint v = MinMaxUnfiltered[uint(ry) * Pc.BlockWidth + uint(rx)];
       mn = min(mn, v & 0xffu);
       mx = max(mx, (v >> 8u) & 0xffu);
     }
   }
 
-  bool ambiguous = mx - mn < (kAdaptiveFloor != 0u ? contrast_floor[0] : pc.min_white_black_diff);
-  uint thresh = mn + (mx - mn) / 2u;
-  if (kSparse != 0u && !ambiguous) {
-    uint cell = by * ((pc.block_width + 15u) / 16u) + (bx >> 4u);
-    if (atomicOr(active_cells[cell], 1u) == 0u) {
-      const uint groups = kBitRuns != 0u ? 1u : 4u;
-      cell_list[atomicAdd(cell_args[0], groups) / groups] = cell;
-      cell_args[1] = 1u;
-      cell_args[2] = 1u;
+  bool Ambiguous = mx - mn < (kAdaptiveFloor != 0u ? ContrastFloor[0] : Pc.MinWhiteBlackDiff);
+  uint Thresh = mn + (mx - mn) / 2u;
+  if (kSparse != 0u && !Ambiguous) {
+    uint Cell = by * ((Pc.BlockWidth + 15u) / 16u) + (bx >> 4u);
+    if (atomicOr(ActiveCells[Cell], 1u) == 0u) {
+      const uint Groups = kBitRuns != 0u ? 1u : 4u;
+      CellList[atomicAdd(CellArgs[0], Groups) / Groups] = Cell;
+      CellArgs[1] = 1u;
+      CellArgs[2] = 1u;
     }
   }
-  uint x_end = min(bx * 4u + 4u, pc.decimated_width);
-  uint y_end = min(by * 4u + 4u, pc.decimated_height);
+  uint XEnd = min(bx * 4u + 4u, Pc.DecimatedWidth);
+  uint YEnd = min(by * 4u + 4u, Pc.DecimatedHeight);
   if (kBitRuns != 0u) {
-    const uint row_bytes = (pc.decimated_width + 15u) / 16u * 4u;
-    const bool aligned = (pc.decimated_width & 3u) == 0u;
-    for (uint y = by * 4u; y < y_end; ++y) {
-      uint row = y * pc.decimated_width;
-      uint bits = 0u;
-      if (!ambiguous && aligned) {
-        uvec4 v = (uvec4(decimated_words[row / 4u + bx]) >> uvec4(0u, 8u, 16u, 24u)) & 0xFFu;
-        uvec4 white = uvec4(greaterThan(v, uvec4(thresh))) << uvec4(0u, 1u, 2u, 3u);
-        bits = white.x | white.y | white.z | white.w;
-        bits |= (~bits & 15u) << 4u;
-      } else if (!ambiguous) {
-        for (uint x = bx * 4u; x < x_end; ++x) bits |= (uint(decimated[row + x]) > thresh ? 1u : 16u) << (x & 3u);
+    const uint RowBytes = (Pc.DecimatedWidth + 15u) / 16u * 4u;
+    const bool Aligned = (Pc.DecimatedWidth & 3u) == 0u;
+    for (uint y = by * 4u; y < YEnd; ++y) {
+      uint Row = y * Pc.DecimatedWidth;
+      uint Bits = 0u;
+      if (!Ambiguous && Aligned) {
+        uvec4 v = (uvec4(DecimatedWords[Row / 4u + bx]) >> uvec4(0u, 8u, 16u, 24u)) & 0xFFu;
+        uvec4 White = uvec4(greaterThan(v, uvec4(Thresh))) << uvec4(0u, 1u, 2u, 3u);
+        Bits = White.x | White.y | White.z | White.w;
+        Bits |= (~Bits & 15u) << 4u;
+      } else if (!Ambiguous) {
+        for (uint x = bx * 4u; x < XEnd; ++x) Bits |= (uint(Decimated[Row + x]) > Thresh ? 1u : 16u) << (x & 3u);
       }
-      thresholded[y * row_bytes + bx] = uint8_t(bits);
+      Thresholded[y * RowBytes + bx] = uint8_t(Bits);
       // The last block of a row also clears the rest of its mask word.
-      if (bx + 1u == pc.block_width) {
-        for (uint k = bx + 1u; k < row_bytes; ++k) thresholded[y * row_bytes + k] = uint8_t(0u);
+      if (bx + 1u == Pc.BlockWidth) {
+        for (uint k = bx + 1u; k < RowBytes; ++k) Thresholded[y * RowBytes + k] = uint8_t(0u);
       }
     }
     return;
   }
-  if ((pc.decimated_width & 3u) == 0u) {
-    for (uint y = by * 4u; y < y_end; ++y) {
-      uint w = (y * pc.decimated_width) / 4u + bx;
-      uint d = decimated_words[w];
-      uint out_word = 0u;
+  if ((Pc.DecimatedWidth & 3u) == 0u) {
+    for (uint y = by * 4u; y < YEnd; ++y) {
+      uint w = (y * Pc.DecimatedWidth) / 4u + bx;
+      uint d = DecimatedWords[w];
+      uint OutWord = 0u;
       for (uint k = 0u; k < 4u; ++k) {
-        uint result = ambiguous ? 127u : ((((d >> (8u * k)) & 0xFFu) > thresh) ? 255u : 0u);
-        out_word |= result << (8u * k);
+        uint Result = Ambiguous ? 127u : ((((d >> (8u * k)) & 0xFFu) > Thresh) ? 255u : 0u);
+        OutWord |= Result << (8u * k);
       }
-      thresholded_words[w] = out_word;
+      ThresholdedWords[w] = OutWord;
     }
     return;
   }
-  for (uint y = by * 4u; y < y_end; ++y) {
-    uint row = y * pc.decimated_width;
-    for (uint x = bx * 4u; x < x_end; ++x) {
-      uint result = ambiguous ? 127u : ((uint(decimated[row + x]) > thresh) ? 255u : 0u);
-      thresholded[row + x] = uint8_t(result);
+  for (uint y = by * 4u; y < YEnd; ++y) {
+    uint Row = y * Pc.DecimatedWidth;
+    for (uint x = bx * 4u; x < XEnd; ++x) {
+      uint Result = Ambiguous ? 127u : ((uint(Decimated[Row + x]) > Thresh) ? 255u : 0u);
+      Thresholded[Row + x] = uint8_t(Result);
     }
   }
 }

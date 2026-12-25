@@ -1,48 +1,51 @@
-// Lock-free union-find over parent[], which the includer declares; roots are the smallest index of their set.
-// SLOT(n) is the entry of node n.
+// Lock-free union-find over Parent[], which the includer declares; roots are the smallest index of their set.
 #ifndef SLOT
+// Gives the entry of a node, the node itself unless the includer defines otherwise.
+// n: the node's number.
 #define SLOT(n) (n)
 #endif
 
-// Path splitting using plain non-atomic stores: nodes on the walk are repointed to their
-// grandparent; a lost race only leaves a longer path.
-uint find(uint n) {
-  uint p = parent[SLOT(n)];
+// Gives the root of a node, splitting the path with plain stores: walked nodes are repointed to their
+// grandparent, and a lost race only leaves a longer path.
+// n: the node.
+uint Find(uint n) {
+  uint p = Parent[SLOT(n)];
   if (p != n) {
-    uint prev = n;
-    uint next = parent[SLOT(p)];
-    while (p > next) {
-      parent[SLOT(prev)] = next;
-      prev = p;
-      p = next;
-      next = parent[SLOT(p)];
+    uint Prev = n;
+    uint Next = Parent[SLOT(p)];
+    while (p > Next) {
+      Parent[SLOT(Prev)] = Next;
+      Prev = p;
+      p = Next;
+      Next = Parent[SLOT(p)];
     }
     n = p;
   }
   return n;
 }
 
-// Returns true if the two elements were in distinct components (i.e. this
-// call performed real work and the labelling has not converged yet).
-bool doUnion(uint a, uint b) {
-  bool merged = false;
-  bool done = false;
-  while (!done) {
-    a = find(a);
-    b = find(b);
+// Joins the sets of two elements. Returns true if they were distinct, so the labelling has not converged yet.
+// a: one element.
+// b: the other.
+bool DoUnion(uint a, uint b) {
+  bool Merged = false;
+  bool Done = false;
+  while (!Done) {
+    a = Find(a);
+    b = Find(b);
     if (a < b) {
-      uint old = atomicMin(parent[SLOT(b)], a);
-      done = (old == b);
-      merged = true;
-      b = old;
+      uint Old = atomicMin(Parent[SLOT(b)], a);
+      Done = (Old == b);
+      Merged = true;
+      b = Old;
     } else if (b < a) {
-      uint old = atomicMin(parent[SLOT(a)], b);
-      done = (old == a);
-      merged = true;
-      a = old;
+      uint Old = atomicMin(Parent[SLOT(a)], b);
+      Done = (Old == a);
+      Merged = true;
+      a = Old;
     } else {
-      done = true;
+      Done = true;
     }
   }
-  return merged;
+  return Merged;
 }

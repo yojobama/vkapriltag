@@ -2,7 +2,7 @@
 
 // A blob of more than kLocalCap points and the first workgroup of its share of modes 1 and 2.
 struct LargeBlob {
-  uint blob;
-  uint first_run_group;
-  uint first_merge_group;
+  uint Blob;
+  uint FirstRunGroup;
+  uint FirstMergeGroup;
 };

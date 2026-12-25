@@ -2,7 +2,7 @@
 
 #include "families/FamilyTables.h"
 
-namespace apriltag_vulkan {
+namespace vkat {
 
 namespace {
 
@@ -11,13 +11,13 @@ const Family *const kAll[] = {&kTag36h11,       &kTag25h9,          &kTag16h5,  
 
 }  // namespace
 
-const Family *Family::ByName(std::string_view name) {
+const Family *Family::ByName(std::string_view Name) {
   for (const Family *f : kAll) {
-    if (name == f->name) return f;
+    if (Name == f->pName) return f;
   }
   return nullptr;
 }
 
 std::span<const Family *const> Family::All() { return kAll; }
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

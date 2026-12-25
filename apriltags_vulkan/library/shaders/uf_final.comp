@@ -3,7 +3,9 @@
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 
-layout(std430, binding = 2) readonly buffer Thresholded { uint thresholded[]; };
-#define THRESHOLDED_AT(i) (thresholded[(i)])
+layout(std430, binding = 2) readonly buffer ThresholdedBlock { uint Thresholded[]; };
+// Reads the threshold value of one pixel from Thresholded.
+// i: the pixel's index.
+#define THRESHOLDED_AT(i) (Thresholded[(i)])
 
 #include "uf_final_body.glsl"

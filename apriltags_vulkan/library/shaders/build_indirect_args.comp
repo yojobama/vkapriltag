@@ -1,43 +1,34 @@
 #version 450
-// Builds a VkDispatchIndirectCommand from a device-side count. groupCountX is
-// rounded up, so the last group may run past the count; consumers bounds-check.
 layout(local_size_x_id = 0, local_size_x = 1) in;
 
-// Writes one VkDispatchIndirectCommand to slot `pc.slot` from the counter at
-// binding 0:
-//
-//   raw blob count       -> select_blobs (slot 0 of GpuDetector's blob_args_buf_)
-//   boundary point count -> hash_group, reduce_extents_hash, scatter (slot 1 of
-//                           indirect_args_buf_), and the 4-points-per-thread reduction (slot 2)
-//
-// The sort's arguments (one workgroup per selected blob) are written by
-// scan_blob_counts.comp.
-//
-// divide_by_workgroup_size == 0 gives one workgroup per item; clamp_to bounds
-// the count. quarter_slot, unless 0xFFFFFFFF, also gets a command for 4 items per invocation.
-layout(std430, binding = 0) readonly buffer Count { uint count; };
-layout(std430, binding = 1) writeonly buffer IndirectArgs { uint args[]; };
+// Slot 0 of GpuDetector's m_BlobArgsBuffer takes the raw blob count (select_blobs.comp); of m_IndirectArgsBuffer,
+// slots 1 and 2 take the boundary point count (grouping, extents, scatter). ClampTo bounds the count. The last group
+// may run past it, so consumers check bounds. The sort's arguments are not written here.
+layout(std430, binding = 0) readonly buffer CountBlock { uint Count; };
+layout(std430, binding = 1) writeonly buffer IndirectArgsBlock { uint Args[]; };
 
 layout(push_constant) uniform PushConstants {
-  uint workgroup_size;
-  uint slot;
-  uint divide_by_workgroup_size;
-  uint clamp_to;
-  uint quarter_slot;
-} pc;
+  uint WorkgroupSize;
+  uint Slot;
+  uint DivideByWorkgroupSize;
+  uint ClampTo;
+  uint QuarterSlot;
+} Pc;
 
+// Builds a VkDispatchIndirectCommand in slot Pc.Slot of Args[] from Count, rounded up; DivideByWorkgroupSize 0
+// gives one group per item. QuarterSlot, unless 0xFFFFFFFF, also gets one for 4 items per invocation.
 void main() {
-  uint n = min(count, pc.clamp_to);
-  uint groups = (pc.divide_by_workgroup_size != 0u)
-                    ? ((n + pc.workgroup_size - 1u) / pc.workgroup_size)
+  uint n = min(Count, Pc.ClampTo);
+  uint Groups = (Pc.DivideByWorkgroupSize != 0u)
+                    ? ((n + Pc.WorkgroupSize - 1u) / Pc.WorkgroupSize)
                     : n;
-  args[pc.slot * 3u + 0u] = groups;
-  args[pc.slot * 3u + 1u] = 1u;
-  args[pc.slot * 3u + 2u] = 1u;
-  if (pc.quarter_slot != 0xFFFFFFFFu) {
-    uint per_group = 4u * pc.workgroup_size;
-    args[pc.quarter_slot * 3u + 0u] = (n + per_group - 1u) / per_group;
-    args[pc.quarter_slot * 3u + 1u] = 1u;
-    args[pc.quarter_slot * 3u + 2u] = 1u;
+  Args[Pc.Slot * 3u + 0u] = Groups;
+  Args[Pc.Slot * 3u + 1u] = 1u;
+  Args[Pc.Slot * 3u + 2u] = 1u;
+  if (Pc.QuarterSlot != 0xFFFFFFFFu) {
+    uint PerGroup = 4u * Pc.WorkgroupSize;
+    Args[Pc.QuarterSlot * 3u + 0u] = (n + PerGroup - 1u) / PerGroup;
+    Args[Pc.QuarterSlot * 3u + 1u] = 1u;
+    Args[Pc.QuarterSlot * 3u + 2u] = 1u;
   }
 }

@@ -9,44 +9,54 @@
 
 layout(local_size_x = 64) in;
 
-struct QuadIn { vec2 p[4]; float reversed; float pad; };
-struct SideOut { vec4 line; float used, touching, width_sum, width_n; };  // the line's point is relative to the quad's centre
-struct QuadOut { vec2 p[4]; float delta, ok, shrink, pad; };
+struct QuadIn { vec2 p[4]; float Reversed; float Pad; };
+struct SideOut { vec4 Line; float Used, Touching, WidthSum, WidthN; };  // the line's point is relative to the quad's centre
+struct QuadOut { vec2 p[4]; float Delta, ok, Shrink, Pad; };
 
-layout(std430, binding = 0) readonly buffer Quads { QuadIn quads[]; };
-layout(std430, binding = 1) buffer Sides { SideOut sides[]; };
-layout(std430, binding = 2) writeonly buffer Out { QuadOut results[]; };
+layout(std430, binding = 0) readonly buffer QuadsBlock { QuadIn Quads[]; };
+layout(std430, binding = 1) buffer SidesBlock { SideOut Sides[]; };
+layout(std430, binding = 2) writeonly buffer OutBlock { QuadOut Results[]; };
 #ifndef FRAME_BUFFER
-layout(binding = 3) uniform sampler2D frame;  // unnormalised coordinates, linear filter
+layout(binding = 3) uniform sampler2D g_Frame;  // unnormalised coordinates, linear filter
 #else
-layout(std430, binding = 3) readonly buffer Frame { uint8_t frame[]; };
+layout(std430, binding = 3) readonly buffer FrameBlock { uint8_t Frame[]; };
 #endif
-layout(push_constant) uniform Pc { int width, height, decimation, cells, base; };  // base: the first quad
+layout(push_constant) uniform Pc { int Width, Height, Decimation, Cells, Base; };  // base: the first quad
 
 #ifndef FRAME_BUFFER
-int Pixel(ivec2 p) { return int(texelFetch(frame, p, 0).r * 255.0 + 0.5); }
+// Reads one grey level of the frame, 0 to 255.
+// p: the pixel.
+int Pixel(ivec2 p) { return int(texelFetch(g_Frame, p, 0).r * 255.0 + 0.5); }
 #else
-int Pixel(ivec2 p) { return int(frame[p.y * width + p.x]); }
+int Pixel(ivec2 p) { return int(Frame[p.y * Width + p.x]); }
 #endif
 
+// Samples the frame with bilinear interpolation. Returns false outside it.
+// at: the position, with pixel centres at halves.
+// v: receives the grey level.
 bool Sample(vec2 at, out float v) {
   const vec2 q = at - 0.5, f = floor(q);
   const ivec2 i = ivec2(f);
   v = 0;
-  if (any(lessThan(i, ivec2(0))) || i.x >= width - 1 || i.y >= height - 1) return false;
+  if (any(lessThan(i, ivec2(0))) || i.x >= Width - 1 || i.y >= Height - 1) return false;
 #ifndef FRAME_BUFFER
-  v = textureLod(frame, at, 0.0).r * 255.0;
+  v = textureLod(g_Frame, at, 0.0).r * 255.0;
 #else
   const vec2 w = q - f;
-  const int o = i.y * width + i.x;
-  const vec4 t = vec4(int(frame[o]), int(frame[o + 1]), int(frame[o + width]), int(frame[o + width + 1]));
+  const int o = i.y * Width + i.x;
+  const vec4 t = vec4(int(Frame[o]), int(Frame[o + 1]), int(Frame[o + Width]), int(Frame[o + Width + 1]));
   const vec2 r = mix(t.xz, t.yw, w.x);
   v = mix(r.x, r.y, w.y);
 #endif
   return true;
 }
 
+// Gives the centre of a quad, the mean of its corners.
+// q: the quad.
 vec2 Centre(QuadIn q) { return 0.25 * (q.p[0] + q.p[1] + q.p[2] + q.p[3]); }
+
+// Gives the mean length of a quad's sides in pixels.
+// q: the quad.
 float MeanSide(QuadIn q) {
   return 0.25 * (distance(q.p[0], q.p[1]) + distance(q.p[1], q.p[2]) + distance(q.p[2], q.p[3]) + distance(q.p[3], q.p[0]));
 }

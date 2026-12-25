@@ -1,11 +1,16 @@
 #version 450
-// DecimatedImage and Thresholded as uint per pixel; threshold_u8.comp is the uint8_t variant.
+// Decimated[] and Thresholded[] as uint per pixel; threshold_u8.comp is the uint8_t variant.
 // The shader is in threshold_body.glsl.
 #extension GL_GOOGLE_include_directive : require
 
-layout(std430, binding = 0) readonly buffer DecimatedImage { uint decimated[]; };
-layout(std430, binding = 2) writeonly buffer Thresholded { uint thresholded[]; };
-#define DECIMATED_AT(i) (decimated[(i)])
-#define STORE_THRESHOLDED(i, v) (thresholded[(i)] = (v))
+layout(std430, binding = 0) readonly buffer DecimatedImageBlock { uint Decimated[]; };
+layout(std430, binding = 2) writeonly buffer ThresholdedBlock { uint Thresholded[]; };
+// Reads one pixel of the decimated image.
+// i: the pixel's index.
+#define DECIMATED_AT(i) (Decimated[(i)])
+// Writes one pixel of the thresholded image.
+// i: the pixel's index.
+// v: 0, 127 or 255.
+#define STORE_THRESHOLDED(i, v) (Thresholded[(i)] = (v))
 
 #include "threshold_body.glsl"

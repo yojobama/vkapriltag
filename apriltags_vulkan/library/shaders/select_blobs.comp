@@ -1,26 +1,22 @@
 #version 450
-// Filters raw blob extents down to tag-quad candidates by size, bounding box and border polarity
-// (mirrors SelectBlobs). Survivors are compacted into selected[], capped at max_blobs; remap[]
-// maps each raw blob index to its selected index, or 0xFFFFFFFF if rejected. Folds
-// the extents reduction's private accumulator copies into each blob's extents first.
+// Filters raw blob extents down to tag-quad candidates (mirrors SelectBlobs).
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 
 layout(local_size_x_id = 0, local_size_x = 256) in;
 
-layout(std430, binding = 0) readonly buffer Extents { MinMaxExtentsGpu extents[]; };
-layout(std430, binding = 1) writeonly buffer Selected { MinMaxExtentsGpu selected[]; };
-layout(std430, binding = 2) buffer Counter { uint counter; };
-layout(std430, binding = 3) writeonly buffer Remap { uint remap[]; };
+layout(std430, binding = 0) readonly buffer ExtentsBlock { MinMaxExtentsGpu Extents[]; };
+layout(std430, binding = 1) writeonly buffer SelectedBlock { MinMaxExtentsGpu Selected[]; };
+layout(std430, binding = 2) buffer CounterBlock { uint Counter; };
+layout(std430, binding = 3) writeonly buffer RemapBlock { uint Remap[]; };
 // The number of raw blob ids hash_group.comp assigned; only those have initialised extents.
-layout(std430, binding = 4) readonly buffer RawBlobCounter { uint raw_blob_count; };
-// Non-zero: each selected blob also takes its place in the point buffer (an atomic running total)
-// and raises the sort's group count, in place of scan_blob_counts.comp. Bindings 5 to 7 are unused
-// otherwise.
+layout(std430, binding = 4) readonly buffer RawBlobCounterBlock { uint RawBlobCount; };
+// Non-zero: each selected blob also takes its place in the point buffer and raises the sort's group count,
+// in place of scan_blob_counts.comp. Bindings 5 to 7 are unused otherwise.
 layout(constant_id = 3) const uint kAtomicOffsets = 0u;
-layout(std430, binding = 5) writeonly buffer BlobPointOffsets { uint blob_point_offsets[]; };
-layout(std430, binding = 6) buffer PointsTotal { uint points_total; };
-layout(std430, binding = 7) buffer BlobArgs { uint blob_args[]; };
+layout(std430, binding = 5) writeonly buffer BlobPointOffsetsBlock { uint BlobPointOffsets[]; };
+layout(std430, binding = 6) buffer PointsTotalBlock { uint PointsTotal; };
+layout(std430, binding = 7) buffer BlobArgsBlock { uint BlobArgs[]; };
 // The sort's constants (sort_points_local_body.glsl) and its workgroup size.
 layout(constant_id = 4) const uint kLocalCap = 1024;
 // Largest blob listed; 0 lists none.
@@ -30,128 +26,133 @@ layout(constant_id = 6) const uint kSortThreads = 256;
 layout(constant_id = 7) const uint kOutlineTest = 0;
 #include "sort_runs.glsl"
 // As in sort_points_local_body.glsl; written with kAtomicOffsets.
-layout(std430, binding = 8) buffer LargeBlobs {
-  uint large_args[8];
-  LargeBlob large_blobs[];
+layout(std430, binding = 8) buffer LargeBlobsBlock {
+  uint LargeArgs[8];
+  LargeBlob LargeBlobs[];
 };
 
 layout(push_constant) uniform PushConstants {
-  uint max_raw_blobs;
-  uint max_blobs;
-  uint tag_width;
-  uint min_cluster_pixels;
-  uint max_cluster_pixels;
-  uint reversed_border; // bool as uint
-  uint normal_border;   // bool as uint
-  // Non-zero when extents[] came from reduce_extents_hash_atomic64_x4.comp, which stores
-  // gx_sum/gy_sum as (true sum + count).
-  uint gx_gy_biased;
+  uint MaxRawBlobs;
+  uint MaxBlobs;
+  uint TagWidth;
+  uint MinClusterPixels;
+  uint MaxClusterPixels;
+  uint ReversedBorder; // bool as uint
+  uint NormalBorder;   // bool as uint
+  // Non-zero when Extents[] came from reduce_extents_hash_atomic64_x4.comp, which stores
+  // GxSum/GySum as (true sum + count).
+  uint GxGyBiased;
   // Geometric prefilters; 0 disables each. See DetectorConfig::aspect_max/fill_min/fill_max.
-  float aspect_max;
-  float fill_min;
-  float fill_max;
-} pc;
+  float AspectMax;
+  float FillMin;
+  float FillMax;
+} Pc;
 
-// Border polarity test (MinMaxExtents::dot() < 0) without float64: tests the sign of
-//   2*dot = sum2 - 0.10236 * gx_sum + 0.057162 * gy_sum
-// with sum2 in int32 and the sub-pixel correction in fp32.
-bool hasReversedBorder(MinMaxExtentsGpu e) {
-  int sum2 = e.pxgx_plus_pygy_sum * 2 -
-             (e.min_x + e.max_x) * e.gx_sum -
-             (e.min_y + e.max_y) * e.gy_sum;
-  float two_dot = float(sum2) - 0.10236 * float(e.gx_sum) + 0.057162 * float(e.gy_sum);
-  return two_dot < 0.0;
+// Tests the border polarity (MinMaxExtents::dot() < 0) without float64, from the sign of
+// 2*dot = sum2 - 0.10236 * GxSum + 0.057162 * GySum, with sum2 in int32 and the correction in fp32.
+// e: the blob's extents.
+bool HasReversedBorder(MinMaxExtentsGpu e) {
+  int Sum2 = e.PxgxPlusPygySum * 2 -
+             (e.MinX + e.MaxX) * e.GxSum -
+             (e.MinY + e.MaxY) * e.GySum;
+  float TwoDot = float(Sum2) - 0.10236 * float(e.GxSum) + 0.057162 * float(e.GySum);
+  return TwoDot < 0.0;
 }
 
-// Whether the sums of a blob with a w by h bounding box can belong to a mostly complete outline.
+// Tells whether the sums of a blob with a w by h bounding box can belong to a mostly complete outline.
+// e: the blob's extents.
+// w: the box's width.
+// h: the box's height.
 bool OutlineTest(MinMaxExtentsGpu e, float w, float h) {
-  const float n = float(e.count);
+  const float n = float(e.Count);
   if (n < 1.2 * (w + h)) return false;
   // Gradients cancel around a closed outline: the net gradient per point is near 0.
-  const vec2 g = vec2(float(e.gx_sum), float(e.gy_sum));
+  const vec2 g = vec2(float(e.GxSum), float(e.GySum));
   if (dot(g, g) > 0.49 * n * n) return false;
   // The mean distance along the gradient from the box centre is at most w*h/(w+h) for a whole outline.
-  const int sum2 = e.pxgx_plus_pygy_sum * 2 - (e.min_x + e.max_x) * e.gx_sum - (e.min_y + e.max_y) * e.gy_sum;
-  return abs(float(sum2)) * (w + h) <= 2.4 * n * w * h;
+  const int Sum2 = e.PxgxPlusPygySum * 2 - (e.MinX + e.MaxX) * e.GxSum - (e.MinY + e.MaxY) * e.GySum;
+  return abs(float(Sum2)) * (w + h) <= 2.4 * n * w * h;
 }
 
-// Filters raw blob i.
+// Folds one raw blob's extents copies and, if it passes the filters, appends it to Selected[] and maps it
+// in Remap[]; otherwise Remap[] holds 0xFFFFFFFF.
+// i: the raw blob's index.
 void SelectBlob(uint i) {
-  remap[i] = 0xFFFFFFFFu;
+  Remap[i] = 0xFFFFFFFFu;
 
-  MinMaxExtentsGpu e = extents[i];
+  MinMaxExtentsGpu e = Extents[i];
   if (i < kPrivateExtentsBlobs) {
     for (uint c = 1u; c < kExtentsCopies; ++c) {
-      MinMaxExtentsGpu o = extents[ExtentsSlot(i, c, pc.max_raw_blobs)];
-      e.min_x = min(e.min_x, o.min_x);
-      e.min_y = min(e.min_y, o.min_y);
-      e.max_x = max(e.max_x, o.max_x);
-      e.max_y = max(e.max_y, o.max_y);
-      e.count += o.count;
-      e.gx_sum += o.gx_sum;
-      e.gy_sum += o.gy_sum;
-      e.pxgx_plus_pygy_sum += o.pxgx_plus_pygy_sum;
+      MinMaxExtentsGpu o = Extents[ExtentsSlot(i, c, Pc.MaxRawBlobs)];
+      e.MinX = min(e.MinX, o.MinX);
+      e.MinY = min(e.MinY, o.MinY);
+      e.MaxX = max(e.MaxX, o.MaxX);
+      e.MaxY = max(e.MaxY, o.MaxY);
+      e.Count += o.Count;
+      e.GxSum += o.GxSum;
+      e.GySum += o.GySum;
+      e.PxgxPlusPygySum += o.PxgxPlusPygySum;
     }
   }
   // Removes the per-point +1 bias.
-  if (pc.gx_gy_biased != 0u) {
-    e.gx_sum -= int(e.count);
-    e.gy_sum -= int(e.count);
+  if (Pc.GxGyBiased != 0u) {
+    e.GxSum -= int(e.Count);
+    e.GySum -= int(e.Count);
   }
-  if (e.count < pc.min_cluster_pixels) return;
-  if (e.count > pc.max_cluster_pixels) return;
+  if (e.Count < Pc.MinClusterPixels) return;
+  if (e.Count > Pc.MaxClusterPixels) return;
 
   // Rejects degenerate bounding boxes, then applies the optional aspect and fill filters.
-  uint bbox_w = uint(e.max_x - e.min_x);
-  uint bbox_h = uint(e.max_y - e.min_y);
-  if (bbox_w == 0u || bbox_h == 0u) return;
+  uint BboxW = uint(e.MaxX - e.MinX);
+  uint BboxH = uint(e.MaxY - e.MinY);
+  if (BboxW == 0u || BboxH == 0u) return;
 
-  if (pc.aspect_max > 0.0) {
-    float long_side = float(max(bbox_w, bbox_h));
-    float short_side = float(min(bbox_w, bbox_h));
-    if (long_side > short_side * pc.aspect_max) return;
+  if (Pc.AspectMax > 0.0) {
+    float LongSide = float(max(BboxW, BboxH));
+    float ShortSide = float(min(BboxW, BboxH));
+    if (LongSide > ShortSide * Pc.AspectMax) return;
   }
 
-  if (pc.fill_min > 0.0 || pc.fill_max > 0.0) {
-    float perimeter = 2.0 * float(bbox_w + bbox_h);
-    float fill = float(e.count) / perimeter;
-    if (pc.fill_min > 0.0 && fill < pc.fill_min) return;
-    if (pc.fill_max > 0.0 && fill > pc.fill_max) return;
+  if (Pc.FillMin > 0.0 || Pc.FillMax > 0.0) {
+    float Perimeter = 2.0 * float(BboxW + BboxH);
+    float Fill = float(e.Count) / Perimeter;
+    if (Pc.FillMin > 0.0 && Fill < Pc.FillMin) return;
+    if (Pc.FillMax > 0.0 && Fill > Pc.FillMax) return;
   }
 
-  bool quad_reversed_border = hasReversedBorder(e);
-  if (pc.reversed_border == 0u && quad_reversed_border) return;
-  if (pc.normal_border == 0u && !quad_reversed_border) return;
+  bool QuadReversedBorder = HasReversedBorder(e);
+  if (Pc.ReversedBorder == 0u && QuadReversedBorder) return;
+  if (Pc.NormalBorder == 0u && !QuadReversedBorder) return;
 
-  if (kOutlineTest != 0u && !OutlineTest(e, float(bbox_w), float(bbox_h))) return;
+  if (kOutlineTest != 0u && !OutlineTest(e, float(BboxW), float(BboxH))) return;
 
-  uint pos = atomicAdd(counter, 1u);
-  if (pos >= pc.max_blobs) return;
+  uint Pos = atomicAdd(Counter, 1u);
+  if (Pos >= Pc.MaxBlobs) return;
 
-  selected[pos] = e;
-  remap[i] = pos;
+  Selected[Pos] = e;
+  Remap[i] = Pos;
   if (kAtomicOffsets != 0u) {
-    blob_point_offsets[pos] = atomicAdd(points_total, e.count) + e.count;
+    BlobPointOffsets[Pos] = atomicAdd(PointsTotal, e.Count) + e.Count;
     // The sort's arguments, slot 1: one workgroup per selected blob.
-    atomicMax(blob_args[3], pos + 1u);
-    if (e.count > kLocalCap && e.count <= kLargeCap) {
+    atomicMax(BlobArgs[3], Pos + 1u);
+    if (e.Count > kLocalCap && e.Count <= kLargeCap) {
       LargeBlob l;
-      l.blob = pos;
-      l.first_run_group = atomicAdd(large_args[0], (e.count + kLocalCap - 1u) / kLocalCap);
-      l.first_merge_group = atomicAdd(large_args[3], (e.count + kSortThreads - 1u) / kSortThreads);
-      large_blobs[atomicAdd(large_args[6], 1u)] = l;
-      large_args[1] = 1u;
-      large_args[2] = 1u;
-      large_args[4] = 1u;
-      large_args[5] = 1u;
+      l.Blob = Pos;
+      l.FirstRunGroup = atomicAdd(LargeArgs[0], (e.Count + kLocalCap - 1u) / kLocalCap);
+      l.FirstMergeGroup = atomicAdd(LargeArgs[3], (e.Count + kSortThreads - 1u) / kSortThreads);
+      LargeBlobs[atomicAdd(LargeArgs[6], 1u)] = l;
+      LargeArgs[1] = 1u;
+      LargeArgs[2] = 1u;
+      LargeArgs[4] = 1u;
+      LargeArgs[5] = 1u;
     }
   }
 }
 
-// A grid-stride loop, so an indirect dispatch sized for the count and a direct dispatch of fewer
-// workgroups cover the same blobs.
+// Selects tag-quad candidates by size, bounding box and border polarity, into Selected[] (at most MaxBlobs)
+// and Remap[]. A grid-stride loop, so indirect and smaller direct dispatches cover the same blobs.
 void main() {
-  const uint n = min(raw_blob_count, pc.max_raw_blobs);
-  const uint stride = gl_NumWorkGroups.x * gl_WorkGroupSize.x;
-  for (uint i = gl_GlobalInvocationID.x; i < n; i += stride) SelectBlob(i);
+  const uint n = min(RawBlobCount, Pc.MaxRawBlobs);
+  const uint Stride = gl_NumWorkGroups.x * gl_WorkGroupSize.x;
+  for (uint i = gl_GlobalInvocationID.x; i < n; i += Stride) SelectBlob(i);
 }

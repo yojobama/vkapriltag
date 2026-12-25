@@ -2,7 +2,6 @@
 
 #include <cstdint>
 #include <memory>
-#include <string>
 #include <vector>
 
 #include "vkapriltag/Detection.h"
@@ -12,24 +11,18 @@
 #include "vkapriltag/common/WorkerPool.h"
 #include "vkapriltag/gpu/GpuDetector.h"
 
-namespace apriltag_vulkan {
+namespace vkat {
 
 class GpuPolisher;
 
-// Decodes CPU-computed quad candidates (DetectedQuad from QuadDecode) into tags (a port of the `apriltag`
-// library's quad_decode_index and reconcile_detections, see OwnDecode): id, hamming distance, decision margin,
-// centre and homography-refined corners. If `refine_edges` is set, each quad is refined
-// (see RefineEdgesMethod) before decoding. Stops at 2D detection; pose is not computed here.
-// Quads are decoded in parallel over a WorkerPool and merged in quad order, so the output does
-// not depend on thread count.
 // The family's codes bucketed by each of four disjoint bit blocks: a code within three bits of a word
 // equals it exactly in at least one block, so only those buckets need checking.
 struct ThirdBitIndex {
-  const Family *family = nullptr;
-  int shift[4] = {};
-  int bits[4] = {};
-  std::vector<uint32_t> start[4];  // bucket b of block k holds ids[k][start[k][b] .. start[k][b + 1])
-  std::vector<uint32_t> ids[4];
+  const Family *pFamily = nullptr;
+  int Shift[4] = {};
+  int Bits[4] = {};
+  std::vector<uint32_t> Start[4];  // bucket b of block k holds Ids[k][Start[k][b] .. Start[k][b + 1])
+  std::vector<uint32_t> Ids[4];
 };
 
 struct DecodeEnv;
@@ -39,147 +32,141 @@ class Decoder;
 
 // What the decode reads from the detector's settings.
 struct TagDecoderConfig {
-  std::vector<const Family *> families;  // not owned; they must outlive the decoder. At most 8.
-  bool refine_edges = true;  // refine each quad's corners before decoding
-  double decode_sharpening = 0.25;  // weight of the sharpening kernel on the cell values
+  std::vector<const Family *> pFamilies;  // not owned; they must outlive the decoder. At most 8.
+  bool RefineQuadEdges = true;  // refine each quad's corners before decoding
+  double DecodeSharpening = 0.25;  // weight of the sharpening kernel on the cell values
 };
 
+// Decodes CPU-computed quad candidates (DetectedQuad from QuadDecode) into tags (a port of the `apriltag`
+// library's quad_decode_index and reconcile_detections, see OwnDecode): id, hamming distance, decision margin,
+// centre and homography-refined corners. If `RefineQuadEdges` is set, each quad is refined
+// (see RefineEdges) before decoding. Stops at 2D detection; pose is not computed here.
+// Quads are decoded in parallel over a WorkerPool and merged in quad order, so the output does
+// not depend on thread count.
 class TagDecoder {
  public:
-  // `config` is copied; its families must be supported (width at most 32 cells, at most 63 bits,
-  // max_hamming 0 to 3), else Decode() throws std::invalid_argument.
-  // `decimation` must match DetectorConfig::decimation (it sets the edge refinement's search radius).
-  // `cpu_threads` is the total parallelism (0 = hardware_concurrency, or APRILTAG_CPU_THREADS).
-  // `refine_method` may be overridden by APRILTAG_VK_REFINE; used only if `config.refine_edges` is set.
-  // Margin gate in grey levels (0 = off); APRILTAG_VK_PROBE_MARGIN overrides it.
-  // `small_tag_rescue` is DetectorConfig::small_tag_rescue; APRILTAG_VK_SMALL_RESCUE overrides it.
-  // `pool`, if given, is used instead of a pool of its own (`cpu_threads` and `pool_options` are then
-  // ignored); share it only with stages that run one after another with this decoder.
-  explicit TagDecoder(const TagDecoderConfig &config, uint32_t decimation = 1, uint32_t cpu_threads = 0,
-                      RefineEdgesMethod refine_method = RefineEdgesMethod::kProfile,
-                      float probe_margin = 0.0f, const WorkerPoolOptions &pool_options = WorkerPoolOptions(),
-                      bool background_thread = false, bool small_tag_rescue = false,
-                      std::shared_ptr<WorkerPool> pool = nullptr);
+  // Makes a decoder. The families in Config must be supported (width at most 32 cells, at most 63 bits, MaxHamming 0 to
+  // 3), else Decode() throws std::invalid_argument.
+  // Config: families and settings; it is copied.
+  // Decimation: must match DetectorConfig::Decimation (it sets the edge refinement's search radius).
+  // CpuThreads: total parallelism (0 = hardware_concurrency).
+  // ProbeMargin: the margin gate in grey levels (0 = off): a quad whose unrefined decision margin is below it, or whose
+  // border polarity is wrong, is dropped before refinement. It applies only with one family and edge refinement on.
+  // PoolOptions: options of the decoder's own worker pool.
+  // BackgroundThread: the decoder is used from a background thread, so its pool does not pin threads.
+  // SmallTagRescue: DetectorConfig::SmallTagRescue.
+  // pPool: used instead of a pool of its own (CpuThreads and PoolOptions are then ignored); share it only with stages
+  // that run one after another with this decoder. Null makes one.
+  explicit TagDecoder(const TagDecoderConfig &Config, uint32_t Decimation = 1, uint32_t CpuThreads = 0,
+                      float ProbeMargin = 0.0f, const WorkerPoolOptions &PoolOptions = WorkerPoolOptions(),
+                      bool BackgroundThread = false, bool SmallTagRescue = false,
+                      std::shared_ptr<WorkerPool> pPool = nullptr);
+
+  // Frees the decoder and the detections it returned.
   ~TagDecoder();
 
   TagDecoder(const TagDecoder &) = delete;
   TagDecoder &operator=(const TagDecoder &) = delete;
 
-  // Decodes `quads` against the full-resolution grayscale frame. `reversed_border` must match the border
-  // polarity of the family (one polarity per run). Returns detections owned by this TagDecoder, valid
-  // until the next Decode() or destruction. The pointer overload takes a tightly packed frame.
-  const DetectionList &Decode(const std::vector<DetectedQuad> &quads, const Image &image, bool reversed_border);
-  const DetectionList &Decode(const std::vector<DetectedQuad> &quads, const uint8_t *gray_frame, uint32_t width,
-                              uint32_t height, bool reversed_border);
+  // Decodes quads against the full-resolution greyscale frame. Returns detections owned by this TagDecoder, valid until
+  // the next Decode() or destruction. Throws std::invalid_argument for an unsupported family.
+  // Quads: the candidates.
+  // GreyImage: the frame.
+  // ReversedBorder: must match the border polarity of the family (one polarity per run).
+  const DetectionList &Decode(const std::vector<DetectedQuad> &Quads, const Image &GreyImage, bool ReversedBorder);
+
+  // The same for a tightly packed frame.
+  // Quads: the candidates.
+  // pGreyFrame: Width * Height greyscale bytes.
+  // Width: in pixels.
+  // Height: in pixels.
+  // ReversedBorder: the family's border polarity.
+  const DetectionList &Decode(const std::vector<DetectedQuad> &Quads, const uint8_t *pGreyFrame, uint32_t Width,
+                              uint32_t Height, bool ReversedBorder);
 
   // Timings of the last Decode(), filled only while profiling is enabled; CPU times are summed
   // over threads.
   struct Stats {
-    uint32_t quads = 0;    // candidates received
-    uint32_t decoded = 0;  // candidates that produced a detection (before reconcile_detections)
-    double wall_ms = 0.0;  // Decode() start to return, including the merge and reconcile
-    double probe_ms = 0.0;  // unrefined sampling before refinement
-    // Refinement time, split by whether the quad went on to decode.
-    double refine_ms_decoded = 0.0;
-    double refine_ms_rejected = 0.0;
-    double decode_ms = 0.0;      // final quad_decode_index
-    double busy_ms_max = 0.0;    // busiest thread; with busy_ms_mean, the load imbalance
-    double busy_ms_mean = 0.0;   // over the threads that did any work
-    double cpu_ms() const {
-      return probe_ms + refine_ms_decoded + refine_ms_rejected + decode_ms;
+    uint32_t Quads = 0;    // candidates received
+    uint32_t Decoded = 0;  // candidates that produced a detection (before reconcile_detections)
+    double WallMs = 0.0;   // Decode() start to return, including the merge and reconcile
+    double ProbeMs = 0.0;  // unrefined sampling before refinement
+    // Refinement time, split by whether the quad went on to decode. With polish on, it also holds the time of the
+    // decode steps and the polish.
+    double RefineMsDecoded = 0.0;
+    double RefineMsRejected = 0.0;
+    double DecodeMs = 0.0;    // decode and the recoveries after it
+    double BusyMsMax = 0.0;   // busiest thread; with BusyMsMean, the load imbalance
+    double BusyMsMean = 0.0;  // over the threads that did any work
+
+    // Returns the time of the decode steps in milliseconds, summed over threads.
+    double GetCpuMs() const {
+      return ProbeMs + RefineMsDecoded + RefineMsRejected + DecodeMs;
     }
   };
-  const Stats &last_stats() const { return last_stats_; }
+
+  // Returns the timings of the last profiled Decode(); the reference lasts as long as the decoder.
+  const Stats &GetLastStats() const { return m_LastStats; }
 
   // Refines the candidates of crowded frames on the GPU as well. The frame passed to Decode() must be the one its
   // GpuDetector (SetRefiner) was last given; any other frame is refined on the CPU alone.
-  void SetGpuRefiner(std::shared_ptr<GpuRefiner> refiner) { refiner_ = std::move(refiner); }
+  // pRefiner: the refiner; null turns it off.
+  void SetGpuRefiner(std::shared_ptr<GpuRefiner> pRefiner) { m_pRefiner = std::move(pRefiner); }
 
   // Polishes the tags of frames with many of them on the GPU.
-  void SetGpuPolisher(std::shared_ptr<GpuPolisher> polisher) { polisher_ = std::move(polisher); }
+  // pPolisher: the polisher; null turns it off.
+  void SetGpuPolisher(std::shared_ptr<GpuPolisher> pPolisher) { m_pPolisher = std::move(pPolisher); }
 
-  // Whole-tag photometric polish of decoded tags (off by default; APRILTAG_VK_POLISH=1 turns it on).
-  void SetPolish(bool on) { polish_ = on; }
-  bool polish() const { return polish_; }
+  // Turns the whole-tag photometric polish of decoded tags on or off (off by default).
+  // on: whether to polish.
+  void SetPolish(bool on) { m_Polish = on; }
 
-  // Margin gate (off by default): quads whose unrefined decision margin is below this, or whose
-  // border polarity is wrong, skip refinement. APRILTAG_VK_PROBE_MARGIN overrides it.
-  void SetProbeMargin(float grey_levels) { probe_margin_ = grey_levels; }
-  float probe_margin() const { return probe_margin_; }
-
-  // With APRILTAG_VK_PROBE_STATS=1, histograms each unrefined quad's Hamming distance to the nearest
-  // code by outcome (bins 0-14, 15 = farther, 16 = rejected before the lookup).
-  struct ProbeHistogram {
-    uint64_t decoded[17] = {};
-    uint64_t rejected[17] = {};
-  };
-  const ProbeHistogram &probe_histogram() const { return probe_hist_; }
+  // Returns whether decoded tags are polished.
+  bool IsPolish() const { return m_Polish; }
 
  private:
-  // Runs the decode steps on quads[i] on thread `slot`; the detections go to per_quad_[i].
-  void ProcessCandidate(const DecodeEnv &env, const DetectedQuad &q, size_t i, unsigned slot);
-  // The per-frame inputs and switches of a Decode() call; builds the third-bit index if it is stale.
-  DecodeEnv MakeEnv(const Image *im, bool reversed_border, bool timing);
-  // Folds the per-thread probe histograms and rows into probe_hist_ and rows_.
-  void MergeSlotRecords();
-  // Sums the per-thread accumulators; wall_ms is left for the caller.
+  // Runs the decode steps on one quad; the detections go to m_PerQuad[i].
+  // Env: the frame's inputs and switches.
+  // q: the quad.
+  // i: its index in the frame's quads.
+  // Slot: the thread it runs on.
+  void ProcessCandidate(const DecodeEnv &Env, const DetectedQuad &q, size_t i, unsigned Slot);
+
+  // Returns the per-frame inputs and switches of a Decode() call, building the third-bit index if it is stale. Throws
+  // std::invalid_argument for an unsupported family.
+  // pImage: the frame.
+  // ReversedBorder: the border polarity.
+  // Timing: whether to time the steps.
+  DecodeEnv MakeEnv(const Image *pImage, bool ReversedBorder, bool Timing);
+
+  // Returns the sums of the per-thread accumulators; WallMs is left for the caller.
   Stats SumSlotStats() const;
 
-  TagDecoderConfig config_;
-  std::shared_ptr<WorkerPool> pool_;
-  std::shared_ptr<GpuRefiner> refiner_;
-  std::shared_ptr<GpuPolisher> polisher_;
-  RefineEdgesMethod refine_method_;
-  int decimation_;
-  // APRILTAG_VK_GREY_MARGIN=0 turns off: retry a quad that did not decode as its inner square.
-  bool grey_margin_ = true;
-  // APRILTAG_VK_SMALL_RESCUE=1 turns on: refit boxes and small undecoded quads from the full-resolution image.
-  bool small_rescue_ = false;
-  // APRILTAG_VK_POLISH=1 turns on: refit each decoded tag's homography to every cell edge of its code.
-  bool polish_ = false;
-  // APRILTAG_VK_SIDE_ONE_OUT=0 turns off: refit a side whose border cells read white, one cell further in.
-  bool side_one_out_ = true;
-  // APRILTAG_VK_THIRD_BIT=0 turns off: accept a third corrected bit when the three wrong cells touch.
-  bool third_bit_ = true;
-  ThirdBitIndex third_index_;
-  // APRILTAG_VK_FAMILY_LIMITS=0 turns off: reject detections that needed more corrected bits than their
-  // family's codes can bear.
-  bool family_limits_ = true;
-  // APRILTAG_VK_BORDER_PRECHECK=0 turns off: reject a quad whose border cells are not mostly dark before refining.
-  bool border_precheck_ = true;
-  // APRILTAG_VK_DARK_REJECT=0 turns off: reject a quad whose payload has fewer white cells than any code.
-  bool dark_reject_ = true;
-  // APRILTAG_VK_EARLY_REJECT=0 turns off: with grey margin on, the two checks above skip the quad.
-  // On: they reject it only if its inner W cells fail them too.
-  bool early_reject_ = true;
-  std::unique_ptr<own::Decoder> own_decoder_;
-  DetectionList detections_;
+  TagDecoderConfig m_Config;
+  std::shared_ptr<WorkerPool> m_pPool;
+  std::shared_ptr<GpuRefiner> m_pRefiner;
+  std::shared_ptr<GpuPolisher> m_pPolisher;
+  int m_Decimation;
+  // Refit boxes and small undecoded quads from the full-resolution image.
+  bool m_SmallRescue = false;
+  // Refit each decoded tag's homography to every cell edge of its code.
+  bool m_Polish = false;
+  ThirdBitIndex m_ThirdIndex;
+  std::unique_ptr<own::Decoder> m_pOwnDecoder;
+  DetectionList m_Detections;
   // One scratch list per candidate quad; grown, never shrunk, and cleared when reused.
-  std::vector<DetectionList> per_quad_;
+  std::vector<DetectionList> m_PerQuad;
   // Per-thread scratch for the unrefined decodes before refinement.
-  std::vector<DetectionList> probe_;
+  std::vector<DetectionList> m_Probe;
 
   // One cache line per thread so the per-quad accumulators do not false-share.
   struct alignas(64) SlotStats {
-    double probe_ms, refine_ms_decoded, refine_ms_rejected, decode_ms, busy_ms;
-    uint32_t quads, decoded;
+    double ProbeMs, RefineMsDecoded, RefineMsRejected, DecodeMs, BusyMs;
+    uint32_t Quads, Decoded;
   };
-  std::vector<SlotStats> slot_stats_;
-  bool collect_probe_ = false;
-  float probe_margin_ = 0.0f;
-  std::vector<ProbeHistogram> slot_probe_;  // per thread, merged into probe_hist_ per Decode()
-  ProbeHistogram probe_hist_;
-  // One row per quad, written to APRILTAG_VK_PROBE_CSV at destruction.
-  struct ProbeRow {
-    int distance;
-    float margin;
-    float perimeter;
-    bool decoded;
-  };
-  std::vector<std::vector<ProbeRow>> slot_rows_;
-  std::vector<ProbeRow> rows_;
-  std::string probe_csv_;
-  Stats last_stats_;
+  std::vector<SlotStats> m_SlotStats;
+  float m_ProbeMargin = 0.0f;
+  Stats m_LastStats;
 };
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

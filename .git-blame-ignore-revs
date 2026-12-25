@@ -1,0 +1,8 @@
+# Commits that only renamed or respelled. GitHub's blame view skips them; locally:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# British spelling
+e827d7efdc068d8a0d1b46e7cff1c24aab8fbb55
+# Shader names and comments
+6a3e731f712bf54ffe87a29214752cd9f14ce6b4
+# C++ names, namespace vkat
+379e5f0ce88ab108874f56de78853c51f11cbefc

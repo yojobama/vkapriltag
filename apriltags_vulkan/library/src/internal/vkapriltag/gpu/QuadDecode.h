@@ -10,52 +10,59 @@
 #include "vkapriltag/gpu/QuadFitF32.h"
 #include "vkapriltag/gpu/Types.h"
 
-namespace apriltag_vulkan {
+namespace vkat {
 
 // Reusable per-blob-fit scratch. One instance per
-// WorkerPool slot, indexed by the `slot` ParallelFor passes to each task.
+// WorkerPool slot, indexed by the slot ParallelFor passes to each task.
 struct QuadFitScratch {
   std::vector<int32_t> px, py, pw;
-  std::vector<std::pair<int32_t, int32_t>> hull_points;
-  std::vector<std::pair<int32_t, int32_t>> hull;
-  std::vector<uint32_t> hull_keys;
+  std::vector<std::pair<int32_t, int32_t>> HullPoints;
+  std::vector<std::pair<int32_t, int32_t>> Hull;
+  std::vector<uint32_t> HullKeys;
   quadf32::Scratch f32;
-  quadf32::HullGeom geom;
+  quadf32::HullGeom Geom;
   // The blob (first point index and length) whose points px, py, pw hold; SIZE_MAX when none.
-  size_t unpacked_begin = 0, unpacked_n = SIZE_MAX;
+  size_t UnpackedBegin = 0, UnpackedN = SIZE_MAX;
 };
 
-// A worker pool sized and pinned as QuadDecode(config) would build its own.
-std::shared_ptr<WorkerPool> MakeWorkerPool(const DetectorConfig &config);
+// Returns a worker pool sized and pinned as QuadDecode(Config) would build its own.
+// Config: CpuThreads and CpuBigCores.
+std::shared_ptr<WorkerPool> MakeWorkerPool(const DetectorConfig &Config);
 
 // CPU tail of the detector pipeline: cumulative sums, peak finding and the
 // per-blob quad fit over the GPU's raw line-fit points. Blobs are fitted in
-// parallel on a worker pool; results are returned in blob order.
+// parallel on a worker pool; results are returned in blob order, any small-tag rescue boxes after them.
 class QuadDecode {
  public:
-  // Honours APRILTAG_CPU_THREADS when config.cpu_threads is left at 0. `pool` (see MakeWorkerPool) is
-  // shared with other stages that run one after another with this one; null builds its own.
-  explicit QuadDecode(const DetectorConfig &config, std::shared_ptr<WorkerPool> pool = nullptr);
+  // Builds the decoder; the quadfit setting overrides Config.FitMethod.
+  // Config: the detector's configuration.
+  // pPool: a pool (see MakeWorkerPool) shared with other stages that run one after another with this one; null builds
+  // its own.
+  explicit QuadDecode(const DetectorConfig &Config, std::shared_ptr<WorkerPool> pPool = nullptr);
 
-  // Fits quads to the line-fit points and returns their corners in
-  // full-resolution (un-decimated) pixel coordinates.
-  std::vector<DetectedQuad> Decode(std::span<const RawLineFitPoint> line_fit_points) const;
+  // Fits quads to the line-fit points and returns their corners in full-resolution pixel coordinates, in blob order
+  // with any small-tag rescue boxes last.
+  // LineFitPoints: the GPU's points, grouped by blob with ascending blob index.
+  std::vector<DetectedQuad> Decode(std::span<const RawLineFitPoint> LineFitPoints) const;
 
-  unsigned threads() const { return pool_->threads(); }
+  // Returns the pool's thread count.
+  unsigned GetThreads() const { return m_pPool->GetThreads(); }
 
-  // DP corner-seeding outcomes from the last Decode() (both 0 unless quad_fit_method == kDp).
+  // DP corner-seeding outcomes from the last Decode() (both 0 unless FitMethod == kDp).
   struct DpStats {
-    uint32_t attempts = 0;
-    uint32_t fallbacks = 0;
+    uint32_t Attempts = 0;
+    uint32_t Fallbacks = 0;
   };
-  DpStats last_dp_stats() const { return last_dp_stats_; }
+
+  // Returns the DP corner-seeding outcomes of the last Decode(), both 0 unless FitMethod == kDp.
+  DpStats GetLastDpStats() const { return m_LastDpStats; }
 
  private:
-  DetectorConfig config_;
-  std::shared_ptr<WorkerPool> pool_;
+  DetectorConfig m_Config;
+  std::shared_ptr<WorkerPool> m_pPool;
   // One entry per pool slot.
-  mutable std::vector<QuadFitScratch> scratch_;
-  mutable DpStats last_dp_stats_;
+  mutable std::vector<QuadFitScratch> m_Scratch;
+  mutable DpStats m_LastDpStats;
 };
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

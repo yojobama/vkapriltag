@@ -5,6 +5,7 @@ layout(local_size_x_id = 0, local_size_y_id = 1, local_size_z_id = 2) in;
 layout(std430, binding = 0) buffer Data { uint data[]; };
 layout(push_constant) uniform PushConstants { uint count; } pc;
 
+// Runs a few multiply-add steps on this invocation's element, if it is below pc.count.
 void main() {
   uint i = gl_GlobalInvocationID.x;
   if (i >= pc.count) return;

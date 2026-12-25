@@ -1,11 +1,13 @@
 #include "vkapriltag/Detector.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <exception>
 #include <iterator>
+#include <stdexcept>
 #include <utility>
 
 #include "vkapriltag/FramePipeline.h"
@@ -13,6 +15,7 @@
 #include "vkapriltag/TagDecoder.h"
 #include "vkapriltag/TrackingDetector.h"
 #include "vkapriltag/common/Errors.h"
+#include "vkapriltag/common/Profiler.h"
 #include "vkapriltag/gpu/GpuDetector.h"
 #include "vkapriltag/gpu/GpuPolisher.h"
 #include "vkapriltag/gpu/GpuRefiner.h"
@@ -20,15 +23,19 @@
 #include "vkapriltag/gpu/QuadDecode.h"
 #include "vkapriltag/vk/Context.h"
 
-namespace apriltag_vulkan {
+namespace vkat {
 
 namespace {
 
 using Clock = std::chrono::steady_clock;
 
+// Returns the milliseconds from one time to another.
+// a: the start.
+// b: the end.
 double Ms(Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); }
 
-// Reports every internal failure as an Error.
+// Calls a function and returns its result; every exception it lets out is turned into an Error.
+// f: the function, without arguments.
 template <typename F>
 auto Guard(F &&f) -> decltype(f()) {
   try {
@@ -46,335 +53,370 @@ auto Guard(F &&f) -> decltype(f()) {
   }
 }
 
-[[noreturn]] void Fail(ErrorCode code, const std::string &message) { throw Error(code, message); }
+// Throws an Error.
+// Code: the kind of failure.
+// Message: what went wrong.
+[[noreturn]] void Fail(ErrorCode Code, const std::string &Message) { throw Error(Code, Message); }
 
 }  // namespace
 
 struct Device::Impl {
-  std::unique_ptr<vk::Context> context;
+  std::unique_ptr<vk::Context> pContext;
 };
 
-Device::Device() : impl_(std::make_unique<Impl>()) {}
-Device::~Device() = default;
+// The devices that exist; the last one to go writes the trace.
+static std::atomic<int> g_LiveDevices{0};
 
-std::shared_ptr<Device> Device::Create(const DeviceOptions &options) {
+Device::Device() : m_pImpl(std::make_unique<Impl>()) { ++g_LiveDevices; }
+
+Device::~Device() {
+  m_pImpl.reset();
+  if (--g_LiveDevices == 0 && !prof::EnvTracePath().empty()) prof::WriteTrace(prof::EnvTracePath());
+}
+
+std::shared_ptr<Device> Device::Create(const DeviceOptions &DeviceSettings) {
   return Guard([&] {
+    prof::EnableFromEnv();
     vk::ContextOptions co;
-    co.device_index = options.device_index;
-    co.allow_cpu_device = options.allow_cpu_device;
-    co.expected_streams = std::max(1u, options.expected_streams);
-    co.verbose = options.verbose;
-    std::shared_ptr<Device> device(new Device());
-    device->impl_->context = std::make_unique<vk::Context>(co);
-    return device;
+    co.DeviceIndex = DeviceSettings.DeviceIndex;
+    co.AllowCpuDevice = DeviceSettings.AllowCpuDevice;
+    co.ExpectedStreams = std::max(1u, DeviceSettings.ExpectedStreams);
+    co.Verbose = DeviceSettings.Verbose;
+    std::shared_ptr<Device> pDevice(new Device());
+    pDevice->m_pImpl->pContext = std::make_unique<vk::Context>(co);
+    return pDevice;
   });
 }
 
-std::string Device::Describe() const { return impl_->context->DescribeDevice(); }
+std::string Device::Describe() const { return m_pImpl->pContext->DescribeDevice(); }
 
 struct Detector::Impl {
-  DetectorOptions options;
-  std::shared_ptr<Device> device;
-  std::vector<const Family *> families;
-  DetectorConfig config;
-  std::shared_ptr<WorkerPool> pool;
+  DetectorOptions DetectorSettings;
+  std::shared_ptr<Device> pDevice;
+  std::vector<const Family *> pFamilies;
+  DetectorConfig Config;
+  std::shared_ptr<WorkerPool> pPool;
   // Greyscale copies of frames; declared before the stages, whose destructors may still read them.
-  std::vector<std::vector<uint8_t>> copies;
-  const uint8_t *last_copy = nullptr;
-  std::vector<const uint8_t *> yuyv_frames;  // keys of the imported YUYV frames
-  std::unique_ptr<vk::Lane> lane, lane_second;
-  std::unique_ptr<GpuDetector> gpu, gpu_second;
-  std::unique_ptr<QuadDecode> quad;
-  std::unique_ptr<TagDecoder> decoder;
-  std::unique_ptr<FramePipeline> pipeline;
-  std::unique_ptr<TrackingDetector> tracker;
-  std::unique_ptr<MultiLevelDetector> multi;
-  std::unique_ptr<PoseEstimator> pose;
-  Result result;
+  std::vector<std::vector<uint8_t>> Copies;
+  const uint8_t *pLastCopy = nullptr;
+  std::vector<const uint8_t *> pYuyvFrames;  // keys of the imported YUYV frames
+  std::unique_ptr<vk::Lane> pLane, pLaneSecond;
+  std::unique_ptr<GpuDetector> pGpu, pGpuSecond;
+  std::unique_ptr<QuadDecode> pQuad;
+  std::unique_ptr<TagDecoder> pDecoder;
+  std::unique_ptr<FramePipeline> pPipeline;
+  std::unique_ptr<TrackingDetector> pTracker;
+  std::unique_ptr<MultiLevelDetector> pMulti;
+  std::unique_ptr<PoseEstimator> pPose;
+  Result RunResult;
 
-  explicit Impl(const DetectorOptions &o, std::shared_ptr<Device> d) : options(o), device(std::move(d)) {
-    if (options.width == 0 || options.height == 0) Fail(ErrorCode::kInvalidArgument, "width and height must be set");
-    if (options.decimation == 0) Fail(ErrorCode::kInvalidArgument, "decimation must be at least 1");
-    if (options.families.empty() || options.families.size() > 8) {
+  // Checks the options and builds the stages the mode needs. Throws for options that are out of range or cannot be
+  // combined.
+  // o: the detector's options.
+  // d: the device to share; null opens one.
+  explicit Impl(const DetectorOptions &o, std::shared_ptr<Device> d) : DetectorSettings(o), pDevice(std::move(d)) {
+    if (DetectorSettings.Width == 0 || DetectorSettings.Height == 0) Fail(ErrorCode::kInvalidArgument, "width and height must be set");
+    if (DetectorSettings.Decimation == 0) Fail(ErrorCode::kInvalidArgument, "decimation must be at least 1");
+    if (DetectorSettings.Families.empty() || DetectorSettings.Families.size() > 8) {
       Fail(ErrorCode::kInvalidArgument, "between 1 and 8 families are needed");
     }
-    if (!std::isfinite(options.probe_margin) || options.probe_margin < 0.0f) {
-      Fail(ErrorCode::kInvalidArgument, "probe_margin must be finite and not negative");
+    if (!std::isfinite(DetectorSettings.ProbeMargin) || DetectorSettings.ProbeMargin < 0.0f) {
+      Fail(ErrorCode::kInvalidArgument, "ProbeMargin must be finite and not negative");
     }
-    if (!std::isfinite(options.tag_size) || options.tag_size < 0.0) {
-      Fail(ErrorCode::kInvalidArgument, "tag_size must be finite and not negative");
+    if (!std::isfinite(DetectorSettings.TagSize) || DetectorSettings.TagSize < 0.0) {
+      Fail(ErrorCode::kInvalidArgument, "TagSize must be finite and not negative");
     }
-    if (options.min_white_black_diff > 255) Fail(ErrorCode::kInvalidArgument, "min_white_black_diff must be at most 255");
-    if (options.mode == Mode::kPipelined && options.pipeline_depth != 1 && options.pipeline_depth != 2) {
-      Fail(ErrorCode::kInvalidArgument, "pipeline_depth must be 1 or 2");
+    if (DetectorSettings.MinWhiteBlackDiff > 255) Fail(ErrorCode::kInvalidArgument, "MinWhiteBlackDiff must be at most 255");
+    if (DetectorSettings.DetectionMode == Mode::kPipelined && DetectorSettings.PipelineDepth != 1 && DetectorSettings.PipelineDepth != 2) {
+      Fail(ErrorCode::kInvalidArgument, "PipelineDepth must be 1 or 2");
     }
-    if (!options.levels.empty() && options.mode != Mode::kSync) {
+    if (!DetectorSettings.Levels.empty() && DetectorSettings.DetectionMode != Mode::kSync) {
       Fail(ErrorCode::kUnsupported, "levels need mode kSync");
     }
-    for (const std::string &name : options.families) {
-      const Family *f = Family::ByName(name);
-      if (f == nullptr) Fail(ErrorCode::kInvalidArgument, "unknown tag family " + name);
-      families.push_back(f);
+    for (const std::string &Name : DetectorSettings.Families) {
+      const Family *f = Family::ByName(Name);
+      if (f == nullptr) Fail(ErrorCode::kInvalidArgument, "unknown tag family " + Name);
+      pFamilies.push_back(f);
     }
-    for (const Family *f : families) {
-      if (f->width_at_border != families[0]->width_at_border || f->reversed_border != families[0]->reversed_border) {
+    for (const Family *f : pFamilies) {
+      if (f->WidthAtBorder != pFamilies[0]->WidthAtBorder || f->ReversedBorder != pFamilies[0]->ReversedBorder) {
         Fail(ErrorCode::kUnsupported, "families in one detector must share their border width and polarity");
       }
     }
-    const bool shared_device = device != nullptr;
-    if (!device) device = Device::Create();
-    vk::Context &ctx = device->impl().context ? *device->impl().context : throw Error(ErrorCode::kDevice, "no device");
+    const bool SharedDevice = pDevice != nullptr;
+    if (!pDevice) pDevice = Device::Create();
+    vk::Context &Ctx = pDevice->GetImpl().pContext ? *pDevice->GetImpl().pContext : throw Error(ErrorCode::kDevice, "no device");
 
-    config.width = options.width;
-    config.height = options.height;
-    config.decimation = options.decimation;
-    config.tag_width = static_cast<uint32_t>(families[0]->width_at_border);
-    config.reversed_border = families[0]->reversed_border;
-    config.normal_border = !families[0]->reversed_border;
-    config.small_tag_rescue = options.small_tag_rescue;
-    config.hull_quad = options.hull_quad;
-    config.min_white_black_diff = options.min_white_black_diff;
-    config.min_cluster_pixels = options.min_cluster_pixels;
-    config.min_tag_pixels = options.min_tag_pixels;
-    config.probe_margin = options.probe_margin;
-    config.cpu_threads = options.cpu_threads;
+    Config.Width = DetectorSettings.Width;
+    Config.Height = DetectorSettings.Height;
+    Config.Decimation = DetectorSettings.Decimation;
+    Config.TagWidth = static_cast<uint32_t>(pFamilies[0]->WidthAtBorder);
+    Config.ReversedBorder = pFamilies[0]->ReversedBorder;
+    Config.NormalBorder = !pFamilies[0]->ReversedBorder;
+    Config.SmallTagRescue = DetectorSettings.SmallTagRescue;
+    Config.HullQuad = DetectorSettings.HullQuad;
+    Config.MinWhiteBlackDiff = DetectorSettings.MinWhiteBlackDiff;
+    Config.MinClusterPixels = DetectorSettings.MinClusterPixels;
+    Config.MinTagPixels = DetectorSettings.MinTagPixels;
+    Config.ProbeMargin = DetectorSettings.ProbeMargin;
+    Config.CpuThreads = DetectorSettings.CpuThreads;
+    Config.MaxBoundaryPoints = DetectorSettings.MaxBoundaryPoints;
+    Config.CpuBigCores = DetectorSettings.PinToBigCores;
+    Config.GpuRefine = DetectorSettings.GpuRefine;
+    Config.GpuPolish = DetectorSettings.GpuPolish;
+    Config.CpuThreshold = DetectorSettings.CpuThreshold;
+    if (DetectorSettings.PollForCompletion != Toggle::kAuto) Config.PollForCompletion = DetectorSettings.PollForCompletion == Toggle::kOn;
 
-    TagDecoderConfig decoder_config;
-    decoder_config.families = families;
-    decoder_config.refine_edges = options.refine_edges;
+    TagDecoderConfig DecoderConfig;
+    DecoderConfig.pFamilies = pFamilies;
+    DecoderConfig.RefineQuadEdges = DetectorSettings.RefineEdges;
 
-    vk::Lane *lane_ptr = &ctx.default_lane();
-    if (shared_device || options.stream > 0) {
+    vk::Lane *pDefaultLane = &Ctx.GetDefaultLane();
+    if (SharedDevice || DetectorSettings.Stream > 0) {
       // Detectors on a shared device never share a lane; streams beyond the queue count wrap onto the queues.
-      lane = ctx.CreateLane(ctx.StreamSlot(options.stream));
-      lane_ptr = lane.get();
+      pLane = Ctx.CreateLane(Ctx.StreamSlot(DetectorSettings.Stream));
+      pDefaultLane = pLane.get();
     }
 
-    pool = MakeWorkerPool(config);
-    uint32_t decimation = options.decimation;
-    if (!options.levels.empty()) {
-      std::vector<LevelSpec> specs;
-      decimation = 1;
-      for (const Level &l : options.levels) {
-        LevelSpec spec;
-        spec.decimation = l.decimation;
-        spec.box = l.box;
-        spec.min_tag_pixels = l.min_tag_pixels != 0 ? l.min_tag_pixels : options.min_tag_pixels;
-        spec.max_tag_pixels = l.max_tag_pixels;
-        specs.push_back(spec);
-        decimation = std::max(decimation, l.decimation);
+    pPool = MakeWorkerPool(Config);
+    uint32_t Decimation = DetectorSettings.Decimation;
+    if (!DetectorSettings.Levels.empty()) {
+      std::vector<LevelSpec> Specs;
+      Decimation = 1;
+      for (const Level &l : DetectorSettings.Levels) {
+        LevelSpec Spec;
+        Spec.Decimation = l.Decimation;
+        Spec.Box = l.Box;
+        Spec.MinTagPixels = l.MinTagPixels != 0 ? l.MinTagPixels : DetectorSettings.MinTagPixels;
+        Spec.MaxTagPixels = l.MaxTagPixels;
+        Specs.push_back(Spec);
+        Decimation = std::max(Decimation, l.Decimation);
       }
-      multi = std::make_unique<MultiLevelDetector>(ctx, config, specs, lane_ptr);
+      pMulti = std::make_unique<MultiLevelDetector>(Ctx, Config, Specs, pDefaultLane);
     }
 
-    if (options.mode == Mode::kTracking) {
-      TrackingConfig tracking;
-      tracking.enabled = true;
-      tracking.async = options.tracking_async;
-      tracker = std::make_unique<TrackingDetector>(ctx, decoder_config, config, tracking, lane_ptr);
-      if (options.polish) tracker->SetPolish(true);
+    if (DetectorSettings.DetectionMode == Mode::kTracking) {
+      TrackingConfig Tracking;
+      Tracking.Enabled = true;
+      Tracking.Async = DetectorSettings.TrackingAsync;
+      pTracker = std::make_unique<TrackingDetector>(Ctx, DecoderConfig, Config, Tracking, pDefaultLane);
+      if (DetectorSettings.Polish) pTracker->SetPolish(true);
     } else {
-      decoder = std::make_unique<TagDecoder>(decoder_config, decimation, options.cpu_threads, RefineEdgesMethod::kProfile,
-                                             options.probe_margin, WorkerPoolOptions(), false, options.small_tag_rescue, pool);
-      if (options.polish) decoder->SetPolish(true);
-      if (!multi) {
-        gpu = std::make_unique<GpuDetector>(ctx, *lane_ptr, config);
-        quad = std::make_unique<QuadDecode>(config, pool);
+      pDecoder = std::make_unique<TagDecoder>(DecoderConfig, Decimation, DetectorSettings.CpuThreads, DetectorSettings.ProbeMargin,
+                                              Config.PoolOptions(), false, DetectorSettings.SmallTagRescue, pPool);
+      if (DetectorSettings.Polish) pDecoder->SetPolish(true);
+      if (!pMulti) {
+        pGpu = std::make_unique<GpuDetector>(Ctx, *pDefaultLane, Config);
+        pQuad = std::make_unique<QuadDecode>(Config, pPool);
         // A pipeline runs its stages at once, so there the pool is not free while a frame is decimated.
-        if (options.mode != Mode::kPipelined) gpu->SetDecimationPool(pool);
-        if (options.mode == Mode::kSync) {
-          auto refiner = GpuRefiner::Create(ctx, *lane_ptr, config);
-          gpu->SetRefiner(refiner);
-          decoder->SetGpuRefiner(refiner);
-          if (decoder->polish()) decoder->SetGpuPolisher(GpuPolisher::Create(ctx, *lane_ptr));
+        if (DetectorSettings.DetectionMode != Mode::kPipelined) pGpu->SetDecimationPool(pPool);
+        if (DetectorSettings.DetectionMode == Mode::kSync) {
+          auto pRefiner = GpuRefiner::Create(Ctx, *pDefaultLane, Config);
+          pGpu->SetRefiner(pRefiner);
+          pDecoder->SetGpuRefiner(pRefiner);
+          if (pDecoder->IsPolish()) pDecoder->SetGpuPolisher(GpuPolisher::Create(Ctx, *pDefaultLane, Config));
         }
-        if (options.mode == Mode::kPipelined) {
-          if (options.pipeline_depth == 2) {
+        if (DetectorSettings.DetectionMode == Mode::kPipelined) {
+          if (DetectorSettings.PipelineDepth == 2) {
             // A lane is used by one thread at a time, so the second detector gets its own lane on the same queue.
-            lane_second = ctx.CreateSiblingLane(*lane_ptr);
-            if (!lane_second) Fail(ErrorCode::kUnsupported, "pipeline_depth 2 needs a second lane");
-            gpu_second = std::make_unique<GpuDetector>(ctx, *lane_second, config);
-            pipeline = std::make_unique<FramePipeline>(*gpu, *gpu_second, *quad, *decoder);
+            pLaneSecond = Ctx.CreateSiblingLane(*pDefaultLane);
+            if (!pLaneSecond) Fail(ErrorCode::kUnsupported, "PipelineDepth 2 needs a second lane");
+            pGpuSecond = std::make_unique<GpuDetector>(Ctx, *pLaneSecond, Config);
+            pPipeline = std::make_unique<FramePipeline>(*pGpu, *pGpuSecond, *pQuad, *pDecoder);
           } else {
-            pipeline = std::make_unique<FramePipeline>(*gpu, *quad, *decoder);
+            pPipeline = std::make_unique<FramePipeline>(*pGpu, *pQuad, *pDecoder);
           }
         }
       }
     }
-    if (options.tag_size > 0.0) {
-      pose = std::make_unique<PoseEstimator>(options.intrinsics, options.tag_size, options.cpu_threads,
-                                             PoseEstimator::kDefaultConvergenceTol, pool);
+    if (DetectorSettings.TagSize > 0.0) {
+      pPose = std::make_unique<PoseEstimator>(DetectorSettings.Intrinsics, DetectorSettings.TagSize, DetectorSettings.CpuThreads,
+                                              PoseEstimator::kDefaultConvergenceTol, pPool);
     }
   }
 
+  // Returns the GPU stage that frames are imported into. Fails in multi-level mode, which has none.
   GpuDetector &AnyGpu() {
-    if (gpu) return *gpu;
-    if (tracker) return tracker->gpu();
+    if (pGpu) return *pGpu;
+    if (pTracker) return pTracker->GetGpu();
     Fail(ErrorCode::kUnsupported, "frames cannot be imported in multi-level mode");
   }
 
-  void CheckImport(const uint8_t *key, size_t bytes, size_t bytes_per_pixel) const {
-    if (key == nullptr) Fail(ErrorCode::kInvalidArgument, "the frame is null");
-    if (bytes < bytes_per_pixel * options.width * options.height) {
+  // Fails if a buffer to import is null or smaller than the frame.
+  // pKey: the pointer Detect() will be given.
+  // Bytes: size of the buffer.
+  // BytesPerPixel: 1 for greyscale, 2 for YUYV.
+  void CheckImport(const uint8_t *pKey, size_t Bytes, size_t BytesPerPixel) const {
+    if (pKey == nullptr) Fail(ErrorCode::kInvalidArgument, "the frame is null");
+    if (Bytes < BytesPerPixel * DetectorSettings.Width * DetectorSettings.Height) {
       Fail(ErrorCode::kInvalidArgument, "the imported buffer is smaller than the frame");
     }
   }
 
-  void Publish(const DetectionList &list, Clock::time_point start) {
-    result.detections.assign(list.begin(), list.end());
-    result.ready = true;
-    result.poses.clear();
-    const auto t_pose = Clock::now();
-    if (pose && !result.detections.empty()) pose->EstimateAll(result.detections, result.poses);
-    const auto end = Clock::now();
-    result.timing.pose_ms = pose ? Ms(t_pose, end) : 0.0;
-    result.timing.total_ms = Ms(start, end);
+  // Puts a frame's detections into RunResult, estimates the poses if pose is on and records the times.
+  // List: the frame's detections.
+  // Start: when the call on the detector began.
+  void Publish(const DetectionList &List, Clock::time_point Start) {
+    RunResult.Detections.assign(List.begin(), List.end());
+    RunResult.Ready = true;
+    RunResult.Poses.clear();
+    const auto Pose = Clock::now();
+    if (pPose && !RunResult.Detections.empty()) pPose->EstimateAll(RunResult.Detections, RunResult.Poses);
+    const auto End = Clock::now();
+    RunResult.FrameTiming.PoseMs = pPose ? Ms(Pose, End) : 0.0;
+    RunResult.FrameTiming.TotalMs = Ms(Start, End);
   }
 
   // Publishes the frame the pipeline just finished, or an empty result when there is none.
-  void PublishPipelined(const DetectionList *list, Clock::time_point start) {
-    result.timing.gpu_ms = pipeline->last_profile().total_ms;
-    result.timing.submits = pipeline->last_profile().submits;
-    result.timing.candidates = static_cast<uint32_t>(pipeline->last_quads().size());
-    if (list != nullptr) {
-      Publish(*list, start);
+  // pList: its detections, or null.
+  // Start: when the call on the detector began.
+  void PublishPipelined(const DetectionList *pList, Clock::time_point Start) {
+    RunResult.FrameTiming.GpuMs = pPipeline->GetLastProfile().TotalMs;
+    RunResult.FrameTiming.Submits = pPipeline->GetLastProfile().Submits;
+    RunResult.FrameTiming.Candidates = static_cast<uint32_t>(pPipeline->GetLastQuads().size());
+    if (pList != nullptr) {
+      Publish(*pList, Start);
       return;
     }
-    result.ready = false;
-    result.detections.clear();
-    result.poses.clear();
-    result.timing = Timing();
-    result.timing.total_ms = Ms(start, Clock::now());
+    RunResult.Ready = false;
+    RunResult.Detections.clear();
+    RunResult.Poses.clear();
+    RunResult.FrameTiming = Timing();
+    RunResult.FrameTiming.TotalMs = Ms(Start, Clock::now());
   }
 
-  // A width * height buffer that no frame in flight reads.
+  // Returns a Width * Height buffer that no frame in flight reads, adding one if all are in use.
   uint8_t *AcquireCopy() {
-    const auto busy = [&](const uint8_t *p) {
-      return pipeline ? pipeline->InUse(p) : tracker != nullptr && p == last_copy;
+    const auto Busy = [&](const uint8_t *p) {
+      return pPipeline ? pPipeline->InUse(p) : pTracker != nullptr && p == pLastCopy;
     };
-    auto it = std::find_if(copies.begin(), copies.end(), [&](const auto &c) { return !busy(c.data()); });
-    if (it == copies.end()) {
-      copies.emplace_back(static_cast<size_t>(options.width) * options.height);
-      it = std::prev(copies.end());
+    auto it = std::find_if(Copies.begin(), Copies.end(), [&](const auto &c) { return !Busy(c.data()); });
+    if (it == Copies.end()) {
+      Copies.emplace_back(static_cast<size_t>(DetectorSettings.Width) * DetectorSettings.Height);
+      it = std::prev(Copies.end());
     }
-    last_copy = it->data();
+    pLastCopy = it->data();
     return it->data();
   }
 
-  // Whether a stage goes on reading the caller's frame after Detect() has returned.
-  bool KeepsFrame() const { return pipeline || (tracker && tracker->async() && !tracker->tracking().async_copy); }
+  // Returns whether a stage goes on reading the caller's frame after Detect() has returned.
+  bool KeepsFrame() const { return pPipeline || (pTracker && pTracker->IsAsync() && !pTracker->GetTracking().AsyncCopy); }
 
-  const Result &Run(const uint8_t *grey, size_t stride, bool copy) {
-    const auto start = Clock::now();
-    result.timing = Timing();
-    const size_t width = options.width;
-    const bool yuyv = std::find(yuyv_frames.begin(), yuyv_frames.end(), grey) != yuyv_frames.end();
-    if (yuyv && stride != 0) Fail(ErrorCode::kInvalidArgument, "an imported YUYV frame has no stride");
-    if (stride == 0) stride = width;
-    if (stride < width) Fail(ErrorCode::kInvalidArgument, "the stride is smaller than the width");
-    copy = copy && KeepsFrame();
-    const uint8_t *frame = grey;   // what the GPU reads
-    const uint8_t *decode = grey;  // what the CPU reads
-    if (yuyv) {
-      uint8_t *luma = AcquireCopy();
-      const size_t pixels = width * options.height;
-      for (size_t i = 0; i < pixels; ++i) luma[i] = grey[2 * i];
-      decode = luma;
-      if (copy) frame = luma;
-    } else if (stride != width || copy) {
-      uint8_t *packed = AcquireCopy();
-      for (uint32_t y = 0; y < options.height; ++y) std::memcpy(packed + y * width, grey + y * stride, width);
-      frame = decode = packed;
+  // Detects one frame with whatever stages the mode uses and returns RunResult. Fails for a bad stride.
+  // pGrey: the caller's frame, or the key of an imported one.
+  // Stride: bytes between rows; 0 means tightly packed.
+  // Copy: the caller may change the frame once the call returns.
+  const Result &Run(const uint8_t *pGrey, size_t Stride, bool Copy) {
+    const auto Start = Clock::now();
+    RunResult.FrameTiming = Timing();
+    const size_t Width = DetectorSettings.Width;
+    const bool Yuyv = std::find(pYuyvFrames.begin(), pYuyvFrames.end(), pGrey) != pYuyvFrames.end();
+    if (Yuyv && Stride != 0) Fail(ErrorCode::kInvalidArgument, "an imported YUYV frame has no stride");
+    if (Stride == 0) Stride = Width;
+    if (Stride < Width) Fail(ErrorCode::kInvalidArgument, "the stride is smaller than the width");
+    Copy = Copy && KeepsFrame();
+    const uint8_t *pFrame = pGrey;   // what the GPU reads
+    const uint8_t *pDecode = pGrey;  // what the CPU reads
+    if (Yuyv) {
+      uint8_t *pLuma = AcquireCopy();
+      const size_t Pixels = Width * DetectorSettings.Height;
+      for (size_t i = 0; i < Pixels; ++i) pLuma[i] = pGrey[2 * i];
+      pDecode = pLuma;
+      if (Copy) pFrame = pLuma;
+    } else if (Stride != Width || Copy) {
+      uint8_t *pPacked = AcquireCopy();
+      for (uint32_t y = 0; y < DetectorSettings.Height; ++y) std::memcpy(pPacked + y * Width, pGrey + y * Stride, Width);
+      pFrame = pDecode = pPacked;
     }
 
-    if (tracker) {
-      Publish(tracker->Detect(frame), start);
-    } else if (pipeline) {
-      PublishPipelined(pipeline->Push(frame, options.width, options.height, config.reversed_border, decode), start);
-    } else if (multi) {
+    if (pTracker) {
+      Publish(pTracker->Detect(pFrame), Start);
+    } else if (pPipeline) {
+      PublishPipelined(pPipeline->Push(pFrame, DetectorSettings.Width, DetectorSettings.Height, Config.ReversedBorder, pDecode), Start);
+    } else if (pMulti) {
       const auto t0 = Clock::now();
-      const std::vector<DetectedQuad> quads = multi->Detect(frame);
+      const std::vector<DetectedQuad> Quads = pMulti->Detect(pFrame);
       const auto t1 = Clock::now();
-      result.timing.gpu_ms = multi->last_gpu_ms();
-      result.timing.quad_ms = Ms(t0, t1) - result.timing.gpu_ms;
-      result.timing.candidates = static_cast<uint32_t>(quads.size());
-      const DetectionList &list = decoder->Decode(quads, frame, options.width, options.height, config.reversed_border);
-      result.timing.decode_ms = Ms(t1, Clock::now());
-      Publish(list, start);
+      RunResult.FrameTiming.GpuMs = pMulti->GetLastGpuMs();
+      RunResult.FrameTiming.QuadMs = Ms(t0, t1) - RunResult.FrameTiming.GpuMs;
+      RunResult.FrameTiming.Candidates = static_cast<uint32_t>(Quads.size());
+      const DetectionList &List = pDecoder->Decode(Quads, pFrame, DetectorSettings.Width, DetectorSettings.Height, Config.ReversedBorder);
+      RunResult.FrameTiming.DecodeMs = Ms(t1, Clock::now());
+      Publish(List, Start);
     } else {
-      gpu->Detect(frame);
+      pGpu->Detect(pFrame);
       const auto t1 = Clock::now();
-      result.timing.gpu_ms = gpu->last_profile().total_ms;
-      result.timing.submits = gpu->last_profile().submits;
-      const std::vector<DetectedQuad> quads = quad->Decode(gpu->last_line_fit_points);
+      RunResult.FrameTiming.GpuMs = pGpu->GetLastProfile().TotalMs;
+      RunResult.FrameTiming.Submits = pGpu->GetLastProfile().Submits;
+      const std::vector<DetectedQuad> Quads = pQuad->Decode(pGpu->LastLineFitPoints);
       const auto t2 = Clock::now();
-      result.timing.quad_ms = Ms(t1, t2);
-      result.timing.candidates = static_cast<uint32_t>(quads.size());
-      const DetectionList &list = decoder->Decode(quads, decode, options.width, options.height, config.reversed_border);
-      result.timing.decode_ms = Ms(t2, Clock::now());
-      Publish(list, start);
+      RunResult.FrameTiming.QuadMs = Ms(t1, t2);
+      RunResult.FrameTiming.Candidates = static_cast<uint32_t>(Quads.size());
+      const DetectionList &List = pDecoder->Decode(Quads, pDecode, DetectorSettings.Width, DetectorSettings.Height, Config.ReversedBorder);
+      RunResult.FrameTiming.DecodeMs = Ms(t2, Clock::now());
+      Publish(List, Start);
     }
-    return result;
+    return RunResult;
   }
 };
 
-Detector::Detector(const DetectorOptions &options) : Detector(options, nullptr) {}
+Detector::Detector(const DetectorOptions &DetectorSettings) : Detector(DetectorSettings, nullptr) {}
 
-Detector::Detector(const DetectorOptions &options, std::shared_ptr<Device> device)
-    : impl_(Guard([&] { return std::make_unique<Impl>(options, std::move(device)); })) {}
+Detector::Detector(const DetectorOptions &DetectorSettings, std::shared_ptr<Device> pDevice)
+    : m_pImpl(Guard([&] { return std::make_unique<Impl>(DetectorSettings, std::move(pDevice)); })) {}
 
 Detector::~Detector() = default;
 
-const Result &Detector::Detect(const uint8_t *grey, size_t stride) {
-  if (grey == nullptr) throw Error(ErrorCode::kInvalidArgument, "the frame is null");
-  return Guard([&]() -> const Result & { return impl_->Run(grey, stride, false); });
+const Result &Detector::Detect(const uint8_t *pGrey, size_t Stride) {
+  if (pGrey == nullptr) throw Error(ErrorCode::kInvalidArgument, "the frame is null");
+  return Guard([&]() -> const Result & { return m_pImpl->Run(pGrey, Stride, false); });
 }
 
-const Result &Detector::DetectCopy(const uint8_t *grey, size_t stride) {
-  if (grey == nullptr) throw Error(ErrorCode::kInvalidArgument, "the frame is null");
-  return Guard([&]() -> const Result & { return impl_->Run(grey, stride, true); });
+const Result &Detector::DetectCopy(const uint8_t *pGrey, size_t Stride) {
+  if (pGrey == nullptr) throw Error(ErrorCode::kInvalidArgument, "the frame is null");
+  return Guard([&]() -> const Result & { return m_pImpl->Run(pGrey, Stride, true); });
 }
 
 const Result &Detector::Flush() {
   return Guard([&]() -> const Result & {
-    if (impl_->pipeline) {
-      const auto start = Clock::now();
-      impl_->result.timing = Timing();
-      impl_->PublishPipelined(impl_->pipeline->Flush(), start);
+    if (m_pImpl->pPipeline) {
+      const auto Start = Clock::now();
+      m_pImpl->RunResult.FrameTiming = Timing();
+      m_pImpl->PublishPipelined(m_pImpl->pPipeline->Flush(), Start);
     }
-    return impl_->result;
+    return m_pImpl->RunResult;
   });
 }
 
-void Detector::ImportHostFrame(const uint8_t *ptr, size_t bytes) {
+void Detector::ImportHostFrame(const uint8_t *pMemory, size_t Bytes) {
   Guard([&] {
-    impl_->CheckImport(ptr, bytes, 1);
-    impl_->AnyGpu().ImportHostFrame(ptr, bytes);
-    if (impl_->gpu_second) impl_->gpu_second->ImportHostFrame(ptr, bytes);
+    m_pImpl->CheckImport(pMemory, Bytes, 1);
+    m_pImpl->AnyGpu().ImportHostFrame(pMemory, Bytes);
+    if (m_pImpl->pGpuSecond) m_pImpl->pGpuSecond->ImportHostFrame(pMemory, Bytes);
   });
 }
 
-void Detector::ImportDmaBufFrame(const uint8_t *key, int dmabuf_fd, size_t bytes, bool yuyv) {
+void Detector::ImportDmaBufFrame(const uint8_t *pKey, int DmabufFd, size_t Bytes, bool Yuyv) {
   Guard([&] {
-    impl_->CheckImport(key, bytes, yuyv ? 2 : 1);
-    if (yuyv && impl_->tracker) Fail(ErrorCode::kUnsupported, "YUYV frames cannot be imported in mode kTracking");
-    impl_->AnyGpu().ImportDmaBufFrame(key, dmabuf_fd, bytes, yuyv);
-    if (impl_->gpu_second) impl_->gpu_second->ImportDmaBufFrame(key, dmabuf_fd, bytes, yuyv);
-    if (yuyv) impl_->yuyv_frames.push_back(key);
+    m_pImpl->CheckImport(pKey, Bytes, Yuyv ? 2 : 1);
+    if (Yuyv && m_pImpl->pTracker) Fail(ErrorCode::kUnsupported, "YUYV frames cannot be imported in mode kTracking");
+    m_pImpl->AnyGpu().ImportDmaBufFrame(pKey, DmabufFd, Bytes, Yuyv);
+    if (m_pImpl->pGpuSecond) m_pImpl->pGpuSecond->ImportDmaBufFrame(pKey, DmabufFd, Bytes, Yuyv);
+    if (Yuyv) m_pImpl->pYuyvFrames.push_back(pKey);
   });
 }
 
 void Detector::Reset() {
-  if (impl_->tracker) impl_->tracker->Reset();
+  if (m_pImpl->pTracker) m_pImpl->pTracker->Reset();
 }
 
-uint32_t Detector::width() const { return impl_->options.width; }
-uint32_t Detector::height() const { return impl_->options.height; }
+uint32_t Detector::GetWidth() const { return m_pImpl->DetectorSettings.Width; }
+uint32_t Detector::GetHeight() const { return m_pImpl->DetectorSettings.Height; }
 
 std::string Detector::Describe() const {
-  std::string s = impl_->device->Describe();
-  if (impl_->gpu) s += "; " + impl_->gpu->DescribeSizing();
+  std::string s = m_pImpl->pDevice->Describe();
+  if (m_pImpl->pGpu) s += "; " + m_pImpl->pGpu->DescribeSizing();
   return s;
 }
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

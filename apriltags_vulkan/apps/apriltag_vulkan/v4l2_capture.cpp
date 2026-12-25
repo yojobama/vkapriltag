@@ -11,138 +11,149 @@
 #include <cstring>
 #include <stdexcept>
 
-namespace apriltag_vulkan {
+namespace vkat {
 namespace {
 
-int XIoctl(int fd, unsigned long request, void *arg) {
+// Calls ioctl(), repeating it while it is interrupted by a signal, and returns its result.
+// fd: the open device.
+// Request: the ioctl request code.
+// pArg: the request's argument.
+int XIoctl(int fd, unsigned long Request, void *pArg) {
   int r;
   do {
-    r = ioctl(fd, request, arg);
+    r = ioctl(fd, Request, pArg);
   } while (r == -1 && errno == EINTR);
   return r;
 }
 
-void CheckIoctl(int fd, unsigned long request, void *arg, const char *what) {
-  if (XIoctl(fd, request, arg) == -1) {
-    throw std::runtime_error(std::string(what) + " failed: " + std::strerror(errno));
+// Calls XIoctl() and throws std::runtime_error if the call fails.
+// fd: the open device.
+// Request: the ioctl request code.
+// pArg: the request's argument.
+// pWhat: the name of the call, used in the error message.
+void CheckIoctl(int fd, unsigned long Request, void *pArg, const char *pWhat) {
+  if (XIoctl(fd, Request, pArg) == -1) {
+    throw std::runtime_error(std::string(pWhat) + " failed: " + std::strerror(errno));
   }
 }
 
 }  // namespace
 
-V4l2Capture::V4l2Capture(const std::string &device, uint32_t width, uint32_t height)
-    : width_(width), height_(height) {
-  fd_ = open(device.c_str(), O_RDWR | O_NONBLOCK, 0);
-  if (fd_ < 0) {
-    throw std::runtime_error("Failed to open " + device + ": " + std::strerror(errno));
+V4l2Capture::V4l2Capture(const std::string &Device, uint32_t Width, uint32_t Height)
+    : m_Width(Width), m_Height(Height) {
+  m_Fd = open(Device.c_str(), O_RDWR | O_NONBLOCK, 0);
+  if (m_Fd < 0) {
+    throw std::runtime_error("Failed to open " + Device + ": " + std::strerror(errno));
   }
   // Releases the descriptor and mappings if a later step throws.
   struct Cleanup {
-    V4l2Capture *self;
-    ~Cleanup() {
-      if (self != nullptr) self->Release();
-    }
-  } cleanup{this};
+    V4l2Capture *pSelf;
 
-  v4l2_format fmt{};
-  fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-  fmt.fmt.pix.width = width_;
-  fmt.fmt.pix.height = height_;
-  fmt.fmt.pix.pixelformat = V4L2_PIX_FMT_YUYV;
-  fmt.fmt.pix.field = V4L2_FIELD_NONE;
-  CheckIoctl(fd_, VIDIOC_S_FMT, &fmt, "VIDIOC_S_FMT");
+    // Releases pSelf's resources unless pSelf has been cleared.
+    ~Cleanup() {
+      if (pSelf != nullptr) pSelf->Release();
+    }
+  } Guard{this};
+
+  v4l2_format Fmt{};
+  Fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+  Fmt.fmt.pix.width = m_Width;
+  Fmt.fmt.pix.height = m_Height;
+  Fmt.fmt.pix.pixelformat = V4L2_PIX_FMT_YUYV;
+  Fmt.fmt.pix.field = V4L2_FIELD_NONE;
+  CheckIoctl(m_Fd, VIDIOC_S_FMT, &Fmt, "VIDIOC_S_FMT");
 
   // The driver may adjust width/height/format; reflect that back.
-  width_ = fmt.fmt.pix.width;
-  height_ = fmt.fmt.pix.height;
-  stride_ = fmt.fmt.pix.bytesperline != 0 ? fmt.fmt.pix.bytesperline : 2 * width_;
-  if (fmt.fmt.pix.pixelformat != V4L2_PIX_FMT_YUYV) {
-    throw std::runtime_error(device + " does not support YUYV capture");
+  m_Width = Fmt.fmt.pix.width;
+  m_Height = Fmt.fmt.pix.height;
+  m_Stride = Fmt.fmt.pix.bytesperline != 0 ? Fmt.fmt.pix.bytesperline : 2 * m_Width;
+  if (Fmt.fmt.pix.pixelformat != V4L2_PIX_FMT_YUYV) {
+    throw std::runtime_error(Device + " does not support YUYV capture");
   }
-  if (stride_ < 2 * width_) {
-    throw std::runtime_error(device + " reports a row shorter than its width");
+  if (m_Stride < 2 * m_Width) {
+    throw std::runtime_error(Device + " reports a row shorter than its width");
   }
 
   constexpr uint32_t kNumBuffers = 4;
-  v4l2_requestbuffers req{};
-  req.count = kNumBuffers;
-  req.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-  req.memory = V4L2_MEMORY_MMAP;
-  CheckIoctl(fd_, VIDIOC_REQBUFS, &req, "VIDIOC_REQBUFS");
+  v4l2_requestbuffers Req{};
+  Req.count = kNumBuffers;
+  Req.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+  Req.memory = V4L2_MEMORY_MMAP;
+  CheckIoctl(m_Fd, VIDIOC_REQBUFS, &Req, "VIDIOC_REQBUFS");
 
-  buffers_.resize(req.count);
-  for (uint32_t i = 0; i < req.count; ++i) {
-    v4l2_buffer buf{};
-    buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    buf.memory = V4L2_MEMORY_MMAP;
-    buf.index = i;
-    CheckIoctl(fd_, VIDIOC_QUERYBUF, &buf, "VIDIOC_QUERYBUF");
+  m_Buffers.resize(Req.count);
+  for (uint32_t i = 0; i < Req.count; ++i) {
+    v4l2_buffer Buffer{};
+    Buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    Buffer.memory = V4L2_MEMORY_MMAP;
+    Buffer.index = i;
+    CheckIoctl(m_Fd, VIDIOC_QUERYBUF, &Buffer, "VIDIOC_QUERYBUF");
 
-    if (buf.length < static_cast<size_t>(stride_) * height_) {
+    if (Buffer.length < static_cast<size_t>(m_Stride) * m_Height) {
       throw std::runtime_error("V4L2 buffer smaller than one frame");
     }
-    void *start = mmap(nullptr, buf.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, buf.m.offset);
-    if (start == MAP_FAILED) {
+    void *pStart = mmap(nullptr, Buffer.length, PROT_READ | PROT_WRITE, MAP_SHARED, m_Fd, Buffer.m.offset);
+    if (pStart == MAP_FAILED) {
       throw std::runtime_error(std::string("mmap failed: ") + std::strerror(errno));
     }
-    buffers_[i].start = start;
-    buffers_[i].length = buf.length;
+    m_Buffers[i].pStart = pStart;
+    m_Buffers[i].Length = Buffer.length;
 
-    CheckIoctl(fd_, VIDIOC_QBUF, &buf, "VIDIOC_QBUF (initial queue)");
+    CheckIoctl(m_Fd, VIDIOC_QBUF, &Buffer, "VIDIOC_QBUF (initial queue)");
   }
 
-  v4l2_buf_type type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-  CheckIoctl(fd_, VIDIOC_STREAMON, &type, "VIDIOC_STREAMON");
-  cleanup.self = nullptr;
+  v4l2_buf_type Type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+  CheckIoctl(m_Fd, VIDIOC_STREAMON, &Type, "VIDIOC_STREAMON");
+  Guard.pSelf = nullptr;
 }
 
 V4l2Capture::~V4l2Capture() { Release(); }
 
 void V4l2Capture::Release() {
-  if (fd_ < 0) return;
-  v4l2_buf_type type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-  XIoctl(fd_, VIDIOC_STREAMOFF, &type);
-  for (auto &b : buffers_) {
-    if (b.start) munmap(b.start, b.length);
+  if (m_Fd < 0) return;
+  v4l2_buf_type Type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+  XIoctl(m_Fd, VIDIOC_STREAMOFF, &Type);
+  for (auto &b : m_Buffers) {
+    if (b.pStart) munmap(b.pStart, b.Length);
   }
-  buffers_.clear();
-  close(fd_);
-  fd_ = -1;
+  m_Buffers.clear();
+  close(m_Fd);
+  m_Fd = -1;
 }
 
-bool V4l2Capture::CaptureGrayFrame(std::vector<uint8_t> &out, int timeout_ms) {
-  pollfd pfd{fd_, POLLIN, 0};
-  const int ready = poll(&pfd, 1, timeout_ms);
-  if (ready < 0 && errno != EINTR) {
+bool V4l2Capture::CaptureGreyFrame(std::vector<uint8_t> &Out, int TimeoutMs) {
+  pollfd Pfd{m_Fd, POLLIN, 0};
+  const int Ready = poll(&Pfd, 1, TimeoutMs);
+  if (Ready < 0 && errno != EINTR) {
     throw std::runtime_error(std::string("poll failed: ") + std::strerror(errno));
   }
-  if (ready <= 0) return false;
+  if (Ready <= 0) return false;
 
-  v4l2_buffer buf{};
-  buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-  buf.memory = V4L2_MEMORY_MMAP;
-  if (XIoctl(fd_, VIDIOC_DQBUF, &buf) == -1) {
+  v4l2_buffer Buffer{};
+  Buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+  Buffer.memory = V4L2_MEMORY_MMAP;
+  if (XIoctl(m_Fd, VIDIOC_DQBUF, &Buffer) == -1) {
     if (errno == EAGAIN) return false;
     throw std::runtime_error(std::string("VIDIOC_DQBUF failed: ") + std::strerror(errno));
   }
 
   // A buffer the driver flagged, or one shorter than a frame, is requeued unread.
-  const size_t frame_bytes = static_cast<size_t>(stride_) * height_;
-  const bool usable = buf.index < buffers_.size() && (buf.flags & V4L2_BUF_FLAG_ERROR) == 0 &&
-                      (buf.bytesused == 0 || buf.bytesused >= frame_bytes);
-  if (usable) {
-    out.resize(static_cast<size_t>(width_) * height_);
-    const uint8_t *yuyv = static_cast<const uint8_t *>(buffers_[buf.index].start);
+  const size_t FrameBytes = static_cast<size_t>(m_Stride) * m_Height;
+  const bool Usable = Buffer.index < m_Buffers.size() && (Buffer.flags & V4L2_BUF_FLAG_ERROR) == 0 &&
+                      (Buffer.bytesused == 0 || Buffer.bytesused >= FrameBytes);
+  if (Usable) {
+    Out.resize(static_cast<size_t>(m_Width) * m_Height);
+    const uint8_t *pYuyv = static_cast<const uint8_t *>(m_Buffers[Buffer.index].pStart);
     // YUYV: bytes are [Y0 U0 Y1 V0 Y2 U1 Y3 V1 ...] - luma is every other byte.
-    for (uint32_t y = 0; y < height_; ++y) {
-      const uint8_t *row = yuyv + static_cast<size_t>(y) * stride_;
-      uint8_t *dst = out.data() + static_cast<size_t>(y) * width_;
-      for (uint32_t x = 0; x < width_; ++x) dst[x] = row[2 * x];
+    for (uint32_t y = 0; y < m_Height; ++y) {
+      const uint8_t *pRow = pYuyv + static_cast<size_t>(y) * m_Stride;
+      uint8_t *pDst = Out.data() + static_cast<size_t>(y) * m_Width;
+      for (uint32_t x = 0; x < m_Width; ++x) pDst[x] = pRow[2 * x];
     }
   }
 
-  CheckIoctl(fd_, VIDIOC_QBUF, &buf, "VIDIOC_QBUF (requeue)");
-  return usable;
+  CheckIoctl(m_Fd, VIDIOC_QBUF, &Buffer, "VIDIOC_QBUF (requeue)");
+  return Usable;
 }
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

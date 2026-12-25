@@ -1,35 +1,32 @@
 #version 450
-// Full path compression: every pixel's parent becomes its root.
-//
-// The store is skipped when the chain is already flat. With honour_changed_flag
-// set, the pass returns if changed_flag is 0 (the preceding uf_merge.comp
-// joined nothing); it is not set for the compression straight after
-// uf_init.comp, when the flag is still 0.
 layout(local_size_x_id = 0, local_size_x = 256) in;
 
-layout(std430, binding = 0) buffer Parent { uint parent[]; };
-layout(std430, binding = 1) readonly buffer Changed { uint changed_flag; };
+layout(std430, binding = 0) buffer ParentBlock { uint Parent[]; };
+layout(std430, binding = 1) readonly buffer ChangedBlock { uint ChangedFlag; };
 
 layout(push_constant) uniform PushConstants {
-  uint width;
-  uint height;
-  uint honour_changed_flag;
-} pc;
+  uint Width;
+  uint Height;
+  uint HonourChangedFlag;
+} Pc;
 
+// Full path compression: points every pixel of Parent[] at its root, storing only where the chain is not flat.
+// With HonourChangedFlag set it returns if ChangedFlag is 0 (uf_merge.comp joined nothing); set it only if Parent[]
+// was flat before that merge, which it is not straight after uf_init.comp.
 void main() {
-  if (pc.honour_changed_flag != 0u && changed_flag == 0u) return;
+  if (Pc.HonourChangedFlag != 0u && ChangedFlag == 0u) return;
 
   uint i = gl_GlobalInvocationID.x;
-  uint total = pc.width * pc.height;
-  if (i >= total) return;
+  uint Total = Pc.Width * Pc.Height;
+  if (i >= Total) return;
 
   uint n = i;
-  uint p = parent[n];
-  const uint original = p;
+  uint p = Parent[n];
+  const uint Original = p;
   while (p != n) {
     n = p;
-    p = parent[n];
+    p = Parent[n];
   }
-  // Each thread owns parent[i], so `original` is still its current value.
-  if (n != original) parent[i] = n;
+  // Each thread owns Parent[i], so Original is still its current value.
+  if (n != Original) Parent[i] = n;
 }
