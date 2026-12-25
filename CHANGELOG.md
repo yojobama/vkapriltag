@@ -4,7 +4,10 @@ All notable changes to vkapriltag. The current measurements are in
 [apriltags_vulkan/PERFORMANCE.md](apriltags_vulkan/PERFORMANCE.md), and the decision log is
 [apriltags_vulkan/DECISIONS.md](apriltags_vulkan/DECISIONS.md).
 
-## Unreleased
+## 2.0.0-pre4 (2026-12-25)
+
+New names throughout, a public pose estimator with lens distortion, and a list of the GPUs. The new names cost
+nothing: the default settings find the same tags at the same speed as before them. Tested on the Orange Pi 5 Plus and the RX 9060 XT. The README has a guide for moving from an earlier pre-release.
 
 ### Changed (breaking for users of 2.0 pre-releases)
 
@@ -69,7 +72,8 @@ All notable changes to vkapriltag. The current measurements are in
   unchanged.
 - **Polish on the GPU** (`DetectorOptions::GpuPolish`, off by default): with `Polish` on, frames of 16 or more tags are polished by the GPU and the CPU
   together. For integrated GPUs with subgroups of at least 16 in mode `kSync`; elsewhere the CPU does all of it. Orange Pi 5 Plus, about 110 tags, decimation 2, four threads:
-  15.5 to 8.9 ms per frame. Which tags the GPU takes depends on timing, so corners can differ by a few ten-thousandths of a pixel between runs.
+  15.5 to 8.9 ms per frame. Which tags the GPU takes depends on timing, so corners differ between runs: usually by a few ten-thousandths of
+  a pixel, rarely by up to 0.04.
 - **Corner refinement on the GPU** (`DetectorOptions::GpuRefine`, off by default), for crowded frames on integrated GPUs: 10 to 17% less time per
   frame with one to three CPU threads, at most 2% with four.
 - **`Device::List()`** lists the GPUs that can be opened, best first, with the index for `DeviceOptions::DeviceIndex`, name, type and UUID. The sample

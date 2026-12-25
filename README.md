@@ -184,7 +184,7 @@ One `Detector` replaces the separate stages, and libapriltag's types are gone.
 Failures throw `vkat::Error`. Options are set in code: no environment variable overrides `DetectorOptions`
 (`PERFORMANCE.md` section 2 lists the few that are read).
 
-## Moving from a 2.0 pre-release
+## Moving from 2.0.0-pre1, pre2 or pre3
 
 The namespace is now `vkat` (was `apriltag_vulkan`). Names are in Pascal case, so `pipeline_depth` is `PipelineDepth`,
 `decision_margin` is `DecisionMargin` and so on. These do not follow that rule mechanically:
