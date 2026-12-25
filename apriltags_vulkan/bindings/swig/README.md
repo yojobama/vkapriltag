@@ -28,6 +28,9 @@ later and the Python development files.
   frame may be changed or dropped as soon as they return (pipelined mode copies it, the other modes read it in place).
 - Detections, poses and timings are copied out of a result, so they stay valid after the result is dropped. Assign a
   `DetectorOptions` member such as `options.Intrinsics` through the options object (`options.Intrinsics.fx = 600`).
+- `result.Poses[i]` has `BestPose`, `AltPose` and `PoseAmbiguity`; read a pose with `GetTranslation(i)` and `GetRotation(i, j)`.
+  `vk.PoseEstimator(camera, size)` works without a detector: `Estimate(tag)`, or
+  `EstimateCorners(vk.DoubleVector([x0, y0, ..., x3, y3]))` for corners from elsewhere.
 - The Python call releases the GIL while it runs.
 - Errors become exceptions: an invalid option is a `ValueError`, a Vulkan failure an `IOError`, anything else a
   `RuntimeError`, each with the library's message.

@@ -38,6 +38,7 @@
 %ignore vkat::Detection::p;
 %ignore vkat::TagPose::R;
 %ignore vkat::TagPose::t;
+%ignore vkat::PoseEstimator::Estimate(const double[4][2]) const;
 %ignore vkat::Device::GetImpl;
 %ignore vkat::Device::Impl;
 %ignore vkat::Detector::Impl;
@@ -54,8 +55,9 @@
 %template(StringVector) std::vector<std::string>;
 %template(LevelVector) std::vector<vkat::Level>;
 %template(DetectionVector) std::vector<vkat::Detection>;
-%template(PoseVector) std::vector<vkat::TagPose>;
+%template(PoseVector) std::vector<vkat::TagPoseEstimate>;
 %template(ByteVector) std::vector<uint8_t>;
+%template(DoubleVector) std::vector<double>;
 
 %extend vkat::Detection {
   // The tag family's name.
@@ -74,6 +76,16 @@
   // Element (i, j) of the rotation and element i of the translation.
   double GetRotation(int i, int j) const { return $self->R[i % 3][j % 3]; }
   double GetTranslation(int i) const { return $self->t[i % 3]; }
+}
+
+%extend vkat::PoseEstimator {
+  // Estimates the poses of a tag from 8 numbers: x and y of its four corners, in the order of GetCornerX(0) to (3).
+  vkat::TagPoseEstimate EstimateCorners(const std::vector<double> &Corners) const {
+    if (Corners.size() != 8) throw vkat::Error(vkat::ErrorCode::kInvalidArgument, "8 numbers are needed: x and y of 4 corners");
+    double p[4][2];
+    for (int i = 0; i < 8; ++i) p[i / 2][i % 2] = Corners[i];
+    return $self->Estimate(p);
+  }
 }
 
 %extend vkat::Detector {
@@ -116,6 +128,7 @@
 #endif
 
 %include "vkapriltag/Version.h"
-%include "vkapriltag/Pose.h"
+%include "vkapriltag/Error.h"
 %include "vkapriltag/Detection.h"
+%include "vkapriltag/Pose.h"
 %include "vkapriltag/Detector.h"

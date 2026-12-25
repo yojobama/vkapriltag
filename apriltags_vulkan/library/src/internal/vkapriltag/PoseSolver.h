@@ -1,18 +1,39 @@
 #pragma once
 
-#include <cstdint>
-#include <memory>
 #include <span>
 #include <vector>
 
-#include "vkapriltag/Detection.h"
 #include "vkapriltag/Pose.h"
-#include "vkapriltag/common/WorkerPool.h"
 
 namespace vkat {
 
-// Estimates tag poses from detections with a pinhole camera (libapriltag's method); lens distortion is not modelled.
-class PoseEstimator {
+class WorkerPool;
+
+// Both candidate solutions of one tag, unranked. `Valid` is false for a solution that does not exist.
+struct TagPosePair {
+  TagPose Solution1;  // found from the homography
+  TagPose Solution2;  // the other local minimum
+};
+
+// Two rotations with 3 - trace(R1' * R2) below this are the same pose: about 0.06 degrees apart.
+inline constexpr double kSamePoseTrace = 1e-6;
+
+// Ranks the two solutions by their errors and works out the ambiguity. Solution 1 wins a tie; a second solution equal to
+// the first is dropped.
+// Pair: the solutions.
+TagPoseEstimate RankPoses(const TagPosePair &Pair);
+
+// Estimates the poses of all detections in parallel.
+// Estimator: the camera and tag size.
+// Pool: the threads to use.
+// Detections: the tags (a DetectionList converts).
+// Out: resized to match and filled in input order.
+void EstimatePoses(const PoseEstimator &Estimator, WorkerPool &Pool, std::span<const Detection> Detections,
+                   std::vector<TagPoseEstimate> &Out);
+
+// Solves for a tag's pose with a pinhole camera (libapriltag's method). PoseEstimator is the public interface to it and
+// takes care of lens distortion, which this class ignores.
+class PoseSolver {
  public:
   // Iteration cap (libapriltag uses 50).
   static constexpr int kDefaultIterations = 50;
@@ -22,19 +43,13 @@ class PoseEstimator {
   // iteration count.
   static constexpr double kDefaultConvergenceTol = 1e-8;
 
-  // Makes an estimator for one camera and tag size. Throws std::invalid_argument unless TagSize, fx and fy are finite
+  // Makes a solver for one camera and tag size. Throws std::invalid_argument unless TagSize, fx and fy are finite
   // and positive and cx, cy finite.
   // Intrinsics: the camera, in pixels.
   // TagSize: width of the square whose corners are Detection::p (the black border), in the unit the poses are wanted in
   // (libapriltag: metres).
-  // CpuThreads: total parallelism of EstimateAll() (0 = hardware_concurrency).
   // ConvergenceTol: the early-exit threshold, see kDefaultConvergenceTol; 0 or less disables it.
-  // pPool: used instead of a pool of its own (CpuThreads is then ignored); null makes one.
-  PoseEstimator(CameraIntrinsics Intrinsics, double TagSize, uint32_t CpuThreads = 0,
-                double ConvergenceTol = kDefaultConvergenceTol, std::shared_ptr<WorkerPool> pPool = nullptr);
-
-  PoseEstimator(const PoseEstimator &) = delete;
-  PoseEstimator &operator=(const PoseEstimator &) = delete;
+  PoseSolver(const CameraIntrinsics &Intrinsics, double TagSize, double ConvergenceTol = kDefaultConvergenceTol);
 
   // Returns the initial estimate from the homography (libapriltag's estimate_pose_for_tag_homography); not `Valid` if
   // the homography is degenerate. `Error` and `Iterations` are left 0.
@@ -53,22 +68,13 @@ class PoseEstimator {
   // H: the tag's homography, as Detection::H.
   TagPose Estimate(const double Corners[4][2], const double H[3][3]) const;
 
-  // Estimates the pose of every detection in parallel.
-  // Detections: the tags (a DetectionList converts).
-  // Out: resized to match and filled in input order.
-  void EstimateAll(std::span<const Detection> Detections, std::vector<TagPose> &Out) const;
-
   // Returns the early-exit threshold; 0 if disabled.
   double GetConvergenceTol() const { return m_ConvergenceTol; }
-
-  // Returns the number of threads EstimateAll() uses.
-  unsigned GetThreads() const { return m_pPool->GetThreads(); }
 
  private:
   CameraIntrinsics m_Intrinsics;
   double m_TagSize = 0.0;
   double m_ConvergenceTol = kDefaultConvergenceTol;
-  std::shared_ptr<WorkerPool> m_pPool;
 };
 
 }  // namespace vkat

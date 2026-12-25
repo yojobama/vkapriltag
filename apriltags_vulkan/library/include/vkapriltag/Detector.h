@@ -5,37 +5,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "vkapriltag/Detection.h"
+#include "vkapriltag/Error.h"
 #include "vkapriltag/Pose.h"
 #include "vkapriltag/Version.h"
 
 namespace vkat {
-
-enum class ErrorCode {
-  kInvalidArgument,  // an option or an argument is out of range
-  kUnsupported,      // the combination of options or the device cannot do it
-  kDevice,           // Vulkan or the driver failed
-  kRuntime,          // anything else
-};
-
-// Every failure the library reports.
-class Error : public std::runtime_error {
- public:
-  // Makes an error with a code and a text; what() returns the text.
-  // Code: the kind of failure.
-  // Message: what went wrong, for a person to read.
-  Error(ErrorCode Code, const std::string &Message) : std::runtime_error(Message), m_Code(Code) {}
-
-  // Returns the kind of failure.
-  ErrorCode GetCode() const { return m_Code; }
-
- private:
-  ErrorCode m_Code;
-};
 
 // How frames are processed.
 enum class Mode {
@@ -113,7 +91,7 @@ struct DetectorOptions {
   uint32_t MinTagPixels = 0;       // smallest tag side in full-resolution pixels; raises the cluster minimum (0: off)
   float ProbeMargin = 0.0f;        // drops a candidate whose unrefined decision margin (grey levels) is below this (0: off)
 
-  // Pose, from the detections' homographies, when `TagSize` is positive (in the unit you want the pose in; 0: no pose).
+  // Pose of every detection, when `TagSize` is positive (in the unit you want the pose in; 0: no pose).
   CameraIntrinsics Intrinsics;
   double TagSize = 0.0;
 
@@ -147,7 +125,7 @@ struct Timing {
 struct Result {
   bool Ready = false;  // false for the first `PipelineDepth` calls in kPipelined mode
   std::vector<Detection> Detections;
-  std::vector<TagPose> Poses;  // one per detection when pose is on
+  std::vector<TagPoseEstimate> Poses;  // one per detection when pose is on
   Timing FrameTiming;
 };
 

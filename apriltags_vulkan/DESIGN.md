@@ -88,6 +88,6 @@ The requirement is core Vulkan 1.1 only; every optional extension has a fallback
 
 ## 7. Deliberately out of scope
 
-No lens-distortion model (undistort corners before pose), one border polarity and one decimation per detector, no pose inside `Detect`,
+No lens-distortion model in detection (the pose estimator has one), no fisheye model, one border polarity and one decimation per detector,
 no multi-frame fusion other than the optional tracker. Restructuring ideas that were deferred: a front-end
 interface and a CPU front end for sparse frames.
