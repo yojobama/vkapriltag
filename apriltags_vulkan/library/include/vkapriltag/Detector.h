@@ -121,7 +121,8 @@ struct DetectorOptions {
   // beyond it are dropped and tags can be lost: use about twice what the busiest scene has.
   uint32_t MaxBoundaryPoints = 0;
 
-  // Speed choices: the same tags are found; `GpuPolish` can move a corner by a few ten-thousandths of a pixel.
+  // Speed choices: the same tags are found. `GpuPolish` can move a corner, usually by a few ten-thousandths of a pixel
+  // and rarely by a few hundredths.
   bool GpuRefine = false;     // refine part of the candidates of crowded frames on the GPU (integrated GPUs, kSync)
   bool GpuPolish = false;     // polish the tags of crowded frames on the GPU (integrated GPUs, kSync, with `Polish`)
   bool CpuThreshold = false;  // threshold on the CPU together with the decimation
