@@ -278,7 +278,7 @@ wrong.)
 
 ### Tests and the evaluation harness
 
-Build with the defaults (`cmake -S apriltags_vulkan -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j`) and run
+Build with the defaults (`cmake -S vkapriltag -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j`) and run
 `ctest --test-dir build --output-on-failure`; the golden, `facade_*`, `gpu_trace_*`, `swig_python` and
 `installed_package_consumer` tests need a Vulkan device (lavapipe works with `APRILTAG_VK_ALLOW_CPU=1`). `ARCHITECTURE.md`
 section 10 lists every test.

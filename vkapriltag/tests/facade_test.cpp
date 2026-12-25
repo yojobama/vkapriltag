@@ -296,37 +296,50 @@ int TestYuyvImport() {
 #endif
 }
 
+// Draws a turned tag36h11 tag, black 40 on white 200, into a grey image whose background is 200.
+// pPixels: the image; the tag and one cell around it must lie inside.
+// Width: its width and row stride.
+// Id: the tag's id.
+// cx, cy: the tag's centre in pixels.
+// Angle: its rotation in radians.
+// Cell: side of one cell in pixels.
+void DrawTag(std::vector<uint8_t> *pPixels, int Width, int Id, double cx, double cy, double Angle, double Cell) {
+  constexpr int kFine = 8;
+  const av::Family *pFamily = av::Family::ByName("tag36h11");
+  const int Cells = static_cast<int>(pFamily->WidthAtBorder);
+  std::vector<uint8_t> White(size_t(Cells) * Cells, 0);
+  for (uint32_t b = 0; b < pFamily->NumBits; ++b) {
+    if ((pFamily->pCodes[Id] >> (pFamily->NumBits - 1 - b)) & 1u) White[size_t(pFamily->pBitY[b]) * Cells + pFamily->pBitX[b]] = 1;
+  }
+  const double ca = std::cos(Angle), sa = std::sin(Angle);
+  const int Reach = static_cast<int>(std::ceil(Cell * Cells * 0.71)) + 1;
+  for (int y = int(cy) - Reach; y < int(cy) + Reach; ++y) {
+    for (int x = int(cx) - Reach; x < int(cx) + Reach; ++x) {
+      int Sum = 0;
+      for (int k = 0; k < kFine * kFine; ++k) {
+        const double dx = x + (k % kFine + 0.5) / kFine - cx, dy = y + (k / kFine + 0.5) / kFine - cy;
+        const double u = (dx * ca + dy * sa) / Cell + Cells / 2.0, v = (dy * ca - dx * sa) / Cell + Cells / 2.0;
+        const bool Inside = u >= 0 && v >= 0 && u < Cells && v < Cells;
+        Sum += !Inside || White[size_t(v) * Cells + size_t(u)] ? 200 : 40;
+      }
+      (*pPixels)[size_t(y) * Width + x] = static_cast<uint8_t>(Sum / (kFine * kFine));
+    }
+  }
+}
+
 constexpr int kCrowdAcross = 10, kCrowdDown = 8;
 
 // Returns a 1280 x 960 grey frame of 80 turned tag36h11 tags, ids 0 to 79.
 // Shift: pixels by which all tags are moved to the right.
 // pCentres: receives the tag centres in pixels, indexed by id.
 std::vector<uint8_t> DrawCrowd(int Shift, std::vector<std::array<double, 2>> *pCentres) {
-  constexpr int kWidth = 1280, kHeight = 960, kFine = 8;
-  const av::Family *pFamily = av::Family::ByName("tag36h11");
-  const int Cells = static_cast<int>(pFamily->WidthAtBorder);
+  constexpr int kWidth = 1280, kHeight = 960;
   std::vector<uint8_t> ImagePixels(size_t(kWidth) * kHeight, 200);
   pCentres->clear();
   for (int Id = 0; Id < kCrowdAcross * kCrowdDown; ++Id) {
-    std::vector<uint8_t> White(size_t(Cells) * Cells, 0);
-    for (uint32_t b = 0; b < pFamily->NumBits; ++b) {
-      if ((pFamily->pCodes[Id] >> (pFamily->NumBits - 1 - b)) & 1u) White[size_t(pFamily->pBitY[b]) * Cells + pFamily->pBitX[b]] = 1;
-    }
-    const double cx = 66.3 + 126.0 * (Id % kCrowdAcross) + Shift, cy = 62.7 + 118.0 * (Id / kCrowdAcross), a = 0.02 * (Id % 20) - 0.19;
-    const double ca = std::cos(a), sa = std::sin(a), Cell = 7.0 + 0.1 * (Id % 13);
+    const double cx = 66.3 + 126.0 * (Id % kCrowdAcross) + Shift, cy = 62.7 + 118.0 * (Id / kCrowdAcross);
     pCentres->push_back({cx, cy});
-    for (int y = int(cy) - 58; y < int(cy) + 58; ++y) {
-      for (int x = int(cx) - 58; x < int(cx) + 58; ++x) {
-        int Sum = 0;
-        for (int k = 0; k < kFine * kFine; ++k) {
-          const double dx = x + (k % kFine + 0.5) / kFine - cx, dy = y + (k / kFine + 0.5) / kFine - cy;
-          const double u = (dx * ca + dy * sa) / Cell + Cells / 2.0, v = (dy * ca - dx * sa) / Cell + Cells / 2.0;
-          const bool Inside = u >= 0 && v >= 0 && u < Cells && v < Cells;
-          Sum += !Inside || White[size_t(v) * Cells + size_t(u)] ? 200 : 40;
-        }
-        ImagePixels[size_t(y) * kWidth + x] = static_cast<uint8_t>(Sum / (kFine * kFine));
-      }
-    }
+    DrawTag(&ImagePixels, kWidth, Id, cx, cy, 0.02 * (Id % 20) - 0.19, 7.0 + 0.1 * (Id % 13));
   }
   return ImagePixels;
 }
@@ -831,6 +844,24 @@ void TestFilterLevels() {
 
 }  // namespace
 
+// Checks that the small-tag rescue finds eight 10 pixel tags in one frame at decimation 2, which are lost without it.
+// That takes more than four refits.
+void TestRescue() {
+  constexpr int kWidth = 640, kHeight = 480, kTags = 8;
+  std::vector<uint8_t> ImagePixels(size_t(kWidth) * kHeight, 200);
+  for (int Id = 0; Id < kTags; ++Id) DrawTag(&ImagePixels, kWidth, Id, 80.3 + 150.0 * (Id % 4), 120.6 + 200.0 * (Id / 4), 0.2, 1.25);
+  av::DetectorOptions DetectorSettings;
+  DetectorSettings.Width = kWidth;
+  DetectorSettings.Height = kHeight;
+  DetectorSettings.Decimation = 2;
+  const size_t Without = av::Detector(DetectorSettings).Detect(ImagePixels.data()).Detections.size();
+  DetectorSettings.SmallTagRescue = true;
+  const std::multiset<int> Found = Ids(av::Detector(DetectorSettings).Detect(ImagePixels.data()));
+  std::printf("  %zu of %d small tags without the rescue, %zu with it\n", Without, kTags, Found.size());
+  CHECK(Without == 0);
+  CHECK(Found == (std::multiset<int>{0, 1, 2, 3, 4, 5, 6, 7}));
+}
+
 // Runs one test group or all of them. Returns 0 on success, 1 on a failure, 2 without a corpus directory and kSkipped
 // when the yuyv group cannot run.
 // Argc: number of command-line arguments.
@@ -858,6 +889,7 @@ int main(int Argc, char **pArgv) {
       for (uint32_t Depth : {1u, 2u}) TestPipelinedLifetime(Depth, true), TestPipelinedLifetime(Depth, false);
     }
     if (All || Which == "crowded") TestCrowded();
+    if (All || Which == "rescue") TestRescue();
     if (All || Which == "levels") TestLevels();
     if (All || Which == "pose") TestPose();
     if (All || Which == "stride") TestStride();

@@ -98,7 +98,7 @@ def check_cmake(root):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--root", required=True, help="the apriltags_vulkan directory")
+    ap.add_argument("--root", required=True, help="the vkapriltag directory")
     args = ap.parse_args()
     root = pathlib.Path(args.root)
     failures = []

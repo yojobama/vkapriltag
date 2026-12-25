@@ -5,7 +5,7 @@ current-truth page: [DESIGN.md](DESIGN.md) says why it is built this way, [DECIS
 tried and what was dropped, [PERFORMANCE.md](PERFORMANCE.md) holds the numbers, the generated options reference and the
 measuring notes.
 
-Every statement below is checkable in the code; files are named relative to `apriltags_vulkan/library/` unless a path
+Every statement below is checkable in the code; files are named relative to `vkapriltag/library/` unless a path
 starts with `tests/`, `tools/` or `apps/`, and functions are named instead of line numbers.
 
 ## 1. Overview
@@ -222,7 +222,7 @@ scheduling.
 - **Small-tag rescue (opt-in `SmallTagRescue`, decimation above 1).** The GPU lowers `MinClusterPixels`
   to 8 and the contrast floor to at least 8; `QuadDecode` turns blobs with no quad, a mean gradient of at least 60 and a
   box up to 40 px into `DetectedQuad::Coarse` boxes (merged within 8 px, at most 64, dropped if inside a fitted quad), scores
-  boxes and small undecoded quads by distance from a 14 px side, and lets only the best 4 per frame (`kMaxRescueRefits`)
+  boxes and small undecoded quads by distance from a 14 px side, and lets only the best 8 per frame (`kMaxRescueRefits`)
   reach the refit in `TagDecoder`. `GpuDetector`, `QuadDecode` and `TagDecoder` all read `SmallTagRescue`.
 
 ### 6.2 TagDecoder candidate steps (`TagDecoder.cpp`)
