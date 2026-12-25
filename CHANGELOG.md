@@ -10,6 +10,9 @@ All notable changes to vkapriltag. The current measurements are in
 
 - **The source folder is `vkapriltag/`** (was `apriltags_vulkan/`). Builds from source use `cmake -S vkapriltag`; packages and include paths are
   unchanged.
+- **Small-tag rescue** (`SmallTagRescue`, off by default) tries 8 candidates per frame instead of 4 and ranks them by size alone. In our test it
+  found 2 to 7% more small tags in cluttered images, without new false detections, for at most 0.03 ms more on the Orange Pi 5 Plus. The same frame now always gives
+  the same tags; before, a few could differ from run to run.
 
 ## 2.0.0-pre4 (2026-12-25)
 

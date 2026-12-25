@@ -27,10 +27,9 @@ constexpr double kMinRescueGradient = 60.0;
 constexpr size_t kRescueFlatPoints = 64;
 constexpr double kRescueFlatGradient = 25.0;
 constexpr size_t kMaxRescueBoxes = 64;
-// Most full-resolution refits per frame, taken from the candidates scored nearest a small tag.
-constexpr size_t kMaxRescueRefits = 4;
+// Most full-resolution refits per frame, taken from the candidates whose side is nearest the second value.
+constexpr size_t kMaxRescueRefits = 8;
 constexpr double kRescueIdealSide = 14.0;
-constexpr double kRescueGradientWeight = 0.05;
 
 // Per-blob quad fit result (combinatorial search or DP seeding).
 struct FitQuadResult {
@@ -506,7 +505,6 @@ std::vector<DetectedQuad> QuadDecode::Decode(
         (Yhi - Ylo) * d <= kMaxRescueBox) {
       r.HasBox = true;
       r.Box.Coarse = true;
-      r.Box.Gradient = static_cast<float>(MeanW);
       const double xs[4] = {Xlo * d, Xhi * d, Xhi * d, Xlo * d}, ys[4] = {Ylo * d, Ylo * d, Yhi * d, Yhi * d};
       for (int k = 0; k < 4; ++k) r.Box.p[k][0] = xs[k], r.Box.p[k][1] = ys[k];
     }
@@ -575,22 +573,28 @@ std::vector<DetectedQuad> QuadDecode::Decode(
     if (r.HasHull) Output.push_back(r.HullQuad);
   }
 
+  auto Score = [](double Side) { return -std::abs(Side - kRescueIdealSide); };
   // Boxes of fragments of one small tag are merged, so each tag is refitted once.
-  std::vector<std::array<double, 5>> Boxes;
+  std::vector<std::array<double, 4>> Boxes;
   for (const SpanResult &r : PerSpan) {
-    if (r.HasBox && !r.HasQuad) Boxes.push_back({r.Box.p[0][0], r.Box.p[0][1], r.Box.p[2][0], r.Box.p[2][1], r.Box.Gradient});
+    if (r.HasBox && !r.HasQuad) Boxes.push_back({r.Box.p[0][0], r.Box.p[0][1], r.Box.p[2][0], r.Box.p[2][1]});
   }
+  // The most tag-like first, then by position: the order of the blobs can differ from run to run.
+  std::sort(Boxes.begin(), Boxes.end(), [&](const std::array<double, 4> &a, const std::array<double, 4> &b) {
+    const double ScoreA = Score(std::max(a[2] - a[0], a[3] - a[1])), ScoreB = Score(std::max(b[2] - b[0], b[3] - b[1]));
+    return ScoreA != ScoreB ? ScoreA > ScoreB : a < b;
+  });
   for (bool Merged = !Boxes.empty() && Boxes.size() <= kMaxRescueBoxes; Merged;) {
     Merged = false;
     for (size_t a = 0; a < Boxes.size() && !Merged; ++a) {
       for (size_t b = a + 1; b < Boxes.size() && !Merged; ++b) {
-        const std::array<double, 5> &u = Boxes[a], &v = Boxes[b];
+        const std::array<double, 4> &u = Boxes[a], &v = Boxes[b];
         const double x0 = std::min(u[0], v[0]), y0 = std::min(u[1], v[1]);
         const double x1 = std::max(u[2], v[2]), y1 = std::max(u[3], v[3]);
         const bool Near = v[0] <= u[2] + kRescueMergeGap && u[0] <= v[2] + kRescueMergeGap &&
                           v[1] <= u[3] + kRescueMergeGap && u[1] <= v[3] + kRescueMergeGap;
         if (Near && x1 - x0 <= kMaxRescueBox && y1 - y0 <= kMaxRescueBox) {
-          Boxes[a] = {x0, y0, x1, y1, std::max(u[4], v[4])};
+          Boxes[a] = {x0, y0, x1, y1};
           Boxes.erase(Boxes.begin() + static_cast<std::ptrdiff_t>(b));
           Merged = true;
         }
@@ -616,12 +620,12 @@ std::vector<DetectedQuad> QuadDecode::Decode(
   };
   struct Candidate {
     double Score;
+    double Top, Left;
     size_t Index;
     bool IsBox;
   };
   std::vector<Candidate> Candidates;
   std::vector<DetectedQuad> BoxQuads;
-  auto Score = [](double Side, double Gradient) { return -std::abs(Side - kRescueIdealSide) - Gradient * kRescueGradientWeight; };
   if (RescueEnabled) {
     for (size_t i = 0; i < NQuads; ++i) {
       const DetectedQuad &q = Output[i];
@@ -632,23 +636,26 @@ std::vector<DetectedQuad> QuadDecode::Decode(
         lo_y = std::min(lo_y, q.p[k][1]), hi_y = std::max(hi_y, q.p[k][1]);
       }
       if (hi_x - lo_x <= kMaxRescueBox && hi_y - lo_y <= kMaxRescueBox) {
-        Candidates.push_back({Score(std::max(hi_x - lo_x, hi_y - lo_y), q.Gradient), i, false});
+        Candidates.push_back({Score(std::max(hi_x - lo_x, hi_y - lo_y)), lo_y, lo_x, i, false});
       }
     }
   }
-  for (const std::array<double, 5> &bx : Boxes) {
+  for (const std::array<double, 4> &bx : Boxes) {
     if (InsideQuad(0.5 * (bx[0] + bx[2]), 0.5 * (bx[1] + bx[3]))) continue;
     DetectedQuad Box;
     Box.Coarse = true;
     const double xs[4] = {bx[0], bx[2], bx[2], bx[0]}, ys[4] = {bx[1], bx[1], bx[3], bx[3]};
     for (int k = 0; k < 4; ++k) Box.p[k][0] = xs[k], Box.p[k][1] = ys[k];
-    Candidates.push_back({Score(std::max(bx[2] - bx[0], bx[3] - bx[1]), bx[4]), BoxQuads.size(), true});
+    Candidates.push_back({Score(std::max(bx[2] - bx[0], bx[3] - bx[1])), bx[1], bx[0], BoxQuads.size(), true});
     BoxQuads.push_back(Box);
   }
-  // Only the most tag-like candidates are refitted from the full-resolution image.
+  // Only the most tag-like candidates are refitted from the full-resolution image; position decides between equals.
   if (Candidates.size() > kMaxRescueRefits) {
     std::sort(Candidates.begin(), Candidates.end(), [](const Candidate &a, const Candidate &b) {
-      return a.Score != b.Score ? a.Score > b.Score : (a.IsBox != b.IsBox ? !a.IsBox : a.Index < b.Index);
+      if (a.Score != b.Score) return a.Score > b.Score;
+      if (a.Top != b.Top) return a.Top < b.Top;
+      if (a.Left != b.Left) return a.Left < b.Left;
+      return a.IsBox != b.IsBox ? !a.IsBox : a.Index < b.Index;
     });
     for (size_t c = kMaxRescueRefits; c < Candidates.size(); ++c) {
       if (!Candidates[c].IsBox) Output[Candidates[c].Index].Gradient = 0.0f;
