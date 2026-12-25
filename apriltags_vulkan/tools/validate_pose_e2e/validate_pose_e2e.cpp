@@ -1,5 +1,5 @@
 // End-to-end pose validation: runs stock libapriltag (apriltag_detector_detect + estimate_tag_pose) and the full vkapriltag
-// pipeline (GpuDetector -> QuadDecode -> TagDecoder -> PoseEstimator) independently on each image in a directory, then compares poses by tag ID.
+// pipeline (GpuDetector -> QuadDecode -> TagDecoder -> PoseSolver) independently on each image in a directory, then compares poses by tag ID.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-#include "vkapriltag/PoseEstimator.h"
+#include "vkapriltag/PoseSolver.h"
 #include "vkapriltag/TagDecoder.h"
 #include "vkapriltag/apriltag_family.h"
 #include "upstream/UpstreamAdapter.h"
@@ -34,7 +34,7 @@ extern "C" {
 namespace {
 
 using vkat::CameraIntrinsics;
-using vkat::PoseEstimator;
+using vkat::PoseSolver;
 using vkat::TagPose;
 
 constexpr double kPi = 3.14159265358979323846;
@@ -324,7 +324,7 @@ int Run(int Argc, char **pArgv) {
       apriltag_pose_t p1{}, p2{};
       double e1 = HUGE_VAL, e2 = HUGE_VAL;
       estimate_tag_pose_orthogonal_iteration(&Info, &e1, &p1, &e2, &p2,
-                                             PoseEstimator::kDefaultIterations);
+                                             PoseSolver::kDefaultIterations);
       PoseResult pr;
       pr.Id = pDetection->id;
       for (int c = 0; c < 4; ++c) {
@@ -362,8 +362,8 @@ int Run(int Argc, char **pArgv) {
       RefPoses.emplace(pr.Id, pr);
     }
 
-    // ---------------- pose: vkapriltag side (PoseEstimator) ----------------
-    const PoseEstimator Est(Intr, TagSize);
+    // ---------------- pose: vkapriltag side (PoseSolver) ----------------
+    const PoseSolver Est(Intr, TagSize);
     std::map<int, PoseResult> OurPoses;
     for (const vkat::Detection &Det : Ours) {
       double H[3][3], Corners[4][2];

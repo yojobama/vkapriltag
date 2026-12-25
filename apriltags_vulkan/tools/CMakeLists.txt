@@ -107,7 +107,7 @@ if(UNIX)
   target_link_libraries(dmabuf_import_test PRIVATE vkapriltag::internal)
 endif()
 
-# Pose verification: compares PoseEstimator with libapriltag's apriltag_pose.c stage by stage over a synthetic sweep,
+# Pose verification: compares PoseSolver with libapriltag's apriltag_pose.c stage by stage over a synthetic sweep,
 # degenerate geometry and (with --data) real detections. Needs no OpenCV.
 if(TARGET apriltag)
   add_executable(apriltag_pose_validate validate_pose/validate_pose.cpp)

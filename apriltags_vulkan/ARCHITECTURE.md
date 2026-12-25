@@ -40,9 +40,9 @@ grey frame (8-bit, width x height, tightly packed)
 | Pre-warm | `gpu/KeepAlive.cpp`, `shaders/keepalive.comp` |
 | Quad fit | `gpu/QuadDecode.cpp`, `SmallQuad.cpp` (small-tag rescue refit) |
 | Decode | `TagDecoder.cpp` (candidate steps), `RefineEdges.cpp`, `BorderSample.cpp`, `PolishFit.cpp`, `OwnDecode.cpp` (sampling, lookup, reconcile), `Family.cpp` and `src/families/*.cpp` (generated tables, `tools/gen_families.py`), `Geometry.h` (shared CPU geometry), `DecodeSwitches.h` |
-| Composites | `FramePipeline.cpp`, `TrackingDetector.cpp`, `gpu/MultiLevelDetector.cpp`, `PoseEstimator.cpp` |
+| Composites | `FramePipeline.cpp`, `TrackingDetector.cpp`, `gpu/MultiLevelDetector.cpp`, `PoseEstimator.cpp`, `PoseSolver.cpp` |
 | Support | `common/WorkerPool.cpp`, `common/Options.cpp` (the options registry), `common/Profiler.cpp`, `common/pgm_io.cpp` |
-| Public headers | `include/vkapriltag/` (`Detector.h`, `Detection.h`, `Family.h`, `Pose.h`, `Version.h`); the facade is `src/Detector.cpp`, the stages are in `src/internal/vkapriltag/` |
+| Public headers | `include/vkapriltag/` (`Detector.h`, `Detection.h`, `Error.h`, `Family.h`, `Pose.h`, `Version.h`); the facade is `src/Detector.cpp`, the stages are in `src/internal/vkapriltag/` |
 | Harness and tests | `tools/vk_eval`, `tools/eval.sh`, `tools/track_eval`, `tools/napa_corpus/`, `tests/` |
 
 ## 3. GPU frame flow
@@ -341,12 +341,18 @@ minimum and maximum tag side in pixels), coarsest first, and merges their quads:
 its centre is within a third of a side and its side within a quarter of one already taken (`SameTag`). It returns quads, not
 detections. It is kept as a class; measured slower than decimation 2 (`DECISIONS.md`).
 
-### 7.4 PoseEstimator
+### 7.4 PoseEstimator and PoseSolver
 
-`PoseEstimator(Intrinsics, TagSize, CpuThreads, ConvergenceTol, pPool)`: homography seed, orthogonal iteration and
-the planar-ambiguity second minimum, in fixed-size arithmetic, ported from libapriltag's `apriltag_pose.c`. `EstimateAll`
-runs the detections in parallel. Iteration stops early at relative change 1e-8 (0 restores the full 50 iterations). Pinhole
-intrinsics only: undistort corners first. It is not part of `Detect`; it needs intrinsics and the tag size.
+`PoseEstimator(Intrinsics, TagSize)` is public (`Pose.h`). It undistorts the corners if the camera has lens distortion, solves, and ranks the two
+solutions (`RankPoses`: smaller error first, solution 1 on a tie, ambiguity = smaller error / larger error, 1 when both are zero).
+
+- Undistortion inverts OpenCV's standard model with a damped Newton iteration. It refuses corners beyond the radius where the model folds over.
+- With distortion, or given only corners, the seed homography is computed from the (undistorted) corners. Otherwise the detection's own is used.
+- Every loop has a fixed limit, so no input can make it hang.
+
+`PoseSolver` (internal) is the pinhole solver behind it: homography seed, orthogonal iteration and the planar-ambiguity second minimum, in
+fixed-size arithmetic, ported from libapriltag's `apriltag_pose.c`. Iteration stops early at relative change 1e-8 (0 restores the full 50
+iterations). `EstimatePoses` runs a frame's detections in parallel on the detector's pool.
 
 ## 8. Threading, keep-alive and pre-warm
 
@@ -356,7 +362,7 @@ intrinsics only: undistort corners first. It is not part of `Detect`; it needs i
 batches too. `ParallelFor(Count, fn(i, Slot))` returns when all items are done; `Slot` indexes per-thread scratch. Once every
 item is claimed the caller withdraws the places no worker has taken, so it never waits for a worker that has yet to wake. The
 pool is shared by `std::shared_ptr` among stages that run one after another: `MakeWorkerPool(Config)` builds it and passes it
-to `QuadDecode`, `TagDecoder` and `PoseEstimator` (`TrackingDetector` and `MultiLevelDetector` do this internally). A call from
+to `QuadDecode`, `TagDecoder` and `EstimatePoses` (`TrackingDetector` and `MultiLevelDetector` do this internally). A call from
 inside the pool's own task throws `std::logic_error`; calls from two threads serialise. The
 asynchronous tracking background gives its quad fit and decoder pools of their own, because the tracked frame and the
 background run concurrently. Thread count: a non-zero `CpuThreads`, else the hardware count, or on a CPU with unequal core
@@ -402,13 +408,14 @@ Only these headers are installed (`deps_lint` enforces it, and that they include
 
 | Header | Contents |
 | --- | --- |
-| `Detector.h` | `Detector` (pimpl; `Detect`, `DetectCopy`, `Flush`, `ImportHostFrame`, `ImportDmaBufFrame`, `Reset`, `Describe`), `DetectorOptions`, `Mode`, `Toggle`, `Level`, `Result`, `Timing`, `Device` (`Create`, `List`), `DeviceInfo`, `DeviceType`, `DeviceOptions`, `Error`, `ErrorCode` |
+| `Detector.h` | `Detector` (pimpl; `Detect`, `DetectCopy`, `Flush`, `ImportHostFrame`, `ImportDmaBufFrame`, `Reset`, `Describe`), `DetectorOptions`, `Mode`, `Toggle`, `Level`, `Result`, `Timing`, `Device` (`Create`, `List`), `DeviceInfo`, `DeviceType`, `DeviceOptions` |
 | `Detection.h` | `Detection` (`pFamily`, `Id`, `Hamming`, `DecisionMargin`, `H[9]`, centre `c`, corners `p`), `DetectionList` |
 | `Family.h` | `Family` (`ByName`, `All`) |
-| `Pose.h` | `CameraIntrinsics`, `TagPose`, `TagPosePair` |
+| `Error.h` | `Error`, `ErrorCode` |
+| `Pose.h` | `PoseEstimator`, `TagPoseEstimate`, `TagPose`, `CameraIntrinsics`, `LensDistortion` |
 | `Version.h` | `VKAPRILTAG_VERSION_*` (2.0.0; CMake checks it against the project version) |
 
-The stages (`GpuDetector`, `QuadDecode`, `TagDecoder`, `FramePipeline`, `TrackingDetector`, `MultiLevelDetector`, `PoseEstimator`,
+The stages (`GpuDetector`, `QuadDecode`, `TagDecoder`, `FramePipeline`, `TrackingDetector`, `MultiLevelDetector`, `PoseSolver`,
 the Vulkan layer in `vk/`, `common/`) live in `library/src/internal/vkapriltag/`. They are not installed; in-tree tools and tests
 reach them through the `vkapriltag::internal` target. `facade_test` and the installed-package consumer link only
 `vkapriltag::vkapriltag`.

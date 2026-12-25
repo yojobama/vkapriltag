@@ -11,7 +11,7 @@
 #include <utility>
 
 #include "vkapriltag/FramePipeline.h"
-#include "vkapriltag/PoseEstimator.h"
+#include "vkapriltag/PoseSolver.h"
 #include "vkapriltag/TagDecoder.h"
 #include "vkapriltag/TrackingDetector.h"
 #include "vkapriltag/common/Errors.h"
@@ -251,8 +251,7 @@ struct Detector::Impl {
       }
     }
     if (DetectorSettings.TagSize > 0.0) {
-      pPose = std::make_unique<PoseEstimator>(DetectorSettings.Intrinsics, DetectorSettings.TagSize, DetectorSettings.CpuThreads,
-                                              PoseEstimator::kDefaultConvergenceTol, pPool);
+      pPose = std::make_unique<PoseEstimator>(DetectorSettings.Intrinsics, DetectorSettings.TagSize);
     }
   }
 
@@ -282,7 +281,7 @@ struct Detector::Impl {
     RunResult.Ready = true;
     RunResult.Poses.clear();
     const auto Pose = Clock::now();
-    if (pPose && !RunResult.Detections.empty()) pPose->EstimateAll(RunResult.Detections, RunResult.Poses);
+    if (pPose && !RunResult.Detections.empty()) EstimatePoses(*pPose, *pPool, RunResult.Detections, RunResult.Poses);
     const auto End = Clock::now();
     RunResult.FrameTiming.PoseMs = pPose ? Ms(Pose, End) : 0.0;
     RunResult.FrameTiming.TotalMs = Ms(Start, End);

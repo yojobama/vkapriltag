@@ -153,6 +153,7 @@ add_library(vkapriltag STATIC
   src/BorderSample.cpp
   src/FramePipeline.cpp
   src/PoseEstimator.cpp
+  src/PoseSolver.cpp
   src/common/pgm_io.cpp
   src/common/WorkerPool.cpp
   src/common/Profiler.cpp

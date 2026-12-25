@@ -40,7 +40,7 @@ def walk(base, pattern):
     return [p for p in base.rglob(pattern) if p.is_file() and p.relative_to(base).parts[:1] not in (("build",), ("out",))]
 
 
-PUBLIC = {"Detector.h", "Detection.h", "Family.h", "Pose.h", "Version.h"}
+PUBLIC = {"Detector.h", "Detection.h", "Error.h", "Family.h", "Pose.h", "Version.h"}
 PUBLIC_INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]')
 
 

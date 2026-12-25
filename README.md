@@ -104,6 +104,31 @@ and `Polish` trade time for recall and precision; `Options.MinWhiteBlackDiff`, `
 (`FrameResult.Poses`); several cameras share one `Device`. Failures throw `vkat::Error` with a code.
 `apps/apriltag_vulkan/main.cpp` is a complete V4L2 example.
 
+### Poses
+
+`PoseEstimator` (`vkapriltag/Pose.h`) works on its own, without a GPU, on corners from any detector:
+
+```cpp
+#include "vkapriltag/Pose.h"
+
+vkat::CameraIntrinsics Camera{fx, fy, cx, cy, {k1, k2, p1, p2, k3}};  // lens distortion in OpenCV's order, up to k6
+vkat::PoseEstimator Estimator(Camera, 0.165);                         // tag size; the pose has the same unit
+const vkat::TagPoseEstimate Pose = Estimator.Estimate(Corners);       // double[4][2], or a vkat::Detection
+if (Pose.BestPose.Valid) {
+  // Pose.BestPose.R, .t; Pose.AltPose if there is a second one; Pose.PoseAmbiguity from 0 (certain) to 1 (either)
+}
+```
+
+A detector with `Options.TagSize` and `Options.Intrinsics` set does the same for every tag (`FrameResult.Poses`).
+
+- Four corners of a flat tag often fit two poses. Near ambiguity 1, noise decides which one is `BestPose`: compare both with
+  the previous pose or another sensor.
+- The corner order is that of `Detection::p`. With this library's corners, add 0.5 to `cx` and `cy` of an OpenCV calibration.
+- Fisheye calibrations (`cv::fisheye`) are not supported.
+- Only the pose accounts for the lens; detection expects straight tag edges. On rendered frames with a strong lens (`k1` -0.35),
+  the corners of tags of 100 pixels were off by 0.3 pixels and those of 250 pixels by 2, and the position by at most 0.6% of
+  the distance. Ignoring the lens gave errors of 9 to 33%.
+
 Corners, pixel coordinates and ids are described in `vkapriltag/Detection.h`. A frame that the GPU did not finish, for example after a
 driver reset, throws `Error` with `ErrorCode::kDevice`; make a new `Detector` then. `ImportHostFrame` is experimental.
 
@@ -151,7 +176,8 @@ One `Detector` replaces the separate stages, and libapriltag's types are gone.
 | `td->refine_edges` | `Options.RefineEdges` (now on by default) |
 | `Detect()`, then two `Decode()` calls | `TagDetector.Detect(pGrey)`, then `FrameResult.Detections` |
 | `zarray_t *` of `apriltag_detection_t *` | `std::vector<vkat::Detection>`; `Id`, `Hamming` and `DecisionMargin` for `id`, `hamming` and `decision_margin`, the same `c` and `p`, with `H` as `double[9]` |
-| `PoseEstimator` | `Options.TagSize` and `Options.Intrinsics`, then `FrameResult.Poses` |
+| `PoseEstimator` | `vkat::PoseEstimator` (`Pose.h`), also without a detector; or `Options.TagSize` and `Options.Intrinsics`, then `FrameResult.Poses` |
+| `EstimateBoth()`, `TagPosePair` | `Estimate()`, `TagPoseEstimate`: `BestPose`, `AltPose`, `PoseAmbiguity` |
 | `FramePipeline`, `TrackingDetector`, `MultiLevelDetector` | `Mode::kPipelined`, `Mode::kTracking`, `Options.Levels` |
 | several cameras on one `Context` | one `Device` passed to each `Detector` |
 
@@ -167,6 +193,7 @@ The namespace is now `vkat` (was `apriltag_vulkan`). Names are in Pascal case, s
 | --- | --- |
 | `DetectorOptions::mode` | `DetectionMode` |
 | `Result::timing` | `FrameTiming` |
+| `Result::poses[i]`, a `TagPose` | `Poses[i].BestPose`; `Poses[i]` is a `TagPoseEstimate` |
 | `Detector::width()`, `height()` | `GetWidth()`, `GetHeight()` |
 | `Error::code()` | `GetCode()` |
 | `Device::impl()` | `GetImpl()` |
