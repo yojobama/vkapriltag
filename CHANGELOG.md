@@ -22,7 +22,7 @@ All notable changes to vkapriltag. The current measurements are in
 | `Timing` | `gpu_ms` -> `GpuMs`, `quad_ms` -> `QuadMs`, `decode_ms` -> `DecodeMs`, `pose_ms` -> `PoseMs`, `total_ms` -> `TotalMs`, `candidates` -> `Candidates`, `submits` -> `Submits` |
 | `Detection` | `family` -> `pFamily`, `id` -> `Id`, `hamming` -> `Hamming`, `decision_margin` -> `DecisionMargin` |
 | `Family` | `name` -> `pName`, `ncodes` -> `NumCodes`, `codes` -> `pCodes`, `width_at_border` -> `WidthAtBorder`, `total_width` -> `TotalWidth`, `reversed_border` -> `ReversedBorder`, `nbits` -> `NumBits`, `bit_x` -> `pBitX`, `bit_y` -> `pBitY`, `max_hamming` -> `MaxHamming` |
-| `TagPose`, `TagPosePair` | `error` -> `Error`, `valid` -> `Valid`, `iterations` -> `Iterations`, `solution1` -> `Solution1`, `solution2` -> `Solution2` |
+| `TagPose` | `error` -> `Error`, `valid` -> `Valid`, `iterations` -> `Iterations` |
 
 - **Python names** follow the C++ ones: `options.width` is `options.Width`, `result.detections` is `result.Detections`, `tag.id` is `tag.Id`.
   The accessors are renamed: `family_name()` -> `GetFamilyName()`, `centre_x()`, `centre_y()` -> `GetCentreX()`, `GetCentreY()`,
@@ -58,13 +58,22 @@ All notable changes to vkapriltag. The current measurements are in
 | `PinToBigCores` | `true` | pin CPU threads to the big cores where core capacities differ |
 | `MaxBoundaryPoints` | `0` | most boundary points kept per frame, which sets most of the device memory; 0 sizes it for the worst case |
 
+- **`Result::Poses` holds `TagPoseEstimate`** instead of `TagPose`: `Poses[i].t` is now `Poses[i].BestPose.t`. `TagPosePair`, which nothing
+  returned, is gone from the public headers.
+
 ### Added
 
+- **`PoseEstimator` is public again** (`Pose.h`). It needs only a tag's four corners, from any detector, and no GPU. It returns both possible poses
+  and how hard they are to tell apart (`BestPose`, `AltPose`, `PoseAmbiguity`).
+- **Lens distortion in poses** (`CameraIntrinsics::Distortion`): OpenCV's standard model with 4, 5 or 8 coefficients. Poses without distortion are
+  unchanged.
 - **Polish on the GPU** (`DetectorOptions::GpuPolish`, off by default): with `Polish` on, frames of 16 or more tags are polished by the GPU and the CPU
   together. For integrated GPUs with subgroups of at least 16 in mode `kSync`; elsewhere the CPU does all of it. Orange Pi 5 Plus, about 110 tags, decimation 2, four threads:
   15.5 to 8.9 ms per frame. Which tags the GPU takes depends on timing, so corners can differ by a few ten-thousandths of a pixel between runs.
 - **Corner refinement on the GPU** (`DetectorOptions::GpuRefine`, off by default), for crowded frames on integrated GPUs: 10 to 17% less time per
   frame with one to three CPU threads, at most 2% with four.
+- **`Device::List()`** lists the GPUs that can be opened, best first, with the index for `DeviceOptions::DeviceIndex`, name, type and UUID. The sample
+  app has `--list-gpus` and `--gpu`.
 
 ### Changed
 

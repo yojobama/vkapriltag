@@ -372,9 +372,53 @@ void TestCrowded() {
   }
 }
 
-// Checks that opening a device without a Vulkan driver is a device error.
+// Checks that opening a device without a Vulkan driver is a device error, and that poses need no driver.
 void TestNoDevice() {
   CHECK(Throws(av::ErrorCode::kDevice, [] { av::Device::Create(); }));
+  CHECK(av::Device::List().empty());
+  const double Corners[4][2] = {{270, 290}, {370, 290}, {370, 190}, {270, 190}};
+  const av::TagPose Pose = av::PoseEstimator({600.0, 600.0, 320.0, 240.0, {}}, 0.1).Estimate(Corners).BestPose;
+  CHECK(Pose.Valid && std::fabs(Pose.t[2] - 0.6) < 1e-4);
+}
+
+// Checks the list of devices: each entry opens by its index, the first is the automatic choice, and listing does not
+// disturb a detector at work.
+void TestDevices() {
+  const std::vector<av::DeviceInfo> List = av::Device::List();
+  CHECK(!List.empty());
+  std::set<int> Indices;
+  const av::DeviceInfo *pAutomatic = nullptr;
+  for (const av::DeviceInfo &Info : List) {
+    std::printf("device %d: %s, type %d, uuid %s\n", Info.Index, Info.Name.c_str(), static_cast<int>(Info.Type), Info.Uuid.c_str());
+    CHECK(Info.Index >= 0 && Indices.insert(Info.Index).second && !Info.Name.empty());
+    CHECK(Info.Uuid.empty() || (Info.Uuid.size() == 32 && Info.Uuid.find_first_not_of("0123456789abcdef") == std::string::npos));
+    if (pAutomatic == nullptr && Info.Type != av::DeviceType::kCpu) pAutomatic = &Info;
+    av::DeviceOptions o;
+    o.DeviceIndex = Info.Index;
+    o.AllowCpuDevice = Info.Type == av::DeviceType::kCpu;
+    CHECK(av::Device::Create(o)->Describe().find(Info.Name) != std::string::npos);
+  }
+  if (pAutomatic != nullptr) CHECK(av::Device::Create()->Describe().find(pAutomatic->Name) != std::string::npos);
+
+  const auto InputFrames = Frames("one-tag");
+  av::Detector TagDetector(Options(InputFrames[0]));
+  std::atomic<bool> Stop{false};
+  std::atomic<int> Different{0};
+  std::thread Lister([&] {
+    do {
+      const std::vector<av::DeviceInfo> Again = av::Device::List();
+      bool Same = Again.size() == List.size();
+      for (size_t i = 0; Same && i < List.size(); ++i) {
+        Same = Again[i].Index == List[i].Index && Again[i].Name == List[i].Name && Again[i].Uuid == List[i].Uuid && Again[i].Type == List[i].Type;
+      }
+      if (!Same) ++Different;
+    } while (!Stop);
+  });
+  int Found = 0;
+  for (int i = 0; i < 20; ++i) Found += static_cast<int>(Ids(TagDetector.Detect(InputFrames[0].Grey.data())).count(316));
+  Stop = true;
+  Lister.join();
+  CHECK(Found == 20 && Different == 0);
 }
 
 // Checks that tracking mode keeps finding the tag over repeated frames.
@@ -416,7 +460,23 @@ void TestPose() {
   av::Detector TagDetector(o);
   const av::Result &r = TagDetector.Detect(InputFrames[0].Grey.data());
   CHECK(r.Detections.size() == 1 && r.Poses.size() == 1);
-  CHECK(!r.Poses.empty() && r.Poses[0].Valid && r.Poses[0].t[2] > 0.0);
+  CHECK(!r.Poses.empty() && r.Poses[0].BestPose.Valid && r.Poses[0].BestPose.t[2] > 0.0);
+  if (r.Poses.empty()) return;
+  // The estimator on its own agrees, from the detection and from its corners.
+  const double z = r.Poses[0].BestPose.t[2];
+  const av::PoseEstimator Estimator(o.Intrinsics, o.TagSize);
+  CHECK(Estimator.Estimate(r.Detections[0]).BestPose.t[2] == z);
+  CHECK(std::fabs(Estimator.Estimate(r.Detections[0].p).BestPose.t[2] - z) < 1e-4 * z);
+  // The detector applies the lens distortion as well.
+  o.Intrinsics.Distortion.k1 = -0.3;
+  av::Detector Distorted(o);
+  const av::Result &d = Distorted.Detect(InputFrames[0].Grey.data());
+  CHECK(d.Poses.size() == 1 && d.Poses[0].BestPose.Valid && d.Poses[0].BestPose.t[2] != z);
+  if (!d.Detections.empty() && !d.Poses.empty()) {
+    CHECK(d.Poses[0].BestPose.t[2] == av::PoseEstimator(o.Intrinsics, o.TagSize).Estimate(d.Detections[0]).BestPose.t[2]);
+  }
+  o.Intrinsics.Distortion.k1 = std::numeric_limits<double>::quiet_NaN();
+  CHECK(Throws(av::ErrorCode::kInvalidArgument, [&] { av::Detector Unused(o); }));
 }
 
 // Checks that a frame with row padding gives the detections of the packed frame.
@@ -805,6 +865,7 @@ int main(int Argc, char **pArgv) {
     if (All || Which.rfind("threads", 0) == 0) TestSharedDeviceThreads(Which.size() > 8 ? Which.substr(8) : "");
     if (All || Which == "filters") TestFilters(), TestFilterLevels();
     if (All || Which == "errors") TestErrors();
+    if (All || Which == "devices") TestDevices();
     if (All || Which == "options") TestOptions();
     if (Which == "trace") TestTrace();
   } catch (const std::exception &e) {

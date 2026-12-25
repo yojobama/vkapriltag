@@ -11,7 +11,7 @@
 #include <utility>
 
 #include "vkapriltag/FramePipeline.h"
-#include "vkapriltag/PoseEstimator.h"
+#include "vkapriltag/PoseSolver.h"
 #include "vkapriltag/TagDecoder.h"
 #include "vkapriltag/TrackingDetector.h"
 #include "vkapriltag/common/Errors.h"
@@ -72,6 +72,27 @@ Device::Device() : m_pImpl(std::make_unique<Impl>()) { ++g_LiveDevices; }
 Device::~Device() {
   m_pImpl.reset();
   if (--g_LiveDevices == 0 && !prof::EnvTracePath().empty()) prof::WriteTrace(prof::EnvTracePath());
+}
+
+std::vector<DeviceInfo> Device::List() {
+  return Guard([] {
+    std::vector<DeviceInfo> Out;
+    for (vk::ListedDevice &d : vk::Context::ListDevices()) {
+      DeviceInfo Info;
+      Info.Index = d.Index;
+      Info.Name = std::move(d.Name);
+      Info.Uuid = std::move(d.Uuid);
+      switch (d.Type) {
+        case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: Info.Type = DeviceType::kDiscrete; break;
+        case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: Info.Type = DeviceType::kIntegrated; break;
+        case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: Info.Type = DeviceType::kVirtual; break;
+        case VK_PHYSICAL_DEVICE_TYPE_CPU: Info.Type = DeviceType::kCpu; break;
+        default: break;
+      }
+      Out.push_back(std::move(Info));
+    }
+    return Out;
+  });
 }
 
 std::shared_ptr<Device> Device::Create(const DeviceOptions &DeviceSettings) {
@@ -230,8 +251,7 @@ struct Detector::Impl {
       }
     }
     if (DetectorSettings.TagSize > 0.0) {
-      pPose = std::make_unique<PoseEstimator>(DetectorSettings.Intrinsics, DetectorSettings.TagSize, DetectorSettings.CpuThreads,
-                                              PoseEstimator::kDefaultConvergenceTol, pPool);
+      pPose = std::make_unique<PoseEstimator>(DetectorSettings.Intrinsics, DetectorSettings.TagSize);
     }
   }
 
@@ -261,7 +281,7 @@ struct Detector::Impl {
     RunResult.Ready = true;
     RunResult.Poses.clear();
     const auto Pose = Clock::now();
-    if (pPose && !RunResult.Detections.empty()) pPose->EstimateAll(RunResult.Detections, RunResult.Poses);
+    if (pPose && !RunResult.Detections.empty()) EstimatePoses(*pPose, *pPool, RunResult.Detections, RunResult.Poses);
     const auto End = Clock::now();
     RunResult.FrameTiming.PoseMs = pPose ? Ms(Pose, End) : 0.0;
     RunResult.FrameTiming.TotalMs = Ms(Start, End);

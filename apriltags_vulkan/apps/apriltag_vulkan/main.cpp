@@ -45,11 +45,20 @@ uint32_t ParsePositive(const char *pName, const std::string &Text) {
   return static_cast<uint32_t>(Value);
 }
 
+// Prints the GPUs that --gpu can choose, best first.
+void ListGpus() {
+  const char *const kTypes[] = {"discrete", "integrated", "virtual", "software", "other"};
+  for (const vkat::DeviceInfo &Info : vkat::Device::List()) {
+    std::cout << Info.Index << ": " << Info.Name << " (" << kTypes[static_cast<int>(Info.Type)] << ") " << Info.Uuid << std::endl;
+  }
+}
+
 }  // namespace
 
 // Captures frames from a V4L2 camera, detects tags and prints them until interrupted. Returns 1 on an error.
 // Argc: the number of command line arguments.
-// pArgv: --device, --width, --height, --family, --dump and --dump-every, each with a value.
+// pArgv: --device (the camera), --gpu, --width, --height, --family, --dump and --dump-every, each with a value; or
+// --list-gpus, which prints the GPUs and exits.
 int main(int Argc, char **pArgv) {
   std::string DeviceName = "/dev/video0";
   uint32_t Width = 1280;
@@ -57,6 +66,7 @@ int main(int Argc, char **pArgv) {
   std::string FamilyName = "tag36h11";
   std::string DumpPath;  // If non-empty, periodically dump the raw frame here.
   int DumpEveryNFrames = 0;
+  vkat::DeviceOptions Gpu;
 
   try {
     for (int i = 1; i < Argc; ++i) {
@@ -67,6 +77,11 @@ int main(int Argc, char **pArgv) {
       };
       if (Arg == "--device") {
         DeviceName = Next("--device");
+      } else if (Arg == "--list-gpus") {
+        ListGpus();
+        return 0;
+      } else if (Arg == "--gpu") {
+        Gpu.DeviceIndex = std::stoi(Next("--gpu"));
       } else if (Arg == "--width") {
         Width = ParsePositive("--width", Next("--width"));
       } else if (Arg == "--height") {
@@ -105,7 +120,7 @@ int main(int Argc, char **pArgv) {
     Options.Height = Height;
     Options.Families = {FamilyName};
     Options.RefineEdges = false;  // Set to true to refine each quad's corners before decoding.
-    vkat::Detector TagDetector(Options);
+    vkat::Detector TagDetector(Options, vkat::Device::Create(Gpu));
 
     std::vector<uint8_t> Grey;
     uint64_t FrameIndex = 0;

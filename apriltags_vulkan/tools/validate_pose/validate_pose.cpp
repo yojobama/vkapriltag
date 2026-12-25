@@ -1,4 +1,4 @@
-// Verifies vkat::PoseEstimator against libapriltag's apriltag_pose.c stage by stage:
+// Verifies vkat::PoseSolver against libapriltag's apriltag_pose.c stage by stage:
 // L1 seed, L2/L3 orthogonal-iteration solutions 1/2 with errors, L4 final pick.
 // Inputs: a synthetic sweep (with absolute error vs ground truth), degenerate geometry, and optionally real detections (--data <.pgm>).
 // The Vulkan headers pull in windows.h on MSVC, whose min/max macros would
@@ -17,9 +17,10 @@
 #include <string>
 #include <vector>
 
-#include "vkapriltag/PoseEstimator.h"
+#include "vkapriltag/PoseSolver.h"
 #include "vkapriltag/TagDecoder.h"
 #include "vkapriltag/apriltag_family.h"
+#include "vkapriltag/common/WorkerPool.h"
 #include "vkapriltag/common/pgm_io.h"
 #include "vkapriltag/gpu/GpuDetector.h"
 #include "vkapriltag/gpu/QuadDecode.h"
@@ -34,7 +35,7 @@ extern "C" {
 namespace {
 
 using vkat::CameraIntrinsics;
-using vkat::PoseEstimator;
+using vkat::PoseSolver;
 using vkat::TagPose;
 using vkat::TagPosePair;
 
@@ -346,7 +347,7 @@ struct LadderStats {
 // st: the statistics to add to.
 // TruthR: the true rotation, or null if unknown.
 // TruthT: the true translation in metres; read only if TruthR is given.
-void RunCase(const PoseEstimator &Est, const CameraIntrinsics &Intr, double TagSize,
+void RunCase(const PoseSolver &Est, const CameraIntrinsics &Intr, double TagSize,
              const double Corners[4][2], const double H[3][3], const std::string &Label,
              LadderStats *st, const double TruthR[3][3], const double TruthT[3]) {
   RefDetection rd;
@@ -367,7 +368,7 @@ void RunCase(const PoseEstimator &Est, const CameraIntrinsics &Intr, double TagS
   apriltag_pose_t Ref1{}, Ref2{};
   double RefErr1 = HUGE_VAL, RefErr2 = HUGE_VAL;
   estimate_tag_pose_orthogonal_iteration(&Info, &RefErr1, &Ref1, &RefErr2, &Ref2,
-                                         PoseEstimator::kDefaultIterations);
+                                         PoseSolver::kDefaultIterations);
   const TagPosePair OursBoth = Est.EstimateBoth(Corners, H);
 
   st->l2.Add(Compare(OursBoth.Solution1, Ref1.R, Ref1.t, RefErr1, Ref1.R != nullptr), Label);
@@ -483,10 +484,10 @@ int Run(int Argc, char **pArgv) {
   }
 
   // ConvergenceTol = 0: full iteration count, as libapriltag runs; the early exit is measured separately below.
-  const PoseEstimator Est(Intr, TagSize, 0, 0.0);
-  std::printf("PoseEstimator vs libapriltag apriltag_pose.c\n");
-  std::printf("  intrinsics fx=%.1f fy=%.1f cx=%.1f cy=%.1f, tagsize=%.4f m, threads=%u\n\n",
-              Intr.fx, Intr.fy, Intr.cx, Intr.cy, TagSize, Est.GetThreads());
+  const PoseSolver Est(Intr, TagSize, 0.0);
+  std::printf("PoseSolver vs libapriltag apriltag_pose.c\n");
+  std::printf("  intrinsics fx=%.1f fy=%.1f cx=%.1f cy=%.1f, tagsize=%.4f m\n\n",
+              Intr.fx, Intr.fy, Intr.cx, Intr.cy, TagSize);
 
   // ---------------- synthetic sweep ----------------
   LadderStats Synth;
@@ -657,7 +658,7 @@ int Run(int Argc, char **pArgv) {
         RefTotal += dt;
       }
       // `Est` runs the full iteration count, `EarlyEst` uses the default convergence tolerance.
-      const PoseEstimator EarlyEst(Intr, TagSize, 1);
+      const PoseSolver EarlyEst(Intr, TagSize);
       double OurBest = 1e30, OurTotal = 0.0;
       double Sink = 0.0;  // keeps the calls from being optimised away
       for (int i = 0; i < TimingIters; ++i) {
@@ -686,10 +687,10 @@ int Run(int Argc, char **pArgv) {
       std::printf("Timing over %d calls (single tag):\n", TimingIters);
       std::printf("  libapriltag estimate_tag_pose      : best=%.5f ms  mean=%.5f ms\n",
                   RefBest, RefTotal / TimingIters);
-      std::printf("  PoseEstimator, fixed %2d iterations : best=%.5f ms  mean=%.5f ms  (%.1fx)\n",
-                  PoseEstimator::kDefaultIterations, OurBest, OurTotal / TimingIters,
+      std::printf("  PoseSolver, fixed %2d iterations : best=%.5f ms  mean=%.5f ms  (%.1fx)\n",
+                  PoseSolver::kDefaultIterations, OurBest, OurTotal / TimingIters,
                   OurTotal > 0.0 ? RefTotal / OurTotal : 0.0);
-      std::printf("  PoseEstimator, early exit %.0e    : best=%.5f ms  mean=%.5f ms  (%.1fx)"
+      std::printf("  PoseSolver, early exit %.0e    : best=%.5f ms  mean=%.5f ms  (%.1fx)"
                   "   [%d + %d iterations used]\n",
                   EarlyEst.GetConvergenceTol(), EarlyBest, EarlyTotal / TimingIters,
                   EarlyTotal > 0.0 ? RefTotal / EarlyTotal : 0.0,
@@ -699,8 +700,8 @@ int Run(int Argc, char **pArgv) {
     TeardownTagFamily(&tf, "tag36h11");
   }
 
-  // ---------------- EstimateAll: threaded batch path ----------------
-  // EstimateAll output must be bit-identical to serial Estimate() at any thread count.
+  // ---------------- EstimatePoses: threaded batch path ----------------
+  // EstimatePoses output must be bit-identical to serial Estimate() at any thread count.
   bool BatchOk = true;
   {
     // Reuse a spread of the synthetic sweep as a multi-tag frame.
@@ -727,18 +728,21 @@ int Run(int Argc, char **pArgv) {
     }
 
     // Serial reference: single-detection path, default tolerance, single-threaded.
-    const PoseEstimator SerialEst(Intr, TagSize, 1);
+    const PoseSolver SerialEst(Intr, TagSize);
     std::vector<TagPose> Serial(Cases.size());
     for (size_t i = 0; i < Cases.size(); ++i) {
       Serial[i] = SerialEst.Estimate(Cases[i].Corners, Cases[i].H);
     }
 
     for (uint32_t Threads : {1u, 2u, 4u, 8u}) {
-      const PoseEstimator Batched(Intr, TagSize, Threads);
+      const vkat::PoseEstimator Batched(Intr, TagSize);
+      vkat::WorkerPool Pool(Threads);
+      std::vector<vkat::TagPoseEstimate> Estimates;
+      vkat::EstimatePoses(Batched, Pool, Detections, Estimates);
       std::vector<TagPose> Out;
-      Batched.EstimateAll(Detections, Out);
+      for (const vkat::TagPoseEstimate &e : Estimates) Out.push_back(e.BestPose);
       if (Out.size() != Cases.size()) {
-        std::printf("  EstimateAll(threads=%u): size %zu != %zu  FAIL\n", Threads, Out.size(),
+        std::printf("  EstimatePoses(threads=%u): size %zu != %zu  FAIL\n", Threads, Out.size(),
                     Cases.size());
         BatchOk = false;
         continue;
@@ -760,8 +764,8 @@ int Run(int Argc, char **pArgv) {
         }
         if (!Same) ++Mismatches;
       }
-      std::printf("  EstimateAll(threads=%u, %zu tags, pool=%u): %s\n", Threads, Cases.size(),
-                  Batched.GetThreads(), Mismatches == 0 ? "bit-identical to serial" : "MISMATCH");
+      std::printf("  EstimatePoses(threads=%u, %zu tags, pool=%u): %s\n", Threads, Cases.size(),
+                  Pool.GetThreads(), Mismatches == 0 ? "bit-identical to serial" : "MISMATCH");
       if (Mismatches != 0) BatchOk = false;
     }
   }
@@ -771,7 +775,7 @@ int Run(int Argc, char **pArgv) {
   // The early exit is not part of the libapriltag port; it is checked against the fixed-iteration solver and synthetic ground truth.
   bool EarlyOk = true;
   {
-    const PoseEstimator Exact(Intr, TagSize, 1, 0.0);  // fixed 50 steps
+    const PoseSolver Exact(Intr, TagSize, 0.0);  // fixed 50 steps
 
     // Ground-truth accuracy of the fixed-iteration solver, the bar the early exit must not fall below.
     double BaseTruthRot = 0.0, BaseTruthDt = 0.0;
@@ -818,7 +822,7 @@ int Run(int Argc, char **pArgv) {
     }
 
     for (double Tol : Tols) {
-      const PoseEstimator EstT(Intr, TagSize, 1, Tol);
+      const PoseSolver EstT(Intr, TagSize, Tol);
       Row r{Tol, 0, 0, 0, 0, 0, 0, 0, 0, 0.0};
       // Wall clock over the whole case set (iteration count alone ignores fixed overhead).
       {
@@ -856,7 +860,7 @@ int Run(int Argc, char **pArgv) {
         r.Iters += b.Solution1.Iterations + b.Solution2.Iterations;
         r.MaxIters = std::max(r.MaxIters, b.Solution1.Iterations);
         r.MaxIters = std::max(r.MaxIters, b.Solution2.Iterations);
-        if (b.Solution1.Iterations >= PoseEstimator::kDefaultIterations) ++r.Capped;
+        if (b.Solution1.Iterations >= PoseSolver::kDefaultIterations) ++r.Capped;
         const bool Pick2 = b.Solution2.Valid && b.Solution2.Error < b.Solution1.Error;
         if (Pick2 != RefPick2[i]) ++r.PickFlips;
       }
@@ -901,7 +905,7 @@ int Run(int Argc, char **pArgv) {
     // Gate on the DEFAULT tolerance only: accuracy against ground truth must not regress, the deviation from the fixed solver
     // must stay an order of magnitude below the input's accuracy limit, and it must scale with the tolerance.
     for (const Row &r : Rows) {
-      if (r.Tol != PoseEstimator::kDefaultConvergenceTol) continue;
+      if (r.Tol != PoseSolver::kDefaultConvergenceTol) continue;
       const bool TruthNotWorse = r.TruthRot <= BaseTruthRot + 1e-9 &&
                                    r.TruthDt <= BaseTruthDt * (1.0 + 1e-6) + 1e-12;
       const bool FarBelowAccuracyLimit =
@@ -948,7 +952,7 @@ int Run(int Argc, char **pArgv) {
   std::printf("VERDICT\n");
   bool AllOk = SetOk(Synth, "synthetic sweep", true);
   AllOk = SetOk(Degen, "degenerate geometry", true) && AllOk;
-  std::printf("  %-22s %s\n", "EstimateAll batch", BatchOk ? "PASS" : "FAIL");
+  std::printf("  %-22s %s\n", "EstimatePoses batch", BatchOk ? "PASS" : "FAIL");
   std::printf("  %-22s %s\n", "early exit", EarlyOk ? "PASS" : "FAIL");
   AllOk = AllOk && BatchOk && EarlyOk;
   std::printf("  thresholds: rot < %.0e deg, |dt|/|t| < %.0e (seed %.0e), "

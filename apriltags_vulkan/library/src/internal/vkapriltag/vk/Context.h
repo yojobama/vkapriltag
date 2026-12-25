@@ -141,6 +141,14 @@ struct DeviceCaps {
   bool IsCpuDevice() const { return Type == VK_PHYSICAL_DEVICE_TYPE_CPU; }
 };
 
+// One entry of Context::ListDevices().
+struct ListedDevice {
+  int Index;  // for ContextOptions::DeviceIndex
+  std::string Name;
+  VkPhysicalDeviceType Type;
+  std::string Uuid;  // 32 hexadecimal digits; empty if the driver reports none
+};
+
 class Lane;
 class CompletionFlag;
 
@@ -269,14 +277,10 @@ public:
   // Returns a summary of the selected device and derived launch geometry.
   std::string DescribeDevice() const;
 
-  // Returns a shorter summary of a device from its capabilities, without the optional extension features.
-  // Caps: the capabilities to describe.
-  static std::string DescribeDevice(const DeviceCaps &Caps);
+  // Returns every device that can be used, software ones included, in the order automatic selection prefers; empty if
+  // there is none or no driver is installed. Uses a temporary instance. Throws DeviceError if Vulkan fails.
+  static std::vector<ListedDevice> ListDevices();
 
-  // Returns the capabilities of every device with a compute queue, using a temporary instance. Only the limits, core
-  // features, timestamps, memory topology and launch geometry are filled. Throws DeviceError if there is no device or
-  // the instance cannot be made. The library itself does not use it; the PhotonVision plug-in lists the devices with it.
-  static std::vector<DeviceCaps> EnumerateDevices();
  private:
   // Creates the Vulkan instance, with the validation layer if asked for and installed. Throws DeviceError on failure.
   // ContextSettings: the tunables.

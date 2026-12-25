@@ -1,5 +1,5 @@
 // CPU-only unit tests of the pure helpers and the CPU stages; no Vulkan device is used.
-// usage: unit_tests [decode|geometry|geom|edges|quadfit|quadfit32|options|steps|pool|decimate|threshold|polish|kernels]
+// usage: unit_tests [decode|geometry|geom|edges|quadfit|quadfit32|options|steps|pool|decimate|threshold|polish|kernels|pose]
 //        unit_tests plan [FOLDER]   (without an argument: all except plan)
 #include <algorithm>
 #include <array>
@@ -10,10 +10,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
-#include <sstream>
+#include <functional>
+#include <limits>
 #include <memory>
 #include <random>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -26,6 +28,8 @@
 #include "TestHooks.h"
 #include "test_check.h"
 #include "vkapriltag/PolishFit.h"
+#include "vkapriltag/Pose.h"
+#include "vkapriltag/PoseSolver.h"
 #include "vkapriltag/RefineEdges.h"
 #include "vkapriltag/Family.h"
 #include "vkapriltag/common/Options.h"
@@ -2134,6 +2138,244 @@ void TestKernels() {
   }
 }
 
+// ---------------------------------------------------------------- pose
+
+// A tag placed in front of a camera, and its corners in the image.
+struct PoseCase {
+  double R[3][3];
+  double t[3];
+  double Corners[4][2];
+};
+
+// Applies OpenCV's lens model, written out as in its documentation.
+// d: the coefficients.
+// x: the point at focal length 1; receives the distorted point.
+// y: the point at focal length 1; receives the distorted point.
+void ApplyLens(const av::LensDistortion &d, double *x, double *y) {
+  const double r2 = *x * *x + *y * *y, r4 = r2 * r2, r6 = r4 * r2;
+  const double s = (1 + d.k1 * r2 + d.k2 * r4 + d.k3 * r6) / (1 + d.k4 * r2 + d.k5 * r4 + d.k6 * r6);
+  const double xd = *x * s + 2 * d.p1 * *x * *y + d.p2 * (r2 + 2 * *x * *x);
+  const double yd = *y * s + d.p1 * (r2 + 2 * *y * *y) + 2 * d.p2 * *x * *y;
+  *x = xd, *y = yd;
+}
+
+// Projects a tag into the image.
+// Camera: the camera, with its lens.
+// Size: the tag's size.
+// Tilt: rotation about the tag's x axis in degrees; 0 faces the camera.
+// Spin: rotation about the viewing axis in degrees, applied after the tilt.
+// x: position of the tag's centre.
+// y: position of the tag's centre.
+// z: position of the tag's centre.
+PoseCase PlaceTag(const av::CameraIntrinsics &Camera, double Size, double Tilt, double Spin, double x, double y, double z) {
+  const double ct = std::cos(Tilt * kPi / 180), st = std::sin(Tilt * kPi / 180);
+  const double cs = std::cos(Spin * kPi / 180), ss = std::sin(Spin * kPi / 180);
+  PoseCase c = {{{cs, -ss * ct, ss * st}, {ss, cs * ct, -cs * st}, {0, st, ct}}, {x, y, z}, {}};
+  const double Points[4][2] = {{-1, 1}, {1, 1}, {1, -1}, {-1, -1}};
+  for (int i = 0; i < 4; ++i) {
+    double q[3];
+    for (int k = 0; k < 3; ++k) q[k] = (c.R[k][0] * Points[i][0] + c.R[k][1] * Points[i][1]) * Size / 2 + c.t[k];
+    double u = q[0] / q[2], v = q[1] / q[2];
+    ApplyLens(Camera.Distortion, &u, &v);
+    c.Corners[i][0] = Camera.fx * u + Camera.cx;
+    c.Corners[i][1] = Camera.fy * v + Camera.cy;
+  }
+  return c;
+}
+
+// Returns the angle between a pose and the true one in degrees.
+// Pose: the estimated pose.
+// Truth: the true pose.
+double AngleError(const av::TagPose &Pose, const PoseCase &Truth) {
+  double Sum = 0;
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j) Sum += (Pose.R[i][j] - Truth.R[i][j]) * (Pose.R[i][j] - Truth.R[i][j]);
+  return 2 * std::asin(std::min(1.0, std::sqrt(Sum / 8))) * 180 / kPi;
+}
+
+// Returns the distance between a pose's position and the true one.
+// Pose: the estimated pose.
+// Truth: the true pose.
+double PositionError(const av::TagPose &Pose, const PoseCase &Truth) {
+  return std::hypot(Pose.t[0] - Truth.t[0], Pose.t[1] - Truth.t[1], Pose.t[2] - Truth.t[2]);
+}
+
+// Checks the rules that hold for every estimate.
+// e: the estimate.
+void CheckEstimate(const av::TagPoseEstimate &e) {
+  CHECK(std::isfinite(e.PoseAmbiguity) && e.PoseAmbiguity >= 0.0 && e.PoseAmbiguity <= 1.0);
+  CHECK(!e.AltPose.Valid || (e.BestPose.Valid && e.BestPose.Error <= e.AltPose.Error));
+  CHECK(e.AltPose.Valid || e.PoseAmbiguity == 0.0);
+}
+
+// Checks the ranking of two solutions, above all when both fit equally well.
+void TestPoseRanking() {
+  av::TagPosePair Pair;
+  CHECK(!av::RankPoses(Pair).BestPose.Valid && av::RankPoses(Pair).PoseAmbiguity == 0.0);
+  for (int i = 0; i < 3; ++i) Pair.Solution1.R[i][i] = Pair.Solution2.R[i][i] = 1.0;
+  Pair.Solution2.R[0][0] = Pair.Solution2.R[2][2] = -1.0;
+  Pair.Solution1.t[2] = 1.0;
+  Pair.Solution2.t[2] = 2.0;
+  Pair.Solution1.Valid = true;
+  Pair.Solution1.Error = 1e-5;
+  CHECK(av::RankPoses(Pair).BestPose.t[2] == 1.0 && av::RankPoses(Pair).PoseAmbiguity == 0.0);
+  Pair.Solution2.Valid = true;
+  // Equal errors, including both zero and the smallest number there is: ambiguity 1, both poses, solution 1 first.
+  for (const double e : {1e-5, 0.0, std::numeric_limits<double>::denorm_min(), 1e300}) {
+    Pair.Solution1.Error = Pair.Solution2.Error = e;
+    const av::TagPoseEstimate Out = av::RankPoses(Pair);
+    CheckEstimate(Out);
+    CHECK(Out.PoseAmbiguity == 1.0 && Out.BestPose.Valid && Out.AltPose.Valid);
+    CHECK(Out.BestPose.t[2] == 1.0 && Out.AltPose.t[2] == 2.0);
+  }
+  Pair.Solution1.Error = 4.0;
+  Pair.Solution2.Error = 1.0;
+  CHECK(av::RankPoses(Pair).PoseAmbiguity == 0.25 && av::RankPoses(Pair).BestPose.t[2] == 2.0);
+  Pair.Solution2.Error = 0.0;
+  CHECK(av::RankPoses(Pair).PoseAmbiguity == 0.0 && av::RankPoses(Pair).AltPose.Valid);
+  // The same pose found twice is one pose.
+  Pair.Solution2 = Pair.Solution1;
+  CHECK(!av::RankPoses(Pair).AltPose.Valid && av::RankPoses(Pair).PoseAmbiguity == 0.0);
+}
+
+// Checks the public pose estimator: known poses with and without lens distortion, the ambiguity, bad input, use from
+// several threads, and agreement with the solver behind it.
+void TestPose() {
+  TestPoseRanking();
+
+  av::CameraIntrinsics Plain{900.0, 905.0, 640.5, 400.5, {}};
+  av::CameraIntrinsics Lenses[4] = {Plain, Plain, Plain, Plain};
+  Lenses[1].Distortion = {-0.28, 0.07, 0.0004, -0.0003};                                  // 4 coefficients
+  Lenses[2].Distortion = {-0.35, 0.15, -0.0008, 0.0006, -0.03};                           // 5
+  Lenses[3].Distortion = {12.1, 5.3, 0.0002, -0.0001, 0.21, 12.4, 8.7, 1.4};              // 8, as wide-angle calibrations give
+  for (const av::CameraIntrinsics &Camera : Lenses) {
+    const av::PoseEstimator Estimator(Camera, 0.165), Ignoring(Plain, 0.165);
+    double WorstIgnoring = 0;
+    for (const double z : {0.4, 1.0, 2.5}) {
+      for (const double Tilt : {-50.0, 20.0, 45.0}) {
+        for (const double Spin : {0.0, 33.0, 170.0}) {
+          for (const double Side : {-0.4, 0.0, 0.45}) {
+            const PoseCase c = PlaceTag(Camera, 0.165, Tilt, Spin, Side * z, -0.5 * Side * z, z);
+            const av::TagPoseEstimate e = Estimator.Estimate(c.Corners);
+            CheckEstimate(e);
+            CHECK(e.BestPose.Valid && AngleError(e.BestPose, c) < 1e-3 && PositionError(e.BestPose, c) < 1e-5 * z);
+            CHECK(e.PoseAmbiguity < 1e-3);
+            const av::TagPose Wrong = Ignoring.Estimate(c.Corners).BestPose;
+            WorstIgnoring = std::max(WorstIgnoring, PositionError(Wrong, c) / z);
+          }
+        }
+      }
+    }
+    if (&Camera != &Lenses[0] && &Camera != &Lenses[3]) CHECK(WorstIgnoring > 0.02);
+  }
+
+  // Without distortion, a detection is solved from its own homography, exactly as by the solver.
+  const av::PoseEstimator Estimator(Plain, 0.165);
+  std::mt19937 Rng(5);
+  std::normal_distribution<double> Noise(0.0, 0.3);
+  int Alternatives = 0, TruthInPair = 0, Cases = 0;
+  double FarAmbiguity = 0, NearAmbiguity = 0;
+  for (int i = 0; i < 400; ++i) {
+    const bool Far = i % 2 == 0;
+    PoseCase c = Far ? PlaceTag(Plain, 0.165, 12.0, i, 0.2, 0.1, 6.0) : PlaceTag(Plain, 0.165, 50.0, i, 0.05, 0.02, 0.5);
+    for (auto &p : c.Corners) p[0] += Noise(Rng), p[1] += Noise(Rng);
+    const av::TagPoseEstimate e = Estimator.Estimate(c.Corners);
+    CheckEstimate(e);
+    CHECK(e.BestPose.Valid);
+    (Far ? FarAmbiguity : NearAmbiguity) += e.PoseAmbiguity / 200;
+    if (e.AltPose.Valid) ++Alternatives;
+    if (!Far) ++Cases, TruthInPair += AngleError(e.BestPose, c) < 3.0;
+
+    av::Detection Tag;
+    std::memcpy(Tag.p, c.Corners, sizeof(Tag.p));
+    // A homography that is a little off, so that it shows which one was used.
+    const double s = 82.5e-3;
+    for (int r = 0; r < 3; ++r) {
+      const double k[3] = {r == 0 ? Plain.fx : 0, r == 1 ? Plain.fy : 0, r == 0 ? Plain.cx : r == 1 ? Plain.cy : 1.0};
+      for (int j = 0; j < 3; ++j) {
+        const auto m = [&](int q) { return j == 2 ? c.t[q] : c.R[q][j] * s; };
+        Tag.H[r * 3 + j] = (k[0] * m(0) + k[1] * m(1) + k[2] * m(2)) / c.t[2];
+      }
+    }
+    double H[3][3];
+    std::memcpy(H, Tag.H, sizeof(H));
+    const av::TagPose Direct = av::PoseSolver(Plain, 0.165).Estimate(c.Corners, H), Through = Estimator.Estimate(Tag).BestPose;
+    CHECK(Direct.Valid && Direct.Error == Through.Error && !std::memcmp(Direct.R, Through.R, sizeof(Direct.R)) &&
+          !std::memcmp(Direct.t, Through.t, sizeof(Direct.t)));
+  }
+  std::printf("pose: ambiguity far %.3f near %.5f, second pose in %d of 400, near poses right %d of %d\n", FarAmbiguity, NearAmbiguity,
+              Alternatives, TruthInPair, Cases);
+  CHECK(FarAmbiguity > 0.3 && NearAmbiguity < 0.05 && TruthInPair == Cases);
+
+  // A tag seen exactly straight on gives a valid pose at once, the same every time.
+  const PoseCase Straight = PlaceTag(Plain, 0.165, 0.0, 0.0, 0.0, 0.0, 2.0);
+  const av::TagPoseEstimate First = Estimator.Estimate(Straight.Corners);
+  CheckEstimate(First);
+  CHECK(First.BestPose.Valid && PositionError(First.BestPose, Straight) < 1e-4);
+  for (int i = 0; i < 10; ++i) {
+    const av::TagPoseEstimate Again = Estimator.Estimate(Straight.Corners);
+    CHECK(Again.PoseAmbiguity == First.PoseAmbiguity && !std::memcmp(Again.BestPose.R, First.BestPose.R, sizeof(First.BestPose.R)));
+  }
+
+  // Input that is not a tag: no pose, ambiguity 0. The line runs through the principal point, so a lens keeps it (almost)
+  // straight only without tangential distortion; it is checked without a lens.
+  const double NaN = std::numeric_limits<double>::quiet_NaN(), Inf = std::numeric_limits<double>::infinity();
+  const double Bad[6][4][2] = {{{620.5, 380.5}, {630.5, 390.5}, {650.5, 410.5}, {660.5, 420.5}}, {{5, 5}, {5, 5}, {5, 5}, {5, 5}},
+                               {{0, 9}, {9, 9}, {9, 9}, {0, 0}},       {{NaN, 9}, {9, 9}, {9, 0}, {0, 0}},
+                               {{0, 9}, {9, Inf}, {9, 0}, {0, 0}},     {{1e300, 9}, {9, 1e300}, {9, 0}, {0, 0}}};
+  for (const av::CameraIntrinsics &Camera : Lenses) {
+    const av::PoseEstimator Any(Camera, 0.165);
+    for (const auto &b : Bad) {
+      if (&b == &Bad[0] && &Camera != &Lenses[0]) continue;
+      const av::TagPoseEstimate e = Any.Estimate(b);
+      CheckEstimate(e);
+      CHECK(!e.BestPose.Valid && !e.AltPose.Valid);
+    }
+  }
+  // Corners past the point where the lens model folds over are refused.
+  av::CameraIntrinsics Folding = Plain;
+  Folding.Distortion.k1 = -0.28;
+  const double Outside[4][2] = {{4000, 4100}, {4100, 4100}, {4100, 4000}, {4000, 4000}};
+  CHECK(!av::PoseEstimator(Folding, 0.165).Estimate(Outside).BestPose.Valid);
+  CHECK(av::PoseEstimator(Folding, 0.165).Estimate(Straight.Corners).BestPose.Valid);
+  CHECK(!av::PoseEstimator(Plain, 0.165).Estimate(av::Detection()).BestPose.Valid);
+
+  // Bad settings are refused.
+  const auto Refused = [&](const std::function<void(av::CameraIntrinsics &, double &)> &Set) {
+    av::CameraIntrinsics Camera = Plain;
+    double Size = 0.165;
+    Set(Camera, Size);
+    try {
+      av::PoseEstimator Unused(Camera, Size);
+    } catch (const av::Error &e) {
+      return e.GetCode() == av::ErrorCode::kInvalidArgument;
+    }
+    return false;
+  };
+  CHECK(!Refused([](av::CameraIntrinsics &, double &) {}));
+  CHECK(Refused([](av::CameraIntrinsics &, double &Size) { Size = 0; }));
+  CHECK(Refused([](av::CameraIntrinsics &Camera, double &) { Camera.fx = 0; }));
+  CHECK(Refused([&](av::CameraIntrinsics &Camera, double &) { Camera.cy = NaN; }));
+  CHECK(Refused([&](av::CameraIntrinsics &Camera, double &) { Camera.Distortion.k6 = Inf; }));
+
+  // One estimator, several threads.
+  const av::PoseEstimator Shared(Lenses[2], 0.165);
+  const PoseCase c = PlaceTag(Lenses[2], 0.165, 30.0, 10.0, 0.1, 0.1, 1.0);
+  const av::TagPoseEstimate Want = Shared.Estimate(c.Corners);
+  std::atomic<int> Different{0};
+  std::vector<std::thread> Threads;
+  for (int i = 0; i < 4; ++i) {
+    Threads.emplace_back([&] {
+      for (int k = 0; k < 200; ++k) {
+        const av::TagPoseEstimate Got = Shared.Estimate(c.Corners);
+        if (std::memcmp(Got.BestPose.R, Want.BestPose.R, sizeof(Want.BestPose.R)) != 0) ++Different;
+      }
+    });
+  }
+  for (std::thread &t : Threads) t.join();
+  CHECK(Different == 0);
+}
+
 }  // namespace
 
 // Runs one test group or all of them. Returns 0 on success, 1 on a failed check and 2 on an unknown group.
@@ -2156,6 +2398,7 @@ int main(int Argc, char **pArgv) {
   if (All || !std::strcmp(pWhich, "decimate")) TestDecimate(), Ran = true;
   if (All || !std::strcmp(pWhich, "threshold")) TestThreshold(), Ran = true;
   if (All || !std::strcmp(pWhich, "kernels")) TestKernels(), Ran = true;
+  if (All || !std::strcmp(pWhich, "pose")) TestPose(), Ran = true;
   if (!std::strcmp(pWhich, "plan")) TestPlan(Argc > 2 ? pArgv[2] : "tests/plan"), Ran = true;
   if (!Ran) {
     std::printf("unknown test group %s\n", pWhich);

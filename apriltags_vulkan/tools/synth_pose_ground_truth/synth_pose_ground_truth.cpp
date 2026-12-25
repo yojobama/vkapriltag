@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#include "vkapriltag/PoseEstimator.h"
+#include "vkapriltag/PoseSolver.h"
 #include "vkapriltag/TagDecoder.h"
 #include "vkapriltag/apriltag_family.h"
 #include "upstream/UpstreamAdapter.h"
@@ -37,7 +37,7 @@ extern "C" {
 namespace {
 
 using vkat::CameraIntrinsics;
-using vkat::PoseEstimator;
+using vkat::PoseSolver;
 using vkat::TagPose;
 
 constexpr double kPi = 3.14159265358979323846;
@@ -408,7 +408,7 @@ int Run(int Argc, char **pArgv) {
     td_ref->nthreads = 1;
     td_ref->refine_edges = RefineQuadEdges;
 
-    const PoseEstimator Est(Intr, TagSize);
+    const PoseSolver Est(Intr, TagSize);
 
     for (uint32_t Id : Ids) {
       // Render the canonical bitmap once per id at 32px/cell so warpPerspective's INTER_AREA always minifies.

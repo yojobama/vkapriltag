@@ -5,37 +5,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "vkapriltag/Detection.h"
+#include "vkapriltag/Error.h"
 #include "vkapriltag/Pose.h"
 #include "vkapriltag/Version.h"
 
 namespace vkat {
-
-enum class ErrorCode {
-  kInvalidArgument,  // an option or an argument is out of range
-  kUnsupported,      // the combination of options or the device cannot do it
-  kDevice,           // Vulkan or the driver failed
-  kRuntime,          // anything else
-};
-
-// Every failure the library reports.
-class Error : public std::runtime_error {
- public:
-  // Makes an error with a code and a text; what() returns the text.
-  // Code: the kind of failure.
-  // Message: what went wrong, for a person to read.
-  Error(ErrorCode Code, const std::string &Message) : std::runtime_error(Message), m_Code(Code) {}
-
-  // Returns the kind of failure.
-  ErrorCode GetCode() const { return m_Code; }
-
- private:
-  ErrorCode m_Code;
-};
 
 // How frames are processed.
 enum class Mode {
@@ -55,9 +33,23 @@ struct Level {
   uint32_t MaxTagPixels = 0;  // largest tag side this level looks for (0: no limit)
 };
 
+enum class DeviceType { kDiscrete, kIntegrated, kVirtual, kCpu, kOther };
+
+// A device that detectors can run on, as listed by Device::List().
+struct DeviceInfo {
+  int Index = -1;                        // for DeviceOptions::DeviceIndex; may change with drivers, GPUs or a restart
+  std::string Name;                      // as the driver reports it
+  DeviceType Type = DeviceType::kOther;  // kCpu is a software device, which needs DeviceOptions::AllowCpuDevice
+
+  // 32 hexadecimal digits that stay the same across restarts, to store in settings and look up at the next start; empty
+  // if the driver gives none. Some drivers build them from the slot the GPU is in, and two drivers for one GPU can report
+  // the same digits: compare `Name` as well.
+  std::string Uuid;
+};
+
 // The GPU the detectors run on. Several detectors (cameras) can share one.
 struct DeviceOptions {
-  int DeviceIndex = -1;          // -1 picks the best device (discrete before integrated)
+  int DeviceIndex = -1;          // from Device::List(); -1 picks the best device (discrete before integrated)
   bool AllowCpuDevice = false;   // permit a software rasteriser such as lavapipe
   uint32_t ExpectedStreams = 1;  // detectors that will run at the same time on this device
   bool Verbose = false;          // print the device and its limits when it is opened
@@ -65,6 +57,11 @@ struct DeviceOptions {
 
 class Device {
  public:
+  // Lists the devices that can be opened, best first: the first that is not kCpu is the one DeviceIndex -1 picks. Empty
+  // if there is none or no Vulkan driver is installed. Opens no device; throws Error (kDevice) if Vulkan fails.
+  // The variable APRILTAG_VK_DEVICE, if set, overrides DeviceIndex in Create() but does not change this list.
+  static std::vector<DeviceInfo> List();
+
   // Opens a Vulkan device. Detectors share it through the returned pointer, and it is closed when the last owner lets
   // go. Throws Error if no suitable device can be opened.
   // DeviceSettings: which device to take and how it will be used.
@@ -113,7 +110,7 @@ struct DetectorOptions {
   uint32_t MinTagPixels = 0;       // smallest tag side in full-resolution pixels; raises the cluster minimum (0: off)
   float ProbeMargin = 0.0f;        // drops a candidate whose unrefined decision margin (grey levels) is below this (0: off)
 
-  // Pose, from the detections' homographies, when `TagSize` is positive (in the unit you want the pose in; 0: no pose).
+  // Pose of every detection, when `TagSize` is positive (in the unit you want the pose in; 0: no pose).
   CameraIntrinsics Intrinsics;
   double TagSize = 0.0;
 
@@ -147,7 +144,7 @@ struct Timing {
 struct Result {
   bool Ready = false;  // false for the first `PipelineDepth` calls in kPipelined mode
   std::vector<Detection> Detections;
-  std::vector<TagPose> Poses;  // one per detection when pose is on
+  std::vector<TagPoseEstimate> Poses;  // one per detection when pose is on
   Timing FrameTiming;
 };
 

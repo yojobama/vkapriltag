@@ -62,6 +62,13 @@ assert min(xs) < tag.GetCentreX() < max(xs)
 assert any(tag.GetHomography(i) != 0.0 for i in range(9))
 assert result.FrameTiming.TotalMs > 0 and result.FrameTiming.Candidates >= 1
 
+# The list of devices; its first entry can be opened by index.
+devices = vk.Device.List()
+assert len(devices) > 0 and devices[0].Index >= 0 and devices[0].Name
+settings = vk.DeviceOptions()
+settings.DeviceIndex, settings.AllowCpuDevice = devices[0].Index, devices[0].Type == vk.DeviceType_kCpu
+assert devices[0].Name in vk.Device.Create(settings).Describe()
+
 # The result is a copy: it survives the next call.
 again = detector.DetectBuffer(bytearray(frame))
 assert again.Detections[0].Id == 316 and tag.Id == 316
@@ -87,7 +94,26 @@ o.TagSize = 0.1
 o.Families = vk.StringVector(["tag36h11"])
 o.MinWhiteBlackDiff, o.ProbeMargin = 5, 0.0
 posed = vk.Detector(o).DetectBuffer(frame)
-assert len(posed.Poses) == 1 and posed.Poses[0].Valid and posed.Poses[0].GetTranslation(2) > 0
+assert len(posed.Poses) == 1 and posed.Poses[0].BestPose.Valid
+depth = posed.Poses[0].BestPose.GetTranslation(2)
+assert depth > 0 and 0 <= posed.Poses[0].PoseAmbiguity <= 1
+
+# The pose estimator on its own, with lens distortion.
+tag = posed.Detections[0]
+corners = [v for i in range(4) for v in (tag.GetCornerX(i), tag.GetCornerY(i))]
+estimator = vk.PoseEstimator(o.Intrinsics, 0.1)
+assert estimator.Estimate(tag).BestPose.GetTranslation(2) == depth
+assert abs(estimator.EstimateCorners(vk.DoubleVector(corners)).BestPose.GetTranslation(2) - depth) < 1e-4 * depth
+camera = vk.CameraIntrinsics()
+camera.fx, camera.fy, camera.cx, camera.cy = 600.0, 600.0, 320.0, 240.0
+camera.Distortion.k1 = -0.3
+assert vk.PoseEstimator(camera, 0.1).Estimate(tag).BestPose.GetTranslation(2) != depth
+for bad in (lambda: estimator.EstimateCorners([1.0, 2.0]), lambda: vk.PoseEstimator(camera, 0.0)):
+    try:
+        bad()
+        raise SystemExit("bad pose input was accepted")
+    except ValueError:
+        pass
 
 # Pipelined mode through the same module.
 o.DetectionMode = vk.Mode_kPipelined
