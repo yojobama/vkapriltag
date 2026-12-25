@@ -93,7 +93,7 @@ set(GENERATED "\
 
 #include <cstring>
 
-namespace apriltag_vulkan::vk {
+namespace vkat::vk {
 namespace {
 
 ${ARRAYS}\
@@ -108,7 +108,7 @@ constexpr size_t kShaderCount = ${SHADER_COUNT};
 const EmbeddedShader *FindEmbeddedShader(const char *name) {
   if (name == nullptr) return nullptr;
   for (size_t i = 0; i < kShaderCount; ++i) {
-    if (std::strcmp(kShaders[i].name, name) == 0) return &kShaders[i];
+    if (std::strcmp(kShaders[i].pName, name) == 0) return &kShaders[i];
   }
   return nullptr;
 }
@@ -117,7 +117,7 @@ bool HasEmbeddedShaders() { return kShaderCount > 0; }
 
 uint64_t EmbeddedShaderCorpusHash() { return ${CORPUS_HASH}; }
 
-}  // namespace apriltag_vulkan::vk
+}  // namespace vkat::vk
 ")
 
 # Empty corpus: emit one inert entry (zero-length arrays are ill-formed) and keep kShaderCount at 0.

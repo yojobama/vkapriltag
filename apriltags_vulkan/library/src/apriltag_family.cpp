@@ -2,20 +2,20 @@
 
 #include <iostream>
 
-bool setup_tag_family(const apriltag_vulkan::Family **tf, const char *famname) {
-  *tf = apriltag_vulkan::Family::ByName(famname);
+bool SetupTagFamily(const vkat::Family **tf, const char *pFamname) {
+  *tf = vkat::Family::ByName(pFamname);
   if (*tf == nullptr) {
-    std::cerr << "Unknown tag family: " << famname << std::endl;
+    std::cerr << "Unknown tag family: " << pFamname << std::endl;
     return false;
   }
   return true;
 }
 
-void teardown_tag_family(const apriltag_vulkan::Family **tf, const char *) { *tf = nullptr; }
+void TeardownTagFamily(const vkat::Family **tf, const char *) { *tf = nullptr; }
 
-void print_detections(const std::vector<apriltag_vulkan::Detection> &detections) {
-  for (const apriltag_vulkan::Detection &det : detections) {
-    std::cout << "tag #: " << det.id << "  hamming: " << det.hamming << "  margin: " << det.decision_margin
-              << "  centre: (" << det.c[0] << ", " << det.c[1] << ")" << std::endl;
+void PrintDetections(const std::vector<vkat::Detection> &Detections) {
+  for (const vkat::Detection &Det : Detections) {
+    std::cout << "tag #: " << Det.Id << "  hamming: " << Det.Hamming << "  margin: " << Det.DecisionMargin
+              << "  centre: (" << Det.c[0] << ", " << Det.c[1] << ")" << std::endl;
   }
 }

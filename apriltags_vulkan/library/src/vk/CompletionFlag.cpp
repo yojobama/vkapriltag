@@ -2,66 +2,66 @@
 
 #include <atomic>
 
-namespace apriltag_vulkan::vk {
+namespace vkat::vk {
 
-CompletionFlag::CompletionFlag(const Context &ctx)
-    : device_(ctx.device()), use_word_(ctx.caps().has_device_coherent_memory) {
-  if (use_word_) {
-    buffer_ = Buffer(ctx, 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryKind::DeviceCoherentHost);
+CompletionFlag::CompletionFlag(const Context &Ctx)
+    : m_Device(Ctx.GetDevice()), m_UseWord(Ctx.GetCaps().HasDeviceCoherentMemory) {
+  if (m_UseWord) {
+    m_Buffer = Buffer(Ctx, 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryKind::kDeviceCoherentHost);
   } else {
-    VkEventCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_EVENT_CREATE_INFO;
-    CheckVk(vkCreateEvent(device_, &info, nullptr, &event_), "vkCreateEvent");
+    VkEventCreateInfo Info{};
+    Info.sType = VK_STRUCTURE_TYPE_EVENT_CREATE_INFO;
+    CheckVk(vkCreateEvent(m_Device, &Info, nullptr, &m_Event), "vkCreateEvent");
   }
   Arm();
 }
 
 CompletionFlag::~CompletionFlag() {
-  if (event_ != VK_NULL_HANDLE) vkDestroyEvent(device_, event_, nullptr);
+  if (m_Event != VK_NULL_HANDLE) vkDestroyEvent(m_Device, m_Event, nullptr);
 }
 
 void CompletionFlag::Arm() {
-  if (!use_word_) {
-    CheckVk(vkResetEvent(device_, event_), "vkResetEvent");
+  if (!m_UseWord) {
+    CheckVk(vkResetEvent(m_Device, m_Event), "vkResetEvent");
     return;
   }
-  reinterpret_cast<std::atomic<uint32_t> *>(buffer_.mapped())->store(0, std::memory_order_release);
+  reinterpret_cast<std::atomic<uint32_t> *>(m_Buffer.GetMapped())->store(0, std::memory_order_release);
 }
 
-void CompletionFlag::RecordSet(VkCommandBuffer cmd) const {
-  VkMemoryBarrier barrier{};
-  barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-  barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-  if (!use_word_) {
+void CompletionFlag::RecordSet(VkCommandBuffer Cmd) const {
+  VkMemoryBarrier Barrier{};
+  Barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+  Barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+  if (!m_UseWord) {
     // The results are visible to the host before the event is set.
-    barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0,
+    Barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &Barrier, 0, nullptr, 0,
                          nullptr);
-    vkCmdSetEvent(cmd, event_, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    vkCmdSetEvent(Cmd, m_Event, VK_PIPELINE_STAGE_TRANSFER_BIT);
     return;
   }
-  barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-  vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                       VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
-  vkCmdFillBuffer(cmd, buffer_.get(), 0, 4, 1);
+  Barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &Barrier, 0, nullptr, 0, nullptr);
+  vkCmdFillBuffer(Cmd, m_Buffer.Get(), 0, 4, 1);
 }
 
-bool CompletionFlag::Wait(std::chrono::microseconds limit) const {
-  const auto deadline = std::chrono::steady_clock::now() + limit;
-  if (!use_word_) {
+bool CompletionFlag::Wait(std::chrono::microseconds Limit) const {
+  const auto Deadline = std::chrono::steady_clock::now() + Limit;
+  if (!m_UseWord) {
     do {
-      const VkResult status = vkGetEventStatus(device_, event_);
-      if (status == VK_EVENT_SET) return true;
-      if (status != VK_EVENT_RESET) CheckVk(status, "vkGetEventStatus");
-    } while (std::chrono::steady_clock::now() < deadline);
+      const VkResult EventStatus = vkGetEventStatus(m_Device, m_Event);
+      if (EventStatus == VK_EVENT_SET) return true;
+      if (EventStatus != VK_EVENT_RESET) CheckVk(EventStatus, "vkGetEventStatus");
+    } while (std::chrono::steady_clock::now() < Deadline);
     return false;
   }
-  const auto *word = reinterpret_cast<const std::atomic<uint32_t> *>(buffer_.mapped());
+  const auto *pWord = reinterpret_cast<const std::atomic<uint32_t> *>(m_Buffer.GetMapped());
   do {
-    if (word->load(std::memory_order_acquire) != 0) return true;
-  } while (std::chrono::steady_clock::now() < deadline);
+    if (pWord->load(std::memory_order_acquire) != 0) return true;
+  } while (std::chrono::steady_clock::now() < Deadline);
   return false;
 }
 
-}  // namespace apriltag_vulkan::vk
+}  // namespace vkat::vk

@@ -8,36 +8,36 @@
 #include <stdexcept>
 #include <vector>
 
-namespace apriltag_vulkan::vk {
+namespace vkat::vk {
 
 namespace {
 
 struct TraceState {
-  std::mutex mutex;
-  std::atomic<bool> active{false};
-  std::string text;
+  std::mutex Mutex;
+  std::atomic<bool> Active{false};
+  std::string Text;
 };
 TraceState &Trace() {
   static TraceState s;
   return s;
 }
 
-std::string PushHash(const void *data, uint32_t bytes) {
+std::string PushHash(const void *pData, uint32_t Bytes) {
   uint64_t h = 1469598103934665603ull;
-  const unsigned char *p = static_cast<const unsigned char *>(data);
-  for (uint32_t i = 0; i < bytes; ++i) h = (h ^ p[i]) * 1099511628211ull;
-  char buf[40];
-  std::snprintf(buf, sizeof buf, "%u:%016llx", bytes, static_cast<unsigned long long>(h));
-  return buf;
+  const unsigned char *p = static_cast<const unsigned char *>(pData);
+  for (uint32_t i = 0; i < Bytes; ++i) h = (h ^ p[i]) * 1099511628211ull;
+  char Text[40];
+  std::snprintf(Text, sizeof Text, "%u:%016llx", Bytes, static_cast<unsigned long long>(h));
+  return Text;
 }
 
 const char *BarrierName(BarrierKind k) {
   switch (k) {
-    case BarrierKind::None: return "none";
-    case BarrierKind::Compute: return "compute";
-    case BarrierKind::ComputeAndTransfer: return "compute+transfer";
-    case BarrierKind::ComputeAndPredicate: return "compute+predicate";
-    case BarrierKind::ComputeTransferAndPredicate: return "compute+transfer+predicate";
+    case BarrierKind::kNone: return "none";
+    case BarrierKind::kCompute: return "compute";
+    case BarrierKind::kComputeAndTransfer: return "compute+transfer";
+    case BarrierKind::kComputeAndPredicate: return "compute+predicate";
+    case BarrierKind::kComputeTransferAndPredicate: return "compute+transfer+predicate";
   }
   return "?";
 }
@@ -46,334 +46,334 @@ const char *BarrierName(BarrierKind k) {
 
 void DispatchTrace::Start() {
   TraceState &t = Trace();
-  std::lock_guard<std::mutex> lock(t.mutex);
-  t.text.clear();
-  t.active.store(true);
+  std::lock_guard<std::mutex> Lock(t.Mutex);
+  t.Text.clear();
+  t.Active.store(true);
 }
 
 std::string DispatchTrace::Stop() {
   TraceState &t = Trace();
-  std::lock_guard<std::mutex> lock(t.mutex);
-  t.active.store(false);
-  return std::move(t.text);
+  std::lock_guard<std::mutex> Lock(t.Mutex);
+  t.Active.store(false);
+  return std::move(t.Text);
 }
 
-bool DispatchTrace::Active() { return Trace().active.load(std::memory_order_relaxed); }
+bool DispatchTrace::Active() { return Trace().Active.load(std::memory_order_relaxed); }
 
-void DispatchTrace::Note(const std::string &line) {
+void DispatchTrace::Note(const std::string &Line) {
   TraceState &t = Trace();
-  if (!t.active.load(std::memory_order_relaxed)) return;
-  std::lock_guard<std::mutex> lock(t.mutex);
-  t.text += line;
-  t.text += '\n';
+  if (!t.Active.load(std::memory_order_relaxed)) return;
+  std::lock_guard<std::mutex> Lock(t.Mutex);
+  t.Text += Line;
+  t.Text += '\n';
 }
 
-ComputePipeline::ComputePipeline(const Context &ctx, const ShaderSource &shader_source,
-                                 const std::vector<VkBuffer> &buffers,
-                                 uint32_t push_constant_bytes, WorkgroupSize workgroup_size,
-                                 std::vector<uint32_t> extra_specialisation_constants)
-    : device_(ctx.device()),
-      shader_(ctx.device(), shader_source),
-      push_constant_bytes_(push_constant_bytes),
-      workgroup_size_(workgroup_size),
-      label_(shader_source.label) {
+ComputePipeline::ComputePipeline(const Context &Ctx, const ShaderSource &Source,
+                                 const std::vector<VkBuffer> &Buffers,
+                                 uint32_t PushConstantBytes, WorkgroupSize GroupSize,
+                                 std::vector<uint32_t> ExtraSpecialisationConstants)
+    : m_Device(Ctx.GetDevice()),
+      m_Shader(Ctx.GetDevice(), Source),
+      m_PushConstantBytes(PushConstantBytes),
+      m_WorkgroupSize(GroupSize),
+      m_Label(Source.Label) {
   // Releases whatever was created so far if a later step throws.
   struct Cleanup {
-    ComputePipeline *self;
+    ComputePipeline *pSelf;
     ~Cleanup() {
-      if (self != nullptr) self->Destroy();
+      if (pSelf != nullptr) pSelf->Destroy();
     }
-  } cleanup{this};
-  for (int i = 0; i < 3; ++i) max_workgroup_count_[i] = ctx.caps().max_workgroup_count[i];
+  } Cleanup{this};
+  for (int i = 0; i < 3; ++i) m_MaxWorkgroupCount[i] = Ctx.GetCaps().MaxWorkgroupCount[i];
 
   // Fail at build time rather than with an obscure driver error later.
-  if (workgroup_size_.invocations() > ctx.caps().max_workgroup_invocations ||
-      workgroup_size_.x > ctx.caps().max_workgroup_size[0] ||
-      workgroup_size_.y > ctx.caps().max_workgroup_size[1] ||
-      workgroup_size_.z > ctx.caps().max_workgroup_size[2]) {
-    throw std::runtime_error(shader_source.label + ": requested workgroup size " +
-                             std::to_string(workgroup_size_.x) + "x" +
-                             std::to_string(workgroup_size_.y) + "x" +
-                             std::to_string(workgroup_size_.z) +
+  if (m_WorkgroupSize.Invocations() > Ctx.GetCaps().MaxWorkgroupInvocations ||
+      m_WorkgroupSize.x > Ctx.GetCaps().MaxWorkgroupSize[0] ||
+      m_WorkgroupSize.y > Ctx.GetCaps().MaxWorkgroupSize[1] ||
+      m_WorkgroupSize.z > Ctx.GetCaps().MaxWorkgroupSize[2]) {
+    throw std::runtime_error(Source.Label + ": requested workgroup size " +
+                             std::to_string(m_WorkgroupSize.x) + "x" +
+                             std::to_string(m_WorkgroupSize.y) + "x" +
+                             std::to_string(m_WorkgroupSize.z) +
                              " exceeds this device's compute limits");
   }
 
-  // Descriptor set layout: one storage buffer binding per entry in `buffers`.
-  std::vector<VkDescriptorSetLayoutBinding> bindings(buffers.size());
-  for (size_t i = 0; i < buffers.size(); ++i) {
-    bindings[i] = VkDescriptorSetLayoutBinding{};
-    bindings[i].binding = static_cast<uint32_t>(i);
-    bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[i].descriptorCount = 1;
-    bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+  // Descriptor set layout: one storage buffer binding per entry in `Buffers`.
+  std::vector<VkDescriptorSetLayoutBinding> Bindings(Buffers.size());
+  for (size_t i = 0; i < Buffers.size(); ++i) {
+    Bindings[i] = VkDescriptorSetLayoutBinding{};
+    Bindings[i].binding = static_cast<uint32_t>(i);
+    Bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    Bindings[i].descriptorCount = 1;
+    Bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
   }
 
-  VkDescriptorSetLayoutCreateInfo layout_info{};
-  layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-  layout_info.bindingCount = static_cast<uint32_t>(bindings.size());
-  layout_info.pBindings = bindings.data();
-  CheckVk(vkCreateDescriptorSetLayout(device_, &layout_info, nullptr, &set_layout_),
+  VkDescriptorSetLayoutCreateInfo LayoutInfo{};
+  LayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+  LayoutInfo.bindingCount = static_cast<uint32_t>(Bindings.size());
+  LayoutInfo.pBindings = Bindings.data();
+  CheckVk(vkCreateDescriptorSetLayout(m_Device, &LayoutInfo, nullptr, &m_SetLayout),
           "vkCreateDescriptorSetLayout");
 
-  VkPushConstantRange push_range{};
-  push_range.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-  push_range.offset = 0;
-  push_range.size = push_constant_bytes;
+  VkPushConstantRange PushRange{};
+  PushRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+  PushRange.offset = 0;
+  PushRange.size = PushConstantBytes;
 
-  VkPipelineLayoutCreateInfo pipeline_layout_info{};
-  pipeline_layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-  pipeline_layout_info.setLayoutCount = 1;
-  pipeline_layout_info.pSetLayouts = &set_layout_;
-  if (push_constant_bytes > 0) {
-    pipeline_layout_info.pushConstantRangeCount = 1;
-    pipeline_layout_info.pPushConstantRanges = &push_range;
+  VkPipelineLayoutCreateInfo PipelineLayoutInfo{};
+  PipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+  PipelineLayoutInfo.setLayoutCount = 1;
+  PipelineLayoutInfo.pSetLayouts = &m_SetLayout;
+  if (PushConstantBytes > 0) {
+    PipelineLayoutInfo.pushConstantRangeCount = 1;
+    PipelineLayoutInfo.pPushConstantRanges = &PushRange;
   }
-  CheckVk(vkCreatePipelineLayout(device_, &pipeline_layout_info, nullptr, &pipeline_layout_),
+  CheckVk(vkCreatePipelineLayout(m_Device, &PipelineLayoutInfo, nullptr, &m_PipelineLayout),
           "vkCreatePipelineLayout");
 
   // Workgroup dimensions are specialisation constants 0/1/2; caller constants follow from ID 3.
-  std::vector<uint32_t> spec_data = {workgroup_size_.x, workgroup_size_.y, workgroup_size_.z};
-  spec_data.insert(spec_data.end(), extra_specialisation_constants.begin(),
-                   extra_specialisation_constants.end());
-  std::vector<VkSpecializationMapEntry> spec_entries(spec_data.size());
-  for (uint32_t i = 0; i < spec_data.size(); ++i) {
-    spec_entries[i].constantID = i;
-    spec_entries[i].offset = i * sizeof(uint32_t);
-    spec_entries[i].size = sizeof(uint32_t);
+  std::vector<uint32_t> SpecData = {m_WorkgroupSize.x, m_WorkgroupSize.y, m_WorkgroupSize.z};
+  SpecData.insert(SpecData.end(), ExtraSpecialisationConstants.begin(),
+                  ExtraSpecialisationConstants.end());
+  std::vector<VkSpecializationMapEntry> SpecEntries(SpecData.size());
+  for (uint32_t i = 0; i < SpecData.size(); ++i) {
+    SpecEntries[i].constantID = i;
+    SpecEntries[i].offset = i * sizeof(uint32_t);
+    SpecEntries[i].size = sizeof(uint32_t);
   }
-  VkSpecializationInfo spec_info{};
-  spec_info.mapEntryCount = static_cast<uint32_t>(spec_entries.size());
-  spec_info.pMapEntries = spec_entries.data();
-  spec_info.dataSize = spec_data.size() * sizeof(uint32_t);
-  spec_info.pData = spec_data.data();
+  VkSpecializationInfo SpecInfo{};
+  SpecInfo.mapEntryCount = static_cast<uint32_t>(SpecEntries.size());
+  SpecInfo.pMapEntries = SpecEntries.data();
+  SpecInfo.dataSize = SpecData.size() * sizeof(uint32_t);
+  SpecInfo.pData = SpecData.data();
 
-  VkPipelineShaderStageCreateInfo stage_info{};
-  stage_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-  stage_info.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-  stage_info.module = shader_.module();
-  stage_info.pName = "main";
-  stage_info.pSpecializationInfo = &spec_info;
+  VkPipelineShaderStageCreateInfo StageInfo{};
+  StageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+  StageInfo.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+  StageInfo.module = m_Shader.GetModule();
+  StageInfo.pName = "main";
+  StageInfo.pSpecializationInfo = &SpecInfo;
 
-  VkComputePipelineCreateInfo pipeline_info{};
-  pipeline_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-  pipeline_info.stage = stage_info;
-  pipeline_info.layout = pipeline_layout_;
-  CheckVk(vkCreateComputePipelines(device_, ctx.pipeline_cache(), 1, &pipeline_info, nullptr,
-                                   &pipeline_),
+  VkComputePipelineCreateInfo PipelineInfo{};
+  PipelineInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+  PipelineInfo.stage = StageInfo;
+  PipelineInfo.layout = m_PipelineLayout;
+  CheckVk(vkCreateComputePipelines(m_Device, Ctx.GetPipelineCache(), 1, &PipelineInfo, nullptr,
+                                   &m_Pipeline),
           "vkCreateComputePipelines");
 
-  if (!buffers.empty()) {
-    VkDescriptorPoolSize pool_size{};
-    pool_size.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    pool_size.descriptorCount = static_cast<uint32_t>(buffers.size());
+  if (!Buffers.empty()) {
+    VkDescriptorPoolSize PoolSize{};
+    PoolSize.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    PoolSize.descriptorCount = static_cast<uint32_t>(Buffers.size());
 
-    VkDescriptorPoolCreateInfo pool_info{};
-    pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    pool_info.maxSets = 1;
-    pool_info.poolSizeCount = 1;
-    pool_info.pPoolSizes = &pool_size;
-    CheckVk(vkCreateDescriptorPool(device_, &pool_info, nullptr, &descriptor_pool_),
+    VkDescriptorPoolCreateInfo PoolInfo{};
+    PoolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    PoolInfo.maxSets = 1;
+    PoolInfo.poolSizeCount = 1;
+    PoolInfo.pPoolSizes = &PoolSize;
+    CheckVk(vkCreateDescriptorPool(m_Device, &PoolInfo, nullptr, &m_DescriptorPool),
             "vkCreateDescriptorPool");
 
-    VkDescriptorSetAllocateInfo set_alloc_info{};
-    set_alloc_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    set_alloc_info.descriptorPool = descriptor_pool_;
-    set_alloc_info.descriptorSetCount = 1;
-    set_alloc_info.pSetLayouts = &set_layout_;
-    CheckVk(vkAllocateDescriptorSets(device_, &set_alloc_info, &descriptor_set_),
+    VkDescriptorSetAllocateInfo SetAllocInfo{};
+    SetAllocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    SetAllocInfo.descriptorPool = m_DescriptorPool;
+    SetAllocInfo.descriptorSetCount = 1;
+    SetAllocInfo.pSetLayouts = &m_SetLayout;
+    CheckVk(vkAllocateDescriptorSets(m_Device, &SetAllocInfo, &m_DescriptorSet),
             "vkAllocateDescriptorSets");
 
-    std::vector<VkDescriptorBufferInfo> buffer_infos(buffers.size());
-    std::vector<VkWriteDescriptorSet> writes(buffers.size());
-    for (size_t i = 0; i < buffers.size(); ++i) {
-      buffer_infos[i] = VkDescriptorBufferInfo{buffers[i], 0, VK_WHOLE_SIZE};
+    std::vector<VkDescriptorBufferInfo> BufferInfos(Buffers.size());
+    std::vector<VkWriteDescriptorSet> Writes(Buffers.size());
+    for (size_t i = 0; i < Buffers.size(); ++i) {
+      BufferInfos[i] = VkDescriptorBufferInfo{Buffers[i], 0, VK_WHOLE_SIZE};
 
-      writes[i] = VkWriteDescriptorSet{};
-      writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-      writes[i].dstSet = descriptor_set_;
-      writes[i].dstBinding = static_cast<uint32_t>(i);
-      writes[i].descriptorCount = 1;
-      writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-      writes[i].pBufferInfo = &buffer_infos[i];
+      Writes[i] = VkWriteDescriptorSet{};
+      Writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      Writes[i].dstSet = m_DescriptorSet;
+      Writes[i].dstBinding = static_cast<uint32_t>(i);
+      Writes[i].descriptorCount = 1;
+      Writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+      Writes[i].pBufferInfo = &BufferInfos[i];
     }
-    vkUpdateDescriptorSets(device_, static_cast<uint32_t>(writes.size()), writes.data(), 0,
+    vkUpdateDescriptorSets(m_Device, static_cast<uint32_t>(Writes.size()), Writes.data(), 0,
                           nullptr);
   }
-  cleanup.self = nullptr;
+  Cleanup.pSelf = nullptr;
 }
 
 ComputePipeline::~ComputePipeline() { Destroy(); }
 
 void ComputePipeline::Destroy() {
-  if (descriptor_pool_) vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
-  if (pipeline_) vkDestroyPipeline(device_, pipeline_, nullptr);
-  if (pipeline_layout_) vkDestroyPipelineLayout(device_, pipeline_layout_, nullptr);
-  if (set_layout_) vkDestroyDescriptorSetLayout(device_, set_layout_, nullptr);
-  descriptor_pool_ = VK_NULL_HANDLE;
-  pipeline_ = VK_NULL_HANDLE;
-  pipeline_layout_ = VK_NULL_HANDLE;
-  set_layout_ = VK_NULL_HANDLE;
+  if (m_DescriptorPool) vkDestroyDescriptorPool(m_Device, m_DescriptorPool, nullptr);
+  if (m_Pipeline) vkDestroyPipeline(m_Device, m_Pipeline, nullptr);
+  if (m_PipelineLayout) vkDestroyPipelineLayout(m_Device, m_PipelineLayout, nullptr);
+  if (m_SetLayout) vkDestroyDescriptorSetLayout(m_Device, m_SetLayout, nullptr);
+  m_DescriptorPool = VK_NULL_HANDLE;
+  m_Pipeline = VK_NULL_HANDLE;
+  m_PipelineLayout = VK_NULL_HANDLE;
+  m_SetLayout = VK_NULL_HANDLE;
 }
 
-ComputePipeline::ComputePipeline(ComputePipeline &&other) noexcept
-    : device_(other.device_),
-      shader_(std::move(other.shader_)),
-      set_layout_(other.set_layout_),
-      pipeline_layout_(other.pipeline_layout_),
-      pipeline_(other.pipeline_),
-      descriptor_pool_(other.descriptor_pool_),
-      descriptor_set_(other.descriptor_set_),
-      push_constant_bytes_(other.push_constant_bytes_),
-      workgroup_size_(other.workgroup_size_),
-      label_(std::move(other.label_)) {
-  for (int i = 0; i < 3; ++i) max_workgroup_count_[i] = other.max_workgroup_count_[i];
-  other.set_layout_ = VK_NULL_HANDLE;
-  other.pipeline_layout_ = VK_NULL_HANDLE;
-  other.pipeline_ = VK_NULL_HANDLE;
-  other.descriptor_pool_ = VK_NULL_HANDLE;
-  other.descriptor_set_ = VK_NULL_HANDLE;
+ComputePipeline::ComputePipeline(ComputePipeline &&Other) noexcept
+    : m_Device(Other.m_Device),
+      m_Shader(std::move(Other.m_Shader)),
+      m_SetLayout(Other.m_SetLayout),
+      m_PipelineLayout(Other.m_PipelineLayout),
+      m_Pipeline(Other.m_Pipeline),
+      m_DescriptorPool(Other.m_DescriptorPool),
+      m_DescriptorSet(Other.m_DescriptorSet),
+      m_PushConstantBytes(Other.m_PushConstantBytes),
+      m_WorkgroupSize(Other.m_WorkgroupSize),
+      m_Label(std::move(Other.m_Label)) {
+  for (int i = 0; i < 3; ++i) m_MaxWorkgroupCount[i] = Other.m_MaxWorkgroupCount[i];
+  Other.m_SetLayout = VK_NULL_HANDLE;
+  Other.m_PipelineLayout = VK_NULL_HANDLE;
+  Other.m_Pipeline = VK_NULL_HANDLE;
+  Other.m_DescriptorPool = VK_NULL_HANDLE;
+  Other.m_DescriptorSet = VK_NULL_HANDLE;
 }
 
-ComputePipeline &ComputePipeline::operator=(ComputePipeline &&other) noexcept {
-  if (this != &other) {
+ComputePipeline &ComputePipeline::operator=(ComputePipeline &&Other) noexcept {
+  if (this != &Other) {
     Destroy();
-    device_ = other.device_;
-    shader_ = std::move(other.shader_);
-    set_layout_ = other.set_layout_;
-    pipeline_layout_ = other.pipeline_layout_;
-    pipeline_ = other.pipeline_;
-    descriptor_pool_ = other.descriptor_pool_;
-    descriptor_set_ = other.descriptor_set_;
-    push_constant_bytes_ = other.push_constant_bytes_;
-    workgroup_size_ = other.workgroup_size_;
-    label_ = std::move(other.label_);
-    for (int i = 0; i < 3; ++i) max_workgroup_count_[i] = other.max_workgroup_count_[i];
-    other.set_layout_ = VK_NULL_HANDLE;
-    other.pipeline_layout_ = VK_NULL_HANDLE;
-    other.pipeline_ = VK_NULL_HANDLE;
-    other.descriptor_pool_ = VK_NULL_HANDLE;
-    other.descriptor_set_ = VK_NULL_HANDLE;
+    m_Device = Other.m_Device;
+    m_Shader = std::move(Other.m_Shader);
+    m_SetLayout = Other.m_SetLayout;
+    m_PipelineLayout = Other.m_PipelineLayout;
+    m_Pipeline = Other.m_Pipeline;
+    m_DescriptorPool = Other.m_DescriptorPool;
+    m_DescriptorSet = Other.m_DescriptorSet;
+    m_PushConstantBytes = Other.m_PushConstantBytes;
+    m_WorkgroupSize = Other.m_WorkgroupSize;
+    m_Label = std::move(Other.m_Label);
+    for (int i = 0; i < 3; ++i) m_MaxWorkgroupCount[i] = Other.m_MaxWorkgroupCount[i];
+    Other.m_SetLayout = VK_NULL_HANDLE;
+    Other.m_PipelineLayout = VK_NULL_HANDLE;
+    Other.m_Pipeline = VK_NULL_HANDLE;
+    Other.m_DescriptorPool = VK_NULL_HANDLE;
+    Other.m_DescriptorSet = VK_NULL_HANDLE;
   }
   return *this;
 }
 
-void ComputePipeline::DispatchRaw(VkCommandBuffer cmd, uint32_t gx, uint32_t gy, uint32_t gz,
-                                  const void *push_constants, BarrierKind barrier) const {
+void ComputePipeline::DispatchRaw(VkCommandBuffer Cmd, uint32_t gx, uint32_t gy, uint32_t gz,
+                                  const void *pPushConstants, BarrierKind BarrierType) const {
   if (gx == 0 || gy == 0 || gz == 0) return;
-  if (gx > max_workgroup_count_[0] || gy > max_workgroup_count_[1] ||
-      gz > max_workgroup_count_[2]) {
+  if (gx > m_MaxWorkgroupCount[0] || gy > m_MaxWorkgroupCount[1] ||
+      gz > m_MaxWorkgroupCount[2]) {
     throw std::runtime_error("Compute dispatch exceeds maxComputeWorkGroupCount");
   }
 
-  vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
-  if (descriptor_set_ != VK_NULL_HANDLE) {
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout_, 0, 1,
-                           &descriptor_set_, 0, nullptr);
+  vkCmdBindPipeline(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_Pipeline);
+  if (m_DescriptorSet != VK_NULL_HANDLE) {
+    vkCmdBindDescriptorSets(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_PipelineLayout, 0, 1,
+                           &m_DescriptorSet, 0, nullptr);
   }
-  if (push_constant_bytes_ > 0) {
-    vkCmdPushConstants(cmd, pipeline_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0,
-                       push_constant_bytes_, push_constants);
-  }
-  if (DispatchTrace::Active()) {
-    DispatchTrace::Note("dispatch " + label_ + " grid=" + std::to_string(gx) + "," + std::to_string(gy) + "," +
-                        std::to_string(gz) + " push=" + PushHash(push_constants, push_constant_bytes_));
-  }
-  vkCmdDispatch(cmd, gx, gy, gz);
-  Barrier(cmd, barrier);
-}
-
-void ComputePipeline::DispatchIndirect(VkCommandBuffer cmd, VkBuffer indirect_buffer,
-                                       VkDeviceSize offset, const void *push_constants,
-                                       BarrierKind barrier) const {
-  vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
-  if (descriptor_set_ != VK_NULL_HANDLE) {
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout_, 0, 1,
-                           &descriptor_set_, 0, nullptr);
-  }
-  if (push_constant_bytes_ > 0) {
-    vkCmdPushConstants(cmd, pipeline_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0,
-                       push_constant_bytes_, push_constants);
+  if (m_PushConstantBytes > 0) {
+    vkCmdPushConstants(Cmd, m_PipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                       m_PushConstantBytes, pPushConstants);
   }
   if (DispatchTrace::Active()) {
-    DispatchTrace::Note("dispatch_indirect " + label_ + " offset=" + std::to_string(offset) +
-                        " push=" + PushHash(push_constants, push_constant_bytes_));
+    DispatchTrace::Note("dispatch " + m_Label + " grid=" + std::to_string(gx) + "," + std::to_string(gy) + "," +
+                        std::to_string(gz) + " push=" + PushHash(pPushConstants, m_PushConstantBytes));
   }
-  vkCmdDispatchIndirect(cmd, indirect_buffer, offset);
-  Barrier(cmd, barrier);
+  vkCmdDispatch(Cmd, gx, gy, gz);
+  Barrier(Cmd, BarrierType);
 }
 
-void ComputePipeline::Dispatch1D(VkCommandBuffer cmd, uint32_t elements,
-                                 const void *push_constants, BarrierKind barrier) const {
-  if (elements == 0) return;
-  const uint32_t groups = (elements + workgroup_size_.x - 1) / workgroup_size_.x;
-  DispatchRaw(cmd, groups, 1, 1, push_constants, barrier);
+void ComputePipeline::DispatchIndirect(VkCommandBuffer Cmd, VkBuffer IndirectBuffer,
+                                       VkDeviceSize Offset, const void *pPushConstants,
+                                       BarrierKind BarrierType) const {
+  vkCmdBindPipeline(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_Pipeline);
+  if (m_DescriptorSet != VK_NULL_HANDLE) {
+    vkCmdBindDescriptorSets(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_PipelineLayout, 0, 1,
+                           &m_DescriptorSet, 0, nullptr);
+  }
+  if (m_PushConstantBytes > 0) {
+    vkCmdPushConstants(Cmd, m_PipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                       m_PushConstantBytes, pPushConstants);
+  }
+  if (DispatchTrace::Active()) {
+    DispatchTrace::Note("dispatch_indirect " + m_Label + " offset=" + std::to_string(Offset) +
+                        " push=" + PushHash(pPushConstants, m_PushConstantBytes));
+  }
+  vkCmdDispatchIndirect(Cmd, IndirectBuffer, Offset);
+  Barrier(Cmd, BarrierType);
 }
 
-void ComputePipeline::Dispatch2D(VkCommandBuffer cmd, uint32_t width, uint32_t height,
-                                 const void *push_constants, BarrierKind barrier) const {
-  if (width == 0 || height == 0) return;
-  const uint32_t gx = (width + workgroup_size_.x - 1) / workgroup_size_.x;
-  const uint32_t gy = (height + workgroup_size_.y - 1) / workgroup_size_.y;
-  DispatchRaw(cmd, gx, gy, 1, push_constants, barrier);
+void ComputePipeline::Dispatch1D(VkCommandBuffer Cmd, uint32_t Elements,
+                                 const void *pPushConstants, BarrierKind BarrierType) const {
+  if (Elements == 0) return;
+  const uint32_t Groups = (Elements + m_WorkgroupSize.x - 1) / m_WorkgroupSize.x;
+  DispatchRaw(Cmd, Groups, 1, 1, pPushConstants, BarrierType);
 }
 
-void ComputePipeline::Barrier(VkCommandBuffer cmd, BarrierKind kind) {
-  if (kind == BarrierKind::None) return;
-  if (DispatchTrace::Active()) DispatchTrace::Note(std::string("barrier ") + BarrierName(kind));
+void ComputePipeline::Dispatch2D(VkCommandBuffer Cmd, uint32_t Width, uint32_t Height,
+                                 const void *pPushConstants, BarrierKind BarrierType) const {
+  if (Width == 0 || Height == 0) return;
+  const uint32_t gx = (Width + m_WorkgroupSize.x - 1) / m_WorkgroupSize.x;
+  const uint32_t gy = (Height + m_WorkgroupSize.y - 1) / m_WorkgroupSize.y;
+  DispatchRaw(Cmd, gx, gy, 1, pPushConstants, BarrierType);
+}
 
-  VkMemoryBarrier barrier{};
-  barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+void ComputePipeline::Barrier(VkCommandBuffer Cmd, BarrierKind Kind) {
+  if (Kind == BarrierKind::kNone) return;
+  if (DispatchTrace::Active()) DispatchTrace::Note(std::string("barrier ") + BarrierName(Kind));
 
-  VkPipelineStageFlags stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-  if (kind == BarrierKind::ComputeAndTransfer ||
-      kind == BarrierKind::ComputeTransferAndPredicate) {
-    stages |= VK_PIPELINE_STAGE_TRANSFER_BIT;
-    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+  VkMemoryBarrier BarrierType{};
+  BarrierType.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+
+  VkPipelineStageFlags Stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+  if (Kind == BarrierKind::kComputeAndTransfer ||
+      Kind == BarrierKind::kComputeTransferAndPredicate) {
+    Stages |= VK_PIPELINE_STAGE_TRANSFER_BIT;
+    BarrierType.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    BarrierType.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
                             VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
   } else {
-    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    BarrierType.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    BarrierType.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
   }
-  if (kind == BarrierKind::ComputeAndPredicate ||
-      kind == BarrierKind::ComputeTransferAndPredicate) {
+  if (Kind == BarrierKind::kComputeAndPredicate ||
+      Kind == BarrierKind::kComputeTransferAndPredicate) {
     // The predicate read writes nothing, so the source side is an execution dependency only.
-    stages |= VK_PIPELINE_STAGE_CONDITIONAL_RENDERING_BIT_EXT;
-    barrier.dstAccessMask |= VK_ACCESS_CONDITIONAL_RENDERING_READ_BIT_EXT;
+    Stages |= VK_PIPELINE_STAGE_CONDITIONAL_RENDERING_BIT_EXT;
+    BarrierType.dstAccessMask |= VK_ACCESS_CONDITIONAL_RENDERING_READ_BIT_EXT;
   }
 
-  vkCmdPipelineBarrier(cmd, stages, stages, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+  vkCmdPipelineBarrier(Cmd, Stages, Stages, 0, 1, &BarrierType, 0, nullptr, 0, nullptr);
 }
 
-void ComputePipeline::HostReadBarrier(VkCommandBuffer cmd) {
+void ComputePipeline::HostReadBarrier(VkCommandBuffer Cmd) {
   if (DispatchTrace::Active()) DispatchTrace::Note("barrier host_read");
-  VkMemoryBarrier barrier{};
-  barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-  barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-  barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-  vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                       VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+  VkMemoryBarrier BarrierType{};
+  BarrierType.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+  BarrierType.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+  BarrierType.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+  vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &BarrierType, 0, nullptr, 0, nullptr);
 }
 
-void ComputePipeline::TransferWriteBarrier(VkCommandBuffer cmd) {
+void ComputePipeline::TransferWriteBarrier(VkCommandBuffer Cmd) {
   if (DispatchTrace::Active()) DispatchTrace::Note("barrier transfer_write");
-  VkMemoryBarrier barrier{};
-  barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-  barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-  barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-  vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
-                       &barrier, 0, nullptr, 0, nullptr);
+  VkMemoryBarrier BarrierType{};
+  BarrierType.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+  BarrierType.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  BarrierType.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
+                       &BarrierType, 0, nullptr, 0, nullptr);
 }
 
-void ComputePipeline::IndirectDispatchBarrier(VkCommandBuffer cmd) {
+void ComputePipeline::IndirectDispatchBarrier(VkCommandBuffer Cmd) {
   if (DispatchTrace::Active()) DispatchTrace::Note("barrier indirect");
-  VkMemoryBarrier barrier{};
-  barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-  barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-  barrier.dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
-  vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                       VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0, 1, &barrier, 0, nullptr, 0,
+  VkMemoryBarrier BarrierType{};
+  BarrierType.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+  BarrierType.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+  BarrierType.dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+  vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0, 1, &BarrierType, 0, nullptr, 0,
                        nullptr);
 }
 
-}  // namespace apriltag_vulkan::vk
+}  // namespace vkat::vk

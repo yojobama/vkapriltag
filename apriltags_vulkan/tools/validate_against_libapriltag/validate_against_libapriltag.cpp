@@ -21,67 +21,67 @@ extern "C" {
 #include "apriltag.h"
 }
 
-using apriltag_vulkan::validate::AppendCsvRow;
-using apriltag_vulkan::validate::CompareCorners;
-using apriltag_vulkan::validate::ComputeStats;
-using apriltag_vulkan::validate::ExtractDetections;
-using apriltag_vulkan::validate::ImageMetrics;
-using apriltag_vulkan::validate::PrintGpuStageBreakdown;
-using apriltag_vulkan::validate::PrintHostSubmissionCost;
-using apriltag_vulkan::validate::FinishProfile;
-using apriltag_vulkan::validate::PrintIds;
-using apriltag_vulkan::validate::PrintTagDecodeStats;
-using apriltag_vulkan::validate::ProfileOptions;
-using apriltag_vulkan::validate::SortedIds;
-using apriltag_vulkan::validate::Stats;
+using vkat::validate::AppendCsvRow;
+using vkat::validate::CompareCorners;
+using vkat::validate::ComputeStats;
+using vkat::validate::ExtractDetections;
+using vkat::validate::ImageMetrics;
+using vkat::validate::PrintGpuStageBreakdown;
+using vkat::validate::PrintHostSubmissionCost;
+using vkat::validate::FinishProfile;
+using vkat::validate::PrintIds;
+using vkat::validate::PrintTagDecodeStats;
+using vkat::validate::ProfileOptions;
+using vkat::validate::SortedIds;
+using vkat::validate::Stats;
 
 namespace {
 
-void PrintStats(const char *label, const Stats &s, int iterations) {
-  std::cout << "  " << label << ": best=" << s.best << " ms";
-  if (iterations > 1) std::cout << ", median=" << s.median << " ms, worst=" << s.worst << " ms";
+void PrintStats(const char *pLabel, const Stats &s, int Iterations) {
+  std::cout << "  " << pLabel << ": best=" << s.Best << " ms";
+  if (Iterations > 1) std::cout << ", median=" << s.Median << " ms, worst=" << s.Worst << " ms";
   std::cout << std::endl;
 }
 
 }  // namespace
 
-int main(int argc, char **argv) {
-  std::string pgm_path;
-  std::string family_name = "tag36h11";
-  std::string csv_path;
-  // Repeats the whole pipeline (GPU + quad_decode + tag_decode) and reports best/median timings.
-  int iterations = 1;
-  // Matches DetectorConfig::decimation's default; kept equal to td_ref->quad_decimate below.
-  uint32_t decimation = 2;
-  ProfileOptions profile_opt;
+int main(int Argc, char **pArgv) {
+  std::string PgmPath;
+  std::string FamilyName = "tag36h11";
+  std::string CsvPath;
+  // Repeats the whole pipeline (GPU + QuadDecoder + tag_decode) and reports best/median timings.
+  int Iterations = 1;
+  // Matches DetectorConfig::decimation's default; kept equal to pTdRef->quad_decimate below.
+  uint32_t Decimation = 2;
+  ProfileOptions ProfileOpt;
 
-  for (int i = 1; i < argc; ++i) {
-    std::string arg = argv[i];
-    auto next = [&](const char *name) -> std::string {
-      if (i + 1 >= argc) throw std::runtime_error(std::string("missing value for ") + name);
-      return argv[++i];
+  for (int i = 1; i < Argc; ++i) {
+    std::string Arg = pArgv[i];
+    auto Next = [&](const char *pName) -> std::string {
+      if (i + 1 >= Argc) throw std::runtime_error(std::string("missing value for ") + pName);
+      return pArgv[++i];
     };
-    if (arg == "--pgm") {
-      pgm_path = next("--pgm");
-    } else if (arg == "--family") {
-      family_name = next("--family");
-    } else if (arg == "--iterations") {
-      iterations = std::max(1, std::stoi(next("--iterations")));
-    } else if (arg == "--csv") {
-      csv_path = next("--csv");
-    } else if (arg == "--profile") {
-      profile_opt.summary = true;
-    } else if (arg == "--trace") {
-      profile_opt.trace_path = next("--trace");
-    } else if (arg == "--decimation") {
-      decimation = static_cast<uint32_t>(std::max(1, std::stoi(next("--decimation"))));
+    if (Arg == "--pgm") {
+      PgmPath = Next("--pgm");
+    } else if (Arg == "--family") {
+      FamilyName = Next("--family");
+    } else if (Arg == "--iterations") {
+      Iterations = std::max(1, std::stoi(Next("--iterations")));
+    } else if (Arg == "--csv") {
+      CsvPath = Next("--csv");
+    } else if (Arg == "--profile") {
+      ProfileOpt.PrintSummary = true;
+    } else if (Arg == "--trace") {
+      ProfileOpt.TracePath = Next("--trace");
+    } else if (Arg == "--decimation") {
+      Decimation = static_cast<uint32_t>(std::max(1, std::stoi(Next("--decimation"))));
     } else {
-      std::cerr << "Unknown argument: " << arg << std::endl;
+      std::cerr << "Unknown argument: " << Arg << std::endl;
       return 1;
     }
   }
 
-  if (pgm_path.empty()) {
+  if (PgmPath.empty()) {
     std::cerr << "Usage: apriltag_vulkan_validate --pgm <file.pgm> [--family tag36h11] "
                  "[--iterations N] [--csv path.csv] [--decimation N] "
                  "[--profile] [--trace out.json]"
@@ -89,189 +89,189 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  std::vector<uint8_t> grey;
-  uint32_t width = 0, height = 0;
-  if (!apriltag_vulkan::LoadGreyPgm(pgm_path, &grey, &width, &height)) {
-    std::cerr << "Failed to load PGM: " << pgm_path << std::endl;
+  std::vector<uint8_t> Grey;
+  uint32_t Width = 0, Height = 0;
+  if (!vkat::LoadGreyPgm(PgmPath, &Grey, &Width, &Height)) {
+    std::cerr << "Failed to load PGM: " << PgmPath << std::endl;
     return 1;
   }
-  std::cout << "Loaded " << pgm_path << " (" << width << "x" << height << ")" << std::endl;
+  std::cout << "Loaded " << PgmPath << " (" << Width << "x" << Height << ")" << std::endl;
 
-  const apriltag_vulkan::Family *tf = nullptr;
-  if (!setup_tag_family(&tf, family_name.c_str())) {
+  const vkat::Family *tf = nullptr;
+  if (!SetupTagFamily(&tf, FamilyName.c_str())) {
     return 1;
   }
 
-  int result = 1;
+  int Result = 1;
   try {
     // --- Our pipeline: Vulkan GPU detector + CPU QuadDecode + TagDecoder ---
-    // td_ref runs with upstream's default config (refine_edges = true), so match it here.
-    apriltag_vulkan::TagDecoderConfig decoder_config;
-    decoder_config.families = {tf};
-    decoder_config.refine_edges = true;
+    // pTdRef runs with upstream's default config (RefineQuadEdges = true), so match it here.
+    vkat::TagDecoderConfig DecoderConfig;
+    DecoderConfig.pFamilies = {tf};
+    DecoderConfig.RefineQuadEdges = true;
 
-    profile_opt.Begin();
-    apriltag_vulkan::vk::Context ctx;
-    apriltag_vulkan::DetectorConfig config;
-    config.width = width;
-    config.height = height;
-    config.decimation = decimation;
-    config.tag_width = static_cast<uint32_t>(tf->width_at_border);
-    config.reversed_border = tf->reversed_border;
-    config.normal_border = !tf->reversed_border;
+    ProfileOpt.Begin();
+    vkat::vk::Context Ctx;
+    vkat::DetectorConfig Config;
+    Config.Width = Width;
+    Config.Height = Height;
+    Config.Decimation = Decimation;
+    Config.TagWidth = static_cast<uint32_t>(tf->WidthAtBorder);
+    Config.ReversedBorder = tf->ReversedBorder;
+    Config.NormalBorder = !tf->ReversedBorder;
 
-    apriltag_vulkan::GpuDetector detector(ctx, config);
-    apriltag_vulkan::QuadDecode quad_decode(config);
-    apriltag_vulkan::TagDecoder tag_decoder(decoder_config, decimation);
+    vkat::GpuDetector Detector(Ctx, Config);
+    vkat::QuadDecode QuadDecoder(Config);
+    vkat::TagDecoder DecodeStage(DecoderConfig, Decimation);
 
-    ImageMetrics metrics;
-    metrics.file = pgm_path;
-    metrics.width = width;
-    metrics.height = height;
-    metrics.iterations = iterations;
+    ImageMetrics Metrics;
+    Metrics.File = PgmPath;
+    Metrics.Width = Width;
+    Metrics.Height = Height;
+    Metrics.Iterations = Iterations;
 
     // Warm-up plus timed repeats of the whole pipeline; every iteration processes the same pixels.
-    std::vector<double> gpu_totals, quad_decode_totals, tag_decode_totals, pipeline_totals;
-    gpu_totals.reserve(static_cast<size_t>(iterations));
-    quad_decode_totals.reserve(static_cast<size_t>(iterations));
-    tag_decode_totals.reserve(static_cast<size_t>(iterations));
-    pipeline_totals.reserve(static_cast<size_t>(iterations));
+    std::vector<double> GpuTotals, QuadDecodeTotals, TagDecodeTotals, PipelineTotals;
+    GpuTotals.reserve(static_cast<size_t>(Iterations));
+    QuadDecodeTotals.reserve(static_cast<size_t>(Iterations));
+    TagDecodeTotals.reserve(static_cast<size_t>(Iterations));
+    PipelineTotals.reserve(static_cast<size_t>(Iterations));
 
-    const apriltag_vulkan::DetectionList *ours = nullptr;
-    apriltag_vulkan::GpuDetector::DetectProfile profile;
-    std::vector<apriltag_vulkan::DetectedQuad> quads;
+    const vkat::DetectionList *pOurs = nullptr;
+    vkat::GpuDetector::DetectProfile Profile;
+    std::vector<vkat::DetectedQuad> Quads;
 
-    for (int it = 0; it < iterations; ++it) {
+    for (int it = 0; it < Iterations; ++it) {
       const auto t0 = std::chrono::steady_clock::now();
-      detector.Detect(grey.data());
-      profile = detector.last_profile();
-      gpu_totals.push_back(profile.total_ms);
+      Detector.Detect(Grey.data());
+      Profile = Detector.GetLastProfile();
+      GpuTotals.push_back(Profile.TotalMs);
 
-      const auto t_quad0 = std::chrono::steady_clock::now();
-      quads = quad_decode.Decode(detector.last_line_fit_points);
-      const auto t_quad1 = std::chrono::steady_clock::now();
-      quad_decode_totals.push_back(
-          std::chrono::duration<double, std::milli>(t_quad1 - t_quad0).count());
+      const auto Quad0 = std::chrono::steady_clock::now();
+      Quads = QuadDecoder.Decode(Detector.LastLineFitPoints);
+      const auto Quad1 = std::chrono::steady_clock::now();
+      QuadDecodeTotals.push_back(
+          std::chrono::duration<double, std::milli>(Quad1 - Quad0).count());
 
-      const auto t_dec0 = std::chrono::steady_clock::now();
-      ours = &tag_decoder.Decode(quads, grey.data(), width, height, config.reversed_border);
-      const auto t_dec1 = std::chrono::steady_clock::now();
-      tag_decode_totals.push_back(
-          std::chrono::duration<double, std::milli>(t_dec1 - t_dec0).count());
+      const auto Dec0 = std::chrono::steady_clock::now();
+      pOurs = &DecodeStage.Decode(Quads, Grey.data(), Width, Height, Config.ReversedBorder);
+      const auto Dec1 = std::chrono::steady_clock::now();
+      TagDecodeTotals.push_back(
+          std::chrono::duration<double, std::milli>(Dec1 - Dec0).count());
 
-      pipeline_totals.push_back(std::chrono::duration<double, std::milli>(t_dec1 - t0).count());
+      PipelineTotals.push_back(std::chrono::duration<double, std::milli>(Dec1 - t0).count());
     }
 
-    metrics.gpu_total_ms = ComputeStats(gpu_totals);
-    metrics.quad_decode_ms = ComputeStats(quad_decode_totals);
-    metrics.tag_decode_ms = ComputeStats(tag_decode_totals);
-    metrics.pipeline_ms = ComputeStats(pipeline_totals);
-    metrics.candidate_quads = static_cast<uint32_t>(quads.size());
-    metrics.boundary_points = profile.boundary_points;
-    metrics.raw_blobs = profile.raw_blobs;
-    metrics.selected_blobs = profile.selected_blobs;
-    metrics.points = profile.points;
-    metrics.uf_iterations = profile.uf_iterations;
-    metrics.uf_converged = profile.uf_converged;
+    Metrics.GpuTotalMs = ComputeStats(GpuTotals);
+    Metrics.QuadDecodeMs = ComputeStats(QuadDecodeTotals);
+    Metrics.TagDecodeMs = ComputeStats(TagDecodeTotals);
+    Metrics.PipelineMs = ComputeStats(PipelineTotals);
+    Metrics.CandidateQuads = static_cast<uint32_t>(Quads.size());
+    Metrics.BoundaryPoints = Profile.BoundaryPoints;
+    Metrics.RawBlobs = Profile.RawBlobs;
+    Metrics.SelectedBlobs = Profile.SelectedBlobs;
+    Metrics.PointCount = Profile.Points;
+    Metrics.UfIterations = Profile.UfIterations;
+    Metrics.UfConverged = Profile.UfConverged;
     {
-      const apriltag_vulkan::QuadDecode::DpStats dp_stats = quad_decode.last_dp_stats();
-      metrics.dp_attempts = dp_stats.attempts;
-      metrics.dp_fallbacks = dp_stats.fallbacks;
+      const vkat::QuadDecode::DpStats DpStats = QuadDecoder.GetLastDpStats();
+      Metrics.DpAttempts = DpStats.Attempts;
+      Metrics.DpFallbacks = DpStats.Fallbacks;
     }
 
-    std::cout << quads.size() << " candidate quad(s) from the Vulkan pipeline." << std::endl;
-    std::cout << detector.DescribeSizing() << std::endl;
-    std::cout << "GPU profile (last iteration): total=" << profile.total_ms
-              << " ms (upload=" << profile.upload_ms
-              << ", threshold+label=" << profile.threshold_label_ms
-              << ", boundary=" << profile.boundary_ms << ", sort+group=" << profile.sort_group_ms
-              << ", linefit=" << profile.linefit_ms << ", readback=" << profile.readback_ms
+    std::cout << Quads.size() << " candidate quad(s) from the Vulkan pipeline." << std::endl;
+    std::cout << Detector.DescribeSizing() << std::endl;
+    std::cout << "GPU profile (last iteration): total=" << Profile.TotalMs
+              << " ms (upload=" << Profile.UploadMs
+              << ", threshold+label=" << Profile.ThresholdLabelMs
+              << ", boundary=" << Profile.BoundaryMs << ", sort+group=" << Profile.SortGroupMs
+              << ", linefit=" << Profile.LinefitMs << ", readback=" << Profile.ReadbackMs
               << " ms)" << std::endl;
-    std::cout << "  work: boundary_points=" << profile.boundary_points
-              << ", raw_blobs=" << profile.raw_blobs
-              << ", uf_iterations=" << profile.uf_iterations
-              << (profile.uf_converged ? "" : " (HIT LIMIT)")
-              << ", submits=" << profile.submits << ", blobs=" << profile.selected_blobs
-              << ", points=" << profile.points << std::endl;
-    std::cout << "  bytes: upload=" << profile.upload_bytes
-              << ", readback=" << profile.readback_bytes << std::endl;
-    PrintHostSubmissionCost(profile, PrintGpuStageBreakdown(profile));
-    std::cout << "Whole-pipeline stage timings over " << iterations << " iteration(s):" << std::endl;
-    PrintStats("GPU total", metrics.gpu_total_ms, iterations);
-    PrintStats("quad_decode", metrics.quad_decode_ms, iterations);
-    PrintStats("tag_decode", metrics.tag_decode_ms, iterations);
-    PrintStats("pipeline_total", metrics.pipeline_ms, iterations);
-    PrintTagDecodeStats(tag_decoder.last_stats());
-    if (metrics.dp_attempts > 0) {
-      std::cout << "DP corner seeding: " << metrics.dp_fallbacks << "/" << metrics.dp_attempts
+    std::cout << "  work: boundary_points=" << Profile.BoundaryPoints
+              << ", raw_blobs=" << Profile.RawBlobs
+              << ", uf_iterations=" << Profile.UfIterations
+              << (Profile.UfConverged ? "" : " (HIT LIMIT)")
+              << ", submits=" << Profile.Submits << ", blobs=" << Profile.SelectedBlobs
+              << ", points=" << Profile.Points << std::endl;
+    std::cout << "  bytes: upload=" << Profile.UploadBytes
+              << ", readback=" << Profile.ReadbackBytes << std::endl;
+    PrintHostSubmissionCost(Profile, PrintGpuStageBreakdown(Profile));
+    std::cout << "Whole-pipeline stage timings over " << Iterations << " iteration(s):" << std::endl;
+    PrintStats("GPU total", Metrics.GpuTotalMs, Iterations);
+    PrintStats("quad_decode", Metrics.QuadDecodeMs, Iterations);
+    PrintStats("tag_decode", Metrics.TagDecodeMs, Iterations);
+    PrintStats("pipeline_total", Metrics.PipelineMs, Iterations);
+    PrintTagDecodeStats(DecodeStage.GetLastStats());
+    if (Metrics.DpAttempts > 0) {
+      std::cout << "DP corner seeding: " << Metrics.DpFallbacks << "/" << Metrics.DpAttempts
                 << " blobs fell back to the combinatorial search ("
-                << (100.0 * metrics.dp_fallbacks / metrics.dp_attempts) << "%)" << std::endl;
+                << (100.0 * Metrics.DpFallbacks / Metrics.DpAttempts) << "%)" << std::endl;
     }
 
     std::cout << "--- Our detections ---" << std::endl;
-    print_detections(*ours);
-    std::vector<apriltag_vulkan::validate::DetectionInfo> our_dets = ExtractDetections(*ours);
-    std::vector<int> our_ids = SortedIds(our_dets);
+    PrintDetections(*pOurs);
+    std::vector<vkat::validate::DetectionInfo> OurDetections = ExtractDetections(*pOurs);
+    std::vector<int> OurIds = SortedIds(OurDetections);
 
     // --- Reference: the fetched apriltag library's own, unmodified,
     // full CPU detection pipeline (threshold -> quad detection -> decode),
     // run independently on the exact same pixels. ---
-    apriltag_family_t *up_family = upstream::CreateFamily(family_name.c_str());
-    apriltag_detector_t *td_ref = apriltag_detector_create();
-    apriltag_detector_add_family(td_ref, up_family);
-    td_ref->quad_decimate = static_cast<float>(decimation);
-    td_ref->nthreads = 1;
+    apriltag_family_t *pUpFamily = upstream::CreateFamily(FamilyName.c_str());
+    apriltag_detector_t *pTdRef = apriltag_detector_create();
+    apriltag_detector_add_family(pTdRef, pUpFamily);
+    pTdRef->quad_decimate = static_cast<float>(Decimation);
+    pTdRef->nthreads = 1;
 
-    image_u8_t im{
-        .width = static_cast<int32_t>(width),
-        .height = static_cast<int32_t>(height),
-        .stride = static_cast<int32_t>(width),
-        .buf = grey.data(),
+    image_u8_t Im{
+        .width = static_cast<int32_t>(Width),
+        .height = static_cast<int32_t>(Height),
+        .stride = static_cast<int32_t>(Width),
+        .buf = Grey.data(),
     };
     const auto t2 = std::chrono::steady_clock::now();
-    zarray_t *ref = apriltag_detector_detect(td_ref, &im);
+    zarray_t *pRef = apriltag_detector_detect(pTdRef, &Im);
     const auto t3 = std::chrono::steady_clock::now();
     std::cout << "Reference detection time: "
               << std::chrono::duration_cast<std::chrono::milliseconds>(t3 - t2).count()
               << " ms" << std::endl;
     std::cout << "--- Reference (official libapriltag) detections ---" << std::endl;
-    const std::vector<apriltag_vulkan::Detection> ref_list = upstream::ToDetections(ref);
-    print_detections(ref_list);
-    std::vector<apriltag_vulkan::validate::DetectionInfo> ref_dets = ExtractDetections(ref_list);
-    std::vector<int> ref_ids = SortedIds(ref_dets);
+    const std::vector<vkat::Detection> RefList = upstream::ToDetections(pRef);
+    PrintDetections(RefList);
+    std::vector<vkat::validate::DetectionInfo> RefDetections = ExtractDetections(RefList);
+    std::vector<int> RefIds = SortedIds(RefDetections);
 
-    PrintIds("Our tag IDs", our_ids);
-    PrintIds("Reference tag IDs", ref_ids);
+    PrintIds("Our tag IDs", OurIds);
+    PrintIds("Reference tag IDs", RefIds);
 
-    metrics.corners = CompareCorners(our_dets, ref_dets);
-    if (metrics.corners.compared_tags > 0) {
-      std::cout << "Corner RMS over " << metrics.corners.compared_tags
-                << " tag(s) present in both: mean=" << metrics.corners.mean_rms
-                << " px, max=" << metrics.corners.max_rms << " px" << std::endl;
+    Metrics.Corners = CompareCorners(OurDetections, RefDetections);
+    if (Metrics.Corners.ComparedTags > 0) {
+      std::cout << "Corner RMS over " << Metrics.Corners.ComparedTags
+                << " tag(s) present in both: mean=" << Metrics.Corners.MeanRms
+                << " px, max=" << Metrics.Corners.MaxRms << " px" << std::endl;
     }
 
-    metrics.ids_match = (our_ids == ref_ids);
-    if (metrics.ids_match) {
+    Metrics.IdsMatch = (OurIds == RefIds);
+    if (Metrics.IdsMatch) {
       std::cout << "MATCH: decoded tag ID set agrees with the official libapriltag detector."
                << std::endl;
-      result = 0;
+      Result = 0;
     } else {
       std::cout << "MISMATCH: decoded tag ID set differs from the official libapriltag detector."
                << std::endl;
-      result = 1;
+      Result = 1;
     }
 
-    if (!csv_path.empty()) AppendCsvRow(csv_path, metrics);
-    FinishProfile(profile_opt);
+    if (!CsvPath.empty()) AppendCsvRow(CsvPath, Metrics);
+    FinishProfile(ProfileOpt);
 
-    apriltag_detections_destroy(ref);
-    apriltag_detector_destroy(td_ref);
-    upstream::DestroyFamily(up_family, family_name.c_str());
+    apriltag_detections_destroy(pRef);
+    apriltag_detector_destroy(pTdRef);
+    upstream::DestroyFamily(pUpFamily, FamilyName.c_str());
   } catch (const std::exception &e) {
     std::cerr << "Fatal error: " << e.what() << std::endl;
-    result = 1;
+    Result = 1;
   }
 
-  teardown_tag_family(&tf, family_name.c_str());
-  return result;
+  TeardownTagFamily(&tf, FamilyName.c_str());
+  return Result;
 }

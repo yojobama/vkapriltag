@@ -10,17 +10,17 @@
 #define VKAPRILTAG_PROFILING 1
 #endif
 
-namespace apriltag_vulkan::prof {
+namespace vkat::prof {
 
 using Ns = int64_t;  // nanoseconds on steady_clock's timeline
 
 namespace detail {
-extern std::atomic<bool> g_enabled;
-void Record(const char *name, Ns t0, Ns t1, int64_t arg);
+extern std::atomic<bool> g_Enabled;
+void Record(const char *pName, Ns t0, Ns t1, int64_t Arg);
 }  // namespace detail
 
 #if VKAPRILTAG_PROFILING
-inline bool Enabled() { return detail::g_enabled.load(std::memory_order_relaxed); }
+inline bool Enabled() { return detail::g_Enabled.load(std::memory_order_relaxed); }
 #else
 constexpr bool Enabled() { return false; }
 #endif
@@ -36,19 +36,19 @@ bool EnableFromEnv();
 const std::string &EnvTracePath();
 
 // Names the calling thread in the trace. The string is copied.
-void SetThreadName(const char *name);
+void SetThreadName(const char *pName);
 
 // A named virtual track (for example "GPU") for spans that did not run on a host thread. Returns
 // an id for Complete(); registering the same name twice returns the same id.
-uint32_t Track(const char *name);
+uint32_t Track(const char *pName);
 
-// Records a span with explicit timestamps on a virtual track. `name` must outlive the profiler
-// (use a string literal or a static table). `arg` is shown as args.v in the trace.
-void Complete(uint32_t track, const char *name, Ns t0, Ns t1, int64_t arg = 0);
+// Records a span with explicit timestamps on a virtual track. `pName` must outlive the profiler
+// (use a string literal or a static table). `Arg` is shown as args.v in the trace.
+void Complete(uint32_t TraceTrack, const char *pName, Ns t0, Ns t1, int64_t Arg = 0);
 
 // As Complete(), on the calling thread's track; for phases the caller has already timed.
-inline void CompleteHere(const char *name, Ns t0, Ns t1, int64_t arg = 0) {
-  if (Enabled()) detail::Record(name, t0, t1, arg);
+inline void CompleteHere(const char *pName, Ns t0, Ns t1, int64_t Arg = 0) {
+  if (Enabled()) detail::Record(pName, t0, t1, Arg);
 }
 
 // Discards every recorded event and the drop count; thread and track names are kept.
@@ -63,35 +63,35 @@ std::string Summary();
 
 // Chrome Trace Event JSON ("traceEvents" with complete events). Returns false if the file cannot
 // be written.
-bool WriteTrace(const std::string &path);
+bool WriteTrace(const std::string &Path);
 
-// Records [construction, destruction) under `name` on the calling thread; set_arg() attaches one
+// Records [construction, destruction) under `pName` on the calling thread; SetArg() attaches one
 // integer.
 class Scope {
  public:
-  explicit Scope(const char *name) {
+  explicit Scope(const char *pName) {
     if (Enabled()) {
-      name_ = name;
-      t0_ = NowNs();
+      m_pName = pName;
+      m_T0 = NowNs();
     }
   }
   ~Scope() {
-    if (name_ != nullptr) detail::Record(name_, t0_, NowNs(), arg_);
+    if (m_pName != nullptr) detail::Record(m_pName, m_T0, NowNs(), m_Arg);
   }
   Scope(const Scope &) = delete;
   Scope &operator=(const Scope &) = delete;
 
-  void set_arg(int64_t arg) { arg_ = arg; }
+  void SetArg(int64_t Arg) { m_Arg = Arg; }
 
  private:
-  const char *name_ = nullptr;  // null while disabled
-  Ns t0_ = 0;
-  int64_t arg_ = 0;
+  const char *m_pName = nullptr;  // null while disabled
+  Ns m_T0 = 0;
+  int64_t m_Arg = 0;
 };
 
-}  // namespace apriltag_vulkan::prof
+}  // namespace vkat::prof
 
 #define VKA_PROF_CAT2(a, b) a##b
 #define VKA_PROF_CAT(a, b) VKA_PROF_CAT2(a, b)
 #define VKA_PROF_SCOPE(name) \
-  ::apriltag_vulkan::prof::Scope VKA_PROF_CAT(vka_prof_scope_, __LINE__)(name)
+  ::vkat::prof::Scope VKA_PROF_CAT(vka_prof_scope_, __LINE__)(name)

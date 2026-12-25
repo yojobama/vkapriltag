@@ -20,16 +20,16 @@
 #include <unistd.h>
 #endif
 
-namespace apriltag_vulkan::vk {
+namespace vkat::vk {
 
 namespace {
 
 namespace fs = std::filesystem;
 
-uint64_t Fnv1a(const void *data, size_t size, uint64_t seed = 14695981039346656037ull) {
-  const uint8_t *p = static_cast<const uint8_t *>(data);
-  uint64_t h = seed;
-  for (size_t i = 0; i < size; ++i) {
+uint64_t Fnv1a(const void *pData, size_t Size, uint64_t Seed = 14695981039346656037ull) {
+  const uint8_t *p = static_cast<const uint8_t *>(pData);
+  uint64_t h = Seed;
+  for (size_t i = 0; i < Size; ++i) {
     h ^= p[i];
     h *= 1099511628211ull;
   }
@@ -44,54 +44,54 @@ std::string HexU32(uint32_t v) {
   return os.str();
 }
 
-std::string HexBytes(const uint8_t *data, size_t size) {
+std::string HexBytes(const uint8_t *pData, size_t Size) {
   std::ostringstream os;
   os << std::hex;
-  for (size_t i = 0; i < size; ++i) {
+  for (size_t i = 0; i < Size; ++i) {
     os.width(2);
     os.fill('0');
-    os << static_cast<unsigned>(data[i]);
+    os << static_cast<unsigned>(pData[i]);
   }
   return os.str();
 }
 
-// Hashes the .spv files under `shader_dir` so a shader rebuild lands on a different cache file.
-uint64_t HashShaderDir(const std::string &shader_dir) {
-  std::vector<fs::path> files;
+// Hashes the .spv files under `ShaderDir` so a shader rebuild lands on a different cache file.
+uint64_t HashShaderDir(const std::string &ShaderDir) {
+  std::vector<fs::path> Files;
   std::error_code ec;
-  for (const auto &entry : fs::directory_iterator(shader_dir, ec)) {
-    if (entry.is_regular_file() && entry.path().extension() == ".spv") {
-      files.push_back(entry.path());
+  for (const auto &Entry : fs::directory_iterator(ShaderDir, ec)) {
+    if (Entry.is_regular_file() && Entry.path().extension() == ".spv") {
+      Files.push_back(Entry.path());
     }
   }
-  std::sort(files.begin(), files.end());
+  std::sort(Files.begin(), Files.end());
 
   uint64_t h = 14695981039346656037ull;
-  for (const auto &path : files) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file.is_open()) continue;
-    std::vector<char> buf((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    h = Fnv1a(buf.data(), buf.size(), h);
+  for (const auto &Path : Files) {
+    std::ifstream File(Path, std::ios::binary);
+    if (!File.is_open()) continue;
+    std::vector<char> Buffer((std::istreambuf_iterator<char>(File)), std::istreambuf_iterator<char>());
+    h = Fnv1a(Buffer.data(), Buffer.size(), h);
   }
   return h;
 }
 
 // Cache directory: APRILTAG_VK_CACHE_DIR, then platform conventions; empty disables caching.
 std::string CacheDirectory() {
-  const Options env = Options::Current();
-  if (const auto override_dir = env.String("APRILTAG_VK_CACHE_DIR")) {
-    if (!override_dir->empty()) return *override_dir;
+  const Options Env = Options::Current();
+  if (const auto OverrideDir = Env.String("APRILTAG_VK_CACHE_DIR")) {
+    if (!OverrideDir->empty()) return *OverrideDir;
   }
 #ifdef _WIN32
-  if (const auto local_appdata = env.String("LOCALAPPDATA")) {
-    if (!local_appdata->empty()) return *local_appdata + "\\vkapriltag";
+  if (const auto LocalAppdata = Env.String("LOCALAPPDATA")) {
+    if (!LocalAppdata->empty()) return *LocalAppdata + "\\vkapriltag";
   }
 #else
-  if (const auto xdg_cache = env.String("XDG_CACHE_HOME")) {
-    if (!xdg_cache->empty()) return *xdg_cache + "/vkapriltag";
+  if (const auto XdgCache = Env.String("XDG_CACHE_HOME")) {
+    if (!XdgCache->empty()) return *XdgCache + "/vkapriltag";
   }
-  if (const auto home = env.String("HOME")) {
-    if (!home->empty()) return *home + "/.cache/vkapriltag";
+  if (const auto Home = Env.String("HOME")) {
+    if (!Home->empty()) return *Home + "/.cache/vkapriltag";
   }
 #endif
   return "";
@@ -104,59 +104,59 @@ constexpr size_t kMaxCacheFileBytes = 16u * 1024 * 1024;
 // The driver's VkPipelineCacheHeaderVersionOne is validated separately.
 constexpr size_t kOurHeaderBytes = sizeof(uint64_t);
 
-std::vector<uint8_t> LoadValidated(const std::string &file_path, VkPhysicalDevice physical_device,
-                                   bool verbose) {
-  std::ifstream file(file_path, std::ios::binary | std::ios::ate);
-  if (!file.is_open()) return {};
+std::vector<uint8_t> LoadValidated(const std::string &FilePath, VkPhysicalDevice PhysicalDevice,
+                                   bool Verbose) {
+  std::ifstream File(FilePath, std::ios::binary | std::ios::ate);
+  if (!File.is_open()) return {};
 
-  const std::streamsize size = file.tellg();
-  if (size <= static_cast<std::streamsize>(kOurHeaderBytes) ||
-      size > static_cast<std::streamsize>(kMaxCacheFileBytes)) {
+  const std::streamsize Size = File.tellg();
+  if (Size <= static_cast<std::streamsize>(kOurHeaderBytes) ||
+      Size > static_cast<std::streamsize>(kMaxCacheFileBytes)) {
     return {};
   }
-  file.seekg(0);
-  std::vector<uint8_t> raw(static_cast<size_t>(size));
-  file.read(reinterpret_cast<char *>(raw.data()), size);
-  if (!file) return {};
+  File.seekg(0);
+  std::vector<uint8_t> Raw(static_cast<size_t>(Size));
+  File.read(reinterpret_cast<char *>(Raw.data()), Size);
+  if (!File) return {};
 
-  uint64_t stored_hash = 0;
-  std::memcpy(&stored_hash, raw.data(), sizeof(stored_hash));
-  std::vector<uint8_t> payload(raw.begin() + kOurHeaderBytes, raw.end());
-  if (Fnv1a(payload.data(), payload.size()) != stored_hash) {
-    if (verbose) {
-      std::cerr << "apriltag_vulkan: pipeline cache " << file_path
+  uint64_t StoredHash = 0;
+  std::memcpy(&StoredHash, Raw.data(), sizeof(StoredHash));
+  std::vector<uint8_t> Payload(Raw.begin() + kOurHeaderBytes, Raw.end());
+  if (Fnv1a(Payload.data(), Payload.size()) != StoredHash) {
+    if (Verbose) {
+      std::cerr << "apriltag_vulkan: pipeline cache " << FilePath
                 << " failed checksum validation; ignoring." << std::endl;
     }
     return {};
   }
 
-  if (payload.size() < sizeof(VkPipelineCacheHeaderVersionOne)) return {};
-  VkPipelineCacheHeaderVersionOne header{};
-  std::memcpy(&header, payload.data(), sizeof(header));
+  if (Payload.size() < sizeof(VkPipelineCacheHeaderVersionOne)) return {};
+  VkPipelineCacheHeaderVersionOne Header{};
+  std::memcpy(&Header, Payload.data(), sizeof(Header));
 
-  VkPhysicalDeviceProperties props{};
-  vkGetPhysicalDeviceProperties(physical_device, &props);
+  VkPhysicalDeviceProperties Props{};
+  vkGetPhysicalDeviceProperties(PhysicalDevice, &Props);
 
-  if (header.headerVersion != VK_PIPELINE_CACHE_HEADER_VERSION_ONE ||
-      header.vendorID != props.vendorID || header.deviceID != props.deviceID ||
-      std::memcmp(header.pipelineCacheUUID, props.pipelineCacheUUID, VK_UUID_SIZE) != 0) {
-    if (verbose) {
-      std::cerr << "apriltag_vulkan: pipeline cache " << file_path
+  if (Header.headerVersion != VK_PIPELINE_CACHE_HEADER_VERSION_ONE ||
+      Header.vendorID != Props.vendorID || Header.deviceID != Props.deviceID ||
+      std::memcmp(Header.pipelineCacheUUID, Props.pipelineCacheUUID, VK_UUID_SIZE) != 0) {
+    if (Verbose) {
+      std::cerr << "apriltag_vulkan: pipeline cache " << FilePath
                 << " does not match the selected device; ignoring." << std::endl;
     }
     return {};
   }
 
-  return payload;
+  return Payload;
 }
 
 }  // namespace
 
-std::string PipelineCache::CacheFilePath(VkPhysicalDevice physical_device,
-                                         uint64_t shader_corpus_hash, bool verbose) const {
-  const std::string dir = CacheDirectory();
-  if (dir.empty()) {
-    if (verbose) {
+std::string PipelineCache::CacheFilePath(VkPhysicalDevice PhysicalDevice,
+                                         uint64_t ShaderCorpusHash, bool Verbose) const {
+  const std::string Dir = CacheDirectory();
+  if (Dir.empty()) {
+    if (Verbose) {
       std::cerr << "apriltag_vulkan: no writable cache directory found "
                    "(set APRILTAG_VK_CACHE_DIR to enable pipeline caching); disabled."
                 << std::endl;
@@ -164,74 +164,74 @@ std::string PipelineCache::CacheFilePath(VkPhysicalDevice physical_device,
     return "";
   }
   std::error_code ec;
-  fs::create_directories(dir, ec);
+  fs::create_directories(Dir, ec);
   if (ec) {
-    if (verbose) {
-      std::cerr << "apriltag_vulkan: could not create pipeline cache directory " << dir << ": "
+    if (Verbose) {
+      std::cerr << "apriltag_vulkan: could not create pipeline cache directory " << Dir << ": "
                 << ec.message() << "; disabled." << std::endl;
     }
     return "";
   }
 
-  VkPhysicalDeviceProperties props{};
-  vkGetPhysicalDeviceProperties(physical_device, &props);
+  VkPhysicalDeviceProperties Props{};
+  vkGetPhysicalDeviceProperties(PhysicalDevice, &Props);
 
-  std::ostringstream name;
-  name << "vkapriltag-" << HexU32(props.vendorID) << "-" << HexU32(props.deviceID) << "-"
-       << HexBytes(props.pipelineCacheUUID, VK_UUID_SIZE) << "-" << std::hex << shader_corpus_hash
+  std::ostringstream Name;
+  Name << "vkapriltag-" << HexU32(Props.vendorID) << "-" << HexU32(Props.deviceID) << "-"
+       << HexBytes(Props.pipelineCacheUUID, VK_UUID_SIZE) << "-" << std::hex << ShaderCorpusHash
        << ".vkpc";
 
-  return (fs::path(dir) / name.str()).string();
+  return (fs::path(Dir) / Name.str()).string();
 }
 
-PipelineCache::PipelineCache(VkDevice device, VkPhysicalDevice physical_device,
-                             const std::string &shader_dir, bool enabled, bool verbose)
+PipelineCache::PipelineCache(VkDevice Device, VkPhysicalDevice PhysicalDevice,
+                             const std::string &ShaderDir, bool Enabled, bool Verbose)
     // Skip the directory scan when caching is off; the hash only names the cache file.
-    : PipelineCache(device, physical_device, enabled ? HashShaderDir(shader_dir) : 0, enabled,
-                    verbose) {}
+    : PipelineCache(Device, PhysicalDevice, Enabled ? HashShaderDir(ShaderDir) : 0, Enabled,
+                    Verbose) {}
 
-PipelineCache::PipelineCache(VkDevice device, VkPhysicalDevice physical_device,
-                             uint64_t shader_corpus_hash, bool enabled, bool verbose)
-    : device_(device), verbose_(verbose) {
-  if (!enabled) return;
+PipelineCache::PipelineCache(VkDevice Device, VkPhysicalDevice PhysicalDevice,
+                             uint64_t ShaderCorpusHash, bool Enabled, bool Verbose)
+    : m_Device(Device), m_Verbose(Verbose) {
+  if (!Enabled) return;
 
-  file_path_ = CacheFilePath(physical_device, shader_corpus_hash, verbose);
+  m_FilePath = CacheFilePath(PhysicalDevice, ShaderCorpusHash, Verbose);
 
-  std::vector<uint8_t> initial_data;
-  if (!file_path_.empty()) {
-    initial_data = LoadValidated(file_path_, physical_device, verbose);
+  std::vector<uint8_t> InitialData;
+  if (!m_FilePath.empty()) {
+    InitialData = LoadValidated(m_FilePath, PhysicalDevice, Verbose);
   }
 
-  VkPipelineCacheCreateInfo create_info{};
-  create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-  if (!initial_data.empty()) {
-    create_info.initialDataSize = initial_data.size();
-    create_info.pInitialData = initial_data.data();
+  VkPipelineCacheCreateInfo CreateInfo{};
+  CreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+  if (!InitialData.empty()) {
+    CreateInfo.initialDataSize = InitialData.size();
+    CreateInfo.pInitialData = InitialData.data();
   }
 
-  VkResult result = vkCreatePipelineCache(device_, &create_info, nullptr, &cache_);
-  if (result != VK_SUCCESS && !initial_data.empty()) {
+  VkResult Result = vkCreatePipelineCache(m_Device, &CreateInfo, nullptr, &m_Cache);
+  if (Result != VK_SUCCESS && !InitialData.empty()) {
     // A blob the driver still refuses falls back to an empty cache.
-    if (verbose) {
-      std::cerr << "apriltag_vulkan: driver rejected pipeline cache data from " << file_path_
+    if (Verbose) {
+      std::cerr << "apriltag_vulkan: driver rejected pipeline cache data from " << m_FilePath
                 << "; starting with an empty cache." << std::endl;
     }
-    create_info.initialDataSize = 0;
-    create_info.pInitialData = nullptr;
-    result = vkCreatePipelineCache(device_, &create_info, nullptr, &cache_);
-    initial_data.clear();
+    CreateInfo.initialDataSize = 0;
+    CreateInfo.pInitialData = nullptr;
+    Result = vkCreatePipelineCache(m_Device, &CreateInfo, nullptr, &m_Cache);
+    InitialData.clear();
   }
-  CheckVk(result, "vkCreatePipelineCache");
+  CheckVk(Result, "vkCreatePipelineCache");
 
-  if (!initial_data.empty()) {
-    last_synced_hash_ = Fnv1a(initial_data.data(), initial_data.size());
-    has_synced_hash_ = true;
-    if (verbose) {
-      std::cerr << "apriltag_vulkan: loaded pipeline cache from " << file_path_ << " ("
-                << initial_data.size() << " bytes)." << std::endl;
+  if (!InitialData.empty()) {
+    m_LastSyncedHash = Fnv1a(InitialData.data(), InitialData.size());
+    m_HasSyncedHash = true;
+    if (Verbose) {
+      std::cerr << "apriltag_vulkan: loaded pipeline cache from " << m_FilePath << " ("
+                << InitialData.size() << " bytes)." << std::endl;
     }
-  } else if (verbose && !file_path_.empty()) {
-    std::cerr << "apriltag_vulkan: starting a fresh pipeline cache at " << file_path_ << "."
+  } else if (Verbose && !m_FilePath.empty()) {
+    std::cerr << "apriltag_vulkan: starting a fresh pipeline cache at " << m_FilePath << "."
               << std::endl;
   }
 }
@@ -242,60 +242,60 @@ PipelineCache::~PipelineCache() {
 }
 
 void PipelineCache::Destroy() {
-  if (cache_) vkDestroyPipelineCache(device_, cache_, nullptr);
-  cache_ = VK_NULL_HANDLE;
+  if (m_Cache) vkDestroyPipelineCache(m_Device, m_Cache, nullptr);
+  m_Cache = VK_NULL_HANDLE;
 }
 
-PipelineCache::PipelineCache(PipelineCache &&other) noexcept
-    : device_(other.device_),
-      cache_(other.cache_),
-      file_path_(std::move(other.file_path_)),
-      verbose_(other.verbose_),
-      last_synced_hash_(other.last_synced_hash_),
-      has_synced_hash_(other.has_synced_hash_) {
-  other.cache_ = VK_NULL_HANDLE;
-  other.file_path_.clear();
+PipelineCache::PipelineCache(PipelineCache &&Other) noexcept
+    : m_Device(Other.m_Device),
+      m_Cache(Other.m_Cache),
+      m_FilePath(std::move(Other.m_FilePath)),
+      m_Verbose(Other.m_Verbose),
+      m_LastSyncedHash(Other.m_LastSyncedHash),
+      m_HasSyncedHash(Other.m_HasSyncedHash) {
+  Other.m_Cache = VK_NULL_HANDLE;
+  Other.m_FilePath.clear();
 }
 
-PipelineCache &PipelineCache::operator=(PipelineCache &&other) noexcept {
-  if (this != &other) {
+PipelineCache &PipelineCache::operator=(PipelineCache &&Other) noexcept {
+  if (this != &Other) {
     Save();
     Destroy();
-    device_ = other.device_;
-    cache_ = other.cache_;
-    file_path_ = std::move(other.file_path_);
-    verbose_ = other.verbose_;
-    last_synced_hash_ = other.last_synced_hash_;
-    has_synced_hash_ = other.has_synced_hash_;
-    other.cache_ = VK_NULL_HANDLE;
-    other.file_path_.clear();
+    m_Device = Other.m_Device;
+    m_Cache = Other.m_Cache;
+    m_FilePath = std::move(Other.m_FilePath);
+    m_Verbose = Other.m_Verbose;
+    m_LastSyncedHash = Other.m_LastSyncedHash;
+    m_HasSyncedHash = Other.m_HasSyncedHash;
+    Other.m_Cache = VK_NULL_HANDLE;
+    Other.m_FilePath.clear();
   }
   return *this;
 }
 
 void PipelineCache::Save() const {
-  if (cache_ == VK_NULL_HANDLE || file_path_.empty()) return;
-  std::lock_guard<std::mutex> lock(save_mutex_);
+  if (m_Cache == VK_NULL_HANDLE || m_FilePath.empty()) return;
+  std::lock_guard<std::mutex> Lock(m_SaveMutex);
 
-  size_t data_size = 0;
-  if (vkGetPipelineCacheData(device_, cache_, &data_size, nullptr) != VK_SUCCESS ||
-      data_size == 0) {
+  size_t DataSize = 0;
+  if (vkGetPipelineCacheData(m_Device, m_Cache, &DataSize, nullptr) != VK_SUCCESS ||
+      DataSize == 0) {
     return;
   }
-  std::vector<uint8_t> data(data_size);
-  if (vkGetPipelineCacheData(device_, cache_, &data_size, data.data()) != VK_SUCCESS) {
+  std::vector<uint8_t> Data(DataSize);
+  if (vkGetPipelineCacheData(m_Device, m_Cache, &DataSize, Data.data()) != VK_SUCCESS) {
     return;
   }
-  data.resize(data_size);
+  Data.resize(DataSize);
 
-  const uint64_t hash = Fnv1a(data.data(), data.size());
-  if (has_synced_hash_ && hash == last_synced_hash_) {
+  const uint64_t Hash = Fnv1a(Data.data(), Data.size());
+  if (m_HasSyncedHash && Hash == m_LastSyncedHash) {
     // Nothing new since the last load/save.
     return;
   }
-  if (data.size() > kMaxCacheFileBytes) {
-    if (verbose_) {
-      std::cerr << "apriltag_vulkan: pipeline cache grew to " << data.size()
+  if (Data.size() > kMaxCacheFileBytes) {
+    if (m_Verbose) {
+      std::cerr << "apriltag_vulkan: pipeline cache grew to " << Data.size()
                 << " bytes, above the " << kMaxCacheFileBytes << "-byte sanity cap; not writing."
                 << std::endl;
     }
@@ -303,45 +303,45 @@ void PipelineCache::Save() const {
   }
 
 #ifdef _WIN32
-  const unsigned long pid = GetCurrentProcessId();
+  const unsigned long Pid = GetCurrentProcessId();
 #else
-  const long pid = static_cast<long>(getpid());
+  const long Pid = static_cast<long>(getpid());
 #endif
   // Unique per save, as several Contexts in one process may share the file.
-  static std::atomic<uint64_t> save_count{0};
-  const std::string tmp_path =
-      file_path_ + ".tmp." + std::to_string(pid) + "." + std::to_string(save_count++);
+  static std::atomic<uint64_t> s_SaveCount{0};
+  const std::string TmpPath =
+      m_FilePath + ".tmp." + std::to_string(Pid) + "." + std::to_string(s_SaveCount++);
 
   {
-    std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
-    if (!out.is_open()) {
-      if (verbose_) {
-        std::cerr << "apriltag_vulkan: could not write pipeline cache to " << tmp_path
+    std::ofstream Out(TmpPath, std::ios::binary | std::ios::trunc);
+    if (!Out.is_open()) {
+      if (m_Verbose) {
+        std::cerr << "apriltag_vulkan: could not write pipeline cache to " << TmpPath
                   << std::endl;
       }
       return;
     }
-    out.write(reinterpret_cast<const char *>(&hash), sizeof(hash));
-    out.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
+    Out.write(reinterpret_cast<const char *>(&Hash), sizeof(Hash));
+    Out.write(reinterpret_cast<const char *>(Data.data()), static_cast<std::streamsize>(Data.size()));
   }
 
   std::error_code ec;
-  fs::rename(tmp_path, file_path_, ec);
+  fs::rename(TmpPath, m_FilePath, ec);
   if (ec) {
-    if (verbose_) {
-      std::cerr << "apriltag_vulkan: could not replace pipeline cache " << file_path_ << ": "
+    if (m_Verbose) {
+      std::cerr << "apriltag_vulkan: could not replace pipeline cache " << m_FilePath << ": "
                 << ec.message() << std::endl;
     }
-    fs::remove(tmp_path, ec);
+    fs::remove(TmpPath, ec);
     return;
   }
 
-  last_synced_hash_ = hash;
-  has_synced_hash_ = true;
-  if (verbose_) {
-    std::cerr << "apriltag_vulkan: saved pipeline cache to " << file_path_ << " (" << data.size()
+  m_LastSyncedHash = Hash;
+  m_HasSyncedHash = true;
+  if (m_Verbose) {
+    std::cerr << "apriltag_vulkan: saved pipeline cache to " << m_FilePath << " (" << Data.size()
               << " bytes)." << std::endl;
   }
 }
 
-}  // namespace apriltag_vulkan::vk
+}  // namespace vkat::vk

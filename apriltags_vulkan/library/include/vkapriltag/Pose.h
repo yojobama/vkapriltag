@@ -1,6 +1,6 @@
 #pragma once
 
-namespace apriltag_vulkan {
+namespace vkat {
 
 // Pinhole camera intrinsics in pixels.
 struct CameraIntrinsics {
@@ -14,16 +14,16 @@ struct CameraIntrinsics {
 struct TagPose {
   double R[3][3] = {};
   double t[3] = {};
-  double error = 0.0;  // object-space error of the solution
-  bool valid = false;
-  int iterations = 0;
+  double Error = 0.0;  // object-space error of the solution
+  bool Valid = false;
+  int Iterations = 0;
 };
 
 // The two poses that can explain the four corners of one flat tag; seen from far away or straight on they are hard to
-// tell apart. `Result::poses` holds the one with the smaller error. `valid` is false for a solution that does not exist.
+// tell apart. `Result::poses` holds the one with the smaller error. `Valid` is false for a solution that does not exist.
 struct TagPosePair {
-  TagPose solution1;  // found from the detection's homography
-  TagPose solution2;  // the other local minimum
+  TagPose Solution1;  // found from the detection's homography
+  TagPose Solution2;  // the other local minimum
 };
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

@@ -8,40 +8,40 @@
 #include <cstdlib>
 #include <cstring>
 
-namespace apriltag_vulkan {
+namespace vkat {
 namespace {
 
 double Side(const double p[4][2]) { return geom::MeanSide(p); }
 
 // Detection corners run opposite to quad corners (quad p[k] = detection p[3 - k]).
-void QuadFromDetection(const Detection &det, DetectedQuad *q) {
+void QuadFromDetection(const Detection &Det, DetectedQuad *q) {
   for (int k = 0; k < 4; ++k) {
-    q->p[3 - k][0] = det.p[k][0];
-    q->p[3 - k][1] = det.p[k][1];
+    q->p[3 - k][0] = Det.p[k][0];
+    q->p[3 - k][1] = Det.p[k][1];
   }
 }
 
-double MaxShift(const Detection &det, const DetectedQuad &q) {
-  double shift = 0.0;
+double MaxShift(const Detection &Det, const DetectedQuad &q) {
+  double Shift = 0.0;
   for (int k = 0; k < 4; ++k) {
-    shift = std::max(shift, std::hypot(det.p[k][0] - q.p[3 - k][0], det.p[k][1] - q.p[3 - k][1]));
+    Shift = std::max(Shift, std::hypot(Det.p[k][0] - q.p[3 - k][0], Det.p[k][1] - q.p[3 - k][1]));
   }
-  return shift;
+  return Shift;
 }
 
 // Averages d x d blocks of the w x h window at (x0, y0).
-void BoxDecimate(const uint8_t *src, int stride, int x0, int y0, int w, int h, int d, std::vector<uint8_t> *out) {
+void BoxDecimate(const uint8_t *pSrc, int Stride, int x0, int y0, int w, int h, int d, std::vector<uint8_t> *pOut) {
   const int ow = w / d, oh = h / d;
-  out->resize(static_cast<size_t>(ow) * oh);
-  const int area = d * d;
+  pOut->resize(static_cast<size_t>(ow) * oh);
+  const int Area = d * d;
   for (int y = 0; y < oh; ++y) {
     for (int x = 0; x < ow; ++x) {
-      int sum = 0;
+      int Sum = 0;
       for (int dy = 0; dy < d; ++dy) {
-        const uint8_t *row = src + static_cast<size_t>(y0 + y * d + dy) * stride + x0 + x * d;
-        for (int dx = 0; dx < d; ++dx) sum += row[dx];
+        const uint8_t *pRow = pSrc + static_cast<size_t>(y0 + y * d + dy) * Stride + x0 + x * d;
+        for (int dx = 0; dx < d; ++dx) Sum += pRow[dx];
       }
-      (*out)[static_cast<size_t>(y) * ow + x] = static_cast<uint8_t>((sum + area / 2) / area);
+      (*pOut)[static_cast<size_t>(y) * ow + x] = static_cast<uint8_t>((Sum + Area / 2) / Area);
     }
   }
 }
@@ -49,262 +49,262 @@ void BoxDecimate(const uint8_t *src, int stride, int x0, int y0, int w, int h, i
 }  // namespace
 
 double TrackingDetector::Speed(const Track &t) {
-  double speed = 0.0;
-  for (int k = 0; k < 4; ++k) speed = std::max(speed, std::hypot(t.v[k][0], t.v[k][1]));
-  return speed;
+  double PixelSpeed = 0.0;
+  for (int k = 0; k < 4; ++k) PixelSpeed = std::max(PixelSpeed, std::hypot(t.v[k][0], t.v[k][1]));
+  return PixelSpeed;
 }
 
-TrackingDetector::TrackingDetector(vk::Context &ctx, const TagDecoderConfig &decoder, const DetectorConfig &config,
-                                   const TrackingConfig &tracking, vk::Lane *lane)
-    : config_(config), tracking_(tracking), decoder_config_(decoder) {
-  gpu_ = std::make_unique<GpuDetector>(ctx, lane != nullptr ? *lane : ctx.default_lane(), config_);
-  pool_ = MakeWorkerPool(config_);
-  quad_decode_ = std::make_unique<QuadDecode>(config_, pool_);
-  if (!tracking_.async) gpu_->SetDecimationPool(pool_);
-  full_decoder_ = std::make_unique<TagDecoder>(decoder_config_, config_.decimation, config_.cpu_threads,
-                                               config_.probe_margin, config_.PoolOptions(), false, config_.small_tag_rescue, pool_);
+TrackingDetector::TrackingDetector(vk::Context &Ctx, const TagDecoderConfig &DecoderConfig, const DetectorConfig &Config,
+                                   const TrackingConfig &Tracking, vk::Lane *pLane)
+    : m_Config(Config), m_Tracking(Tracking), m_DecoderConfig(DecoderConfig) {
+  m_pGpu = std::make_unique<GpuDetector>(Ctx, pLane != nullptr ? *pLane : Ctx.GetDefaultLane(), m_Config);
+  m_pPool = MakeWorkerPool(m_Config);
+  m_pQuadDecode = std::make_unique<QuadDecode>(m_Config, m_pPool);
+  if (!m_Tracking.Async) m_pGpu->SetDecimationPool(m_pPool);
+  m_pFullDecoder = std::make_unique<TagDecoder>(m_DecoderConfig, m_Config.Decimation, m_Config.CpuThreads,
+                                                m_Config.ProbeMargin, m_Config.PoolOptions(), false, m_Config.SmallTagRescue, m_pPool);
 }
 
 TrackingDetector::~TrackingDetector() {
   StopBackground();
-  coarse_decoder_.reset();
-  bg_decoder_.reset();
-  full_decoder_.reset();
+  m_pCoarseDecoder.reset();
+  m_pBgDecoder.reset();
+  m_pFullDecoder.reset();
 }
 
 void TrackingDetector::WaitBackground() {
-  std::unique_lock<std::mutex> lock(bg_mutex_);
-  bg_idle_cv_.wait(lock, [&] { return !bg_running_; });
+  std::unique_lock<std::mutex> Lock(m_BgMutex);
+  m_BgIdleCv.wait(Lock, [&] { return !m_BgRunning; });
 }
 
 void TrackingDetector::Reset() {
   WaitBackground();
   {
-    std::lock_guard<std::mutex> lock(bg_mutex_);
-    bg_ready_ = false;
+    std::lock_guard<std::mutex> Lock(m_BgMutex);
+    m_BgReady = false;
   }
-  tracks_.clear();
-  tracked_run_ = 0;
-  skip_ = 0;
-  backoff_ = 1;
+  m_Tracks.clear();
+  m_TrackedRun = 0;
+  m_Skip = 0;
+  m_Backoff = 1;
 }
 
-void TrackingDetector::SetEnabled(bool enabled) {
-  tracking_.enabled = enabled;
+void TrackingDetector::SetEnabled(bool Enabled) {
+  m_Tracking.Enabled = Enabled;
   Reset();
 }
 
-void TrackingDetector::SetAsync(bool async) {
-  tracking_.async = async;
-  gpu_->SetDecimationPool(async ? nullptr : pool_);
+void TrackingDetector::SetAsync(bool Async) {
+  m_Tracking.Async = Async;
+  m_pGpu->SetDecimationPool(Async ? nullptr : m_pPool);
   Reset();
 }
 
-const DetectionList &TrackingDetector::Detect(const uint8_t *grey_frame) {
-  ++frame_index_;
-  gpu_->SetAutoPrewarm(!tracking_.enabled);
-  if (tracking_.enabled && tracking_.async) return *DetectAsync(grey_frame);
-  if (skip_ > 0) --skip_;
-  if (tracking_.enabled && !tracks_.empty() && skip_ == 0 && tracked_run_ + 1 < tracking_.keyframe_interval) {
-    Path path = Path::kTracked;
-    if (const DetectionList *dets = TrackFrame(grey_frame, false, &path)) {
-      ++tracked_run_;
-      gpu_->NoteFrame();
-      if (tracked_run_ + 1 >= tracking_.keyframe_interval) gpu_->ExpectGpuFrame();
-      backoff_ = 1;
-      last_path_ = path;
-      ++stats_.frames_tracked;
-      return *dets;
+const DetectionList &TrackingDetector::Detect(const uint8_t *pGreyFrame) {
+  ++m_FrameIndex;
+  m_pGpu->SetAutoPrewarm(!m_Tracking.Enabled);
+  if (m_Tracking.Enabled && m_Tracking.Async) return *DetectAsync(pGreyFrame);
+  if (m_Skip > 0) --m_Skip;
+  if (m_Tracking.Enabled && !m_Tracks.empty() && m_Skip == 0 && m_TrackedRun + 1 < m_Tracking.KeyframeInterval) {
+    Path FramePath = Path::kTracked;
+    if (const DetectionList *pDetections = TrackFrame(pGreyFrame, false, &FramePath)) {
+      ++m_TrackedRun;
+      m_pGpu->NoteFrame();
+      if (m_TrackedRun + 1 >= m_Tracking.KeyframeInterval) m_pGpu->ExpectGpuFrame();
+      m_Backoff = 1;
+      m_LastPath = FramePath;
+      ++m_Stats.FramesTracked;
+      return *pDetections;
     }
-    ++stats_.tracked_attempts_failed;
-    skip_ = backoff_ + 1;
-    backoff_ = std::min(backoff_ * 2, tracking_.keyframe_interval);
+    ++m_Stats.TrackedAttemptsFailed;
+    m_Skip = m_Backoff + 1;
+    m_Backoff = std::min(m_Backoff * 2, m_Tracking.KeyframeInterval);
   }
-  const DetectionList *dets = DetectFull(grey_frame);
-  last_path_ = Path::kFull;
-  ++stats_.frames_full;
-  if (tracking_.enabled) {
-    UpdateTracks(*dets);
+  const DetectionList *pDetections = DetectFull(pGreyFrame);
+  m_LastPath = Path::kFull;
+  ++m_Stats.FramesFull;
+  if (m_Tracking.Enabled) {
+    UpdateTracks(*pDetections);
   } else {
-    tracks_.clear();
+    m_Tracks.clear();
   }
-  tracked_run_ = 0;
-  return *dets;
+  m_TrackedRun = 0;
+  return *pDetections;
 }
 
-const DetectionList *TrackingDetector::DetectAsync(const uint8_t *grey_frame) {
+const DetectionList *TrackingDetector::DetectAsync(const uint8_t *pGreyFrame) {
   EnsureBackground();
   {
-    std::unique_lock<std::mutex> lock(bg_mutex_);
-    bg_idle_cv_.wait(lock, [&] { return !(bg_running_ && bg_borrowed_); });
+    std::unique_lock<std::mutex> Lock(m_BgMutex);
+    m_BgIdleCv.wait(Lock, [&] { return !(m_BgRunning && m_BgBorrowed); });
   }
   CollectBackground();
-  if (!tracks_.empty()) {
-    Path path = Path::kTracked;
-    if (const DetectionList *dets = TrackFrame(grey_frame, true, &path)) {
-      last_path_ = path;
-      ++stats_.frames_tracked;
-      if (frame_index_ - last_bg_start_ >= tracking_.async_interval && frame_index_ - last_full_index_ > 2) {
-        StartBackground(grey_frame);
+  if (!m_Tracks.empty()) {
+    Path FramePath = Path::kTracked;
+    if (const DetectionList *pDetections = TrackFrame(pGreyFrame, true, &FramePath)) {
+      m_LastPath = FramePath;
+      ++m_Stats.FramesTracked;
+      if (m_FrameIndex - m_LastBgStart >= m_Tracking.AsyncInterval && m_FrameIndex - m_LastFullIndex > 2) {
+        StartBackground(pGreyFrame);
       }
-      return dets;
+      return pDetections;
     }
-    ++stats_.tracked_attempts_failed;
+    ++m_Stats.TrackedAttemptsFailed;
   }
   WaitBackground();
   {
-    std::lock_guard<std::mutex> lock(bg_mutex_);
-    bg_ready_ = false;
+    std::lock_guard<std::mutex> Lock(m_BgMutex);
+    m_BgReady = false;
   }
-  const DetectionList *dets = DetectFull(grey_frame);
-  last_full_index_ = frame_index_;
-  last_path_ = Path::kFull;
-  ++stats_.frames_full;
-  UpdateTracks(*dets);
-  return dets;
+  const DetectionList *pDetections = DetectFull(pGreyFrame);
+  m_LastFullIndex = m_FrameIndex;
+  m_LastPath = Path::kFull;
+  ++m_Stats.FramesFull;
+  UpdateTracks(*pDetections);
+  return pDetections;
 }
 
-const DetectionList *TrackingDetector::DetectFull(const uint8_t *grey_frame) {
-  gpu_->Detect(grey_frame);
-  const std::vector<DetectedQuad> quads = quad_decode_->Decode(gpu_->last_line_fit_points);
-  return &full_decoder_->Decode(quads, grey_frame, config_.width, config_.height, config_.reversed_border);
+const DetectionList *TrackingDetector::DetectFull(const uint8_t *pGreyFrame) {
+  m_pGpu->Detect(pGreyFrame);
+  const std::vector<DetectedQuad> Quads = m_pQuadDecode->Decode(m_pGpu->LastLineFitPoints);
+  return &m_pFullDecoder->Decode(Quads, pGreyFrame, m_Config.Width, m_Config.Height, m_Config.ReversedBorder);
 }
 
 void TrackingDetector::EnsureBackground() {
-  if (bg_thread_.joinable()) return;
-  // The background thread runs quad_decode_ while the caller tracks with full_decoder_: separate pools.
-  quad_decode_ = std::make_unique<QuadDecode>(config_);
-  bg_decoder_ = std::make_unique<TagDecoder>(decoder_config_, config_.decimation, tracking_.async_threads,
-                                             config_.probe_margin, config_.PoolOptions(), true, config_.small_tag_rescue);
-  bg_stop_ = false;
-  bg_thread_ = std::thread([this] { BackgroundMain(); });
+  if (m_BgThread.joinable()) return;
+  // The background thread runs m_pQuadDecode while the caller tracks with m_pFullDecoder: separate pools.
+  m_pQuadDecode = std::make_unique<QuadDecode>(m_Config);
+  m_pBgDecoder = std::make_unique<TagDecoder>(m_DecoderConfig, m_Config.Decimation, m_Tracking.AsyncThreads,
+                                              m_Config.ProbeMargin, m_Config.PoolOptions(), true, m_Config.SmallTagRescue);
+  m_BgStop = false;
+  m_BgThread = std::thread([this] { BackgroundMain(); });
 }
 
 void TrackingDetector::StopBackground() {
-  if (!bg_thread_.joinable()) return;
+  if (!m_BgThread.joinable()) return;
   {
-    std::lock_guard<std::mutex> lock(bg_mutex_);
-    bg_stop_ = true;
+    std::lock_guard<std::mutex> Lock(m_BgMutex);
+    m_BgStop = true;
   }
-  bg_job_cv_.notify_all();
-  bg_thread_.join();
+  m_BgJobCv.notify_all();
+  m_BgThread.join();
 }
 
-void TrackingDetector::StartBackground(const uint8_t *grey_frame) {
+void TrackingDetector::StartBackground(const uint8_t *pGreyFrame) {
   {
-    std::lock_guard<std::mutex> lock(bg_mutex_);
-    if (bg_running_) return;
+    std::lock_guard<std::mutex> Lock(m_BgMutex);
+    if (m_BgRunning) return;
   }
-  const uint8_t *frame = grey_frame;
-  if (tracking_.async_copy) {
+  const uint8_t *pFrame = pGreyFrame;
+  if (m_Tracking.AsyncCopy) {
     const auto t0 = std::chrono::steady_clock::now();
-    bg_copy_.resize(static_cast<size_t>(config_.width) * config_.height);
-    std::memcpy(bg_copy_.data(), grey_frame, bg_copy_.size());
-    frame = bg_copy_.data();
-    stats_.copy_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    m_BgCopy.resize(static_cast<size_t>(m_Config.Width) * m_Config.Height);
+    std::memcpy(m_BgCopy.data(), pGreyFrame, m_BgCopy.size());
+    pFrame = m_BgCopy.data();
+    m_Stats.CopyMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   }
   {
-    std::lock_guard<std::mutex> lock(bg_mutex_);
-    bg_frame_ = frame;
-    bg_borrowed_ = !tracking_.async_copy;
-    bg_frame_index_ = frame_index_;
-    bg_job_ = true;
-    bg_running_ = true;
+    std::lock_guard<std::mutex> Lock(m_BgMutex);
+    m_pBgFrame = pFrame;
+    m_BgBorrowed = !m_Tracking.AsyncCopy;
+    m_BgFrameIndex = m_FrameIndex;
+    m_BgJob = true;
+    m_BgRunning = true;
   }
-  last_bg_start_ = frame_index_;
-  ++stats_.background_runs;
-  bg_job_cv_.notify_one();
+  m_LastBgStart = m_FrameIndex;
+  ++m_Stats.BackgroundRuns;
+  m_BgJobCv.notify_one();
 }
 
 void TrackingDetector::BackgroundMain() {
-  std::unique_lock<std::mutex> lock(bg_mutex_);
+  std::unique_lock<std::mutex> Lock(m_BgMutex);
   for (;;) {
-    bg_job_cv_.wait(lock, [&] { return bg_stop_ || bg_job_; });
-    if (bg_stop_) return;
-    bg_job_ = false;
-    const uint8_t *frame = bg_frame_;
-    const uint64_t index = bg_frame_index_;
-    lock.unlock();
-    std::vector<Track> result;
+    m_BgJobCv.wait(Lock, [&] { return m_BgStop || m_BgJob; });
+    if (m_BgStop) return;
+    m_BgJob = false;
+    const uint8_t *pFrame = m_pBgFrame;
+    const uint64_t Index = m_BgFrameIndex;
+    Lock.unlock();
+    std::vector<Track> Result;
     try {
-      gpu_->Detect(frame);
-      const std::vector<DetectedQuad> quads = quad_decode_->Decode(gpu_->last_line_fit_points);
-      const DetectionList &dets = bg_decoder_->Decode(quads, frame, config_.width, config_.height, config_.reversed_border);
-      for (const Detection &det : dets) {
+      m_pGpu->Detect(pFrame);
+      const std::vector<DetectedQuad> Quads = m_pQuadDecode->Decode(m_pGpu->LastLineFitPoints);
+      const DetectionList &Detections = m_pBgDecoder->Decode(Quads, pFrame, m_Config.Width, m_Config.Height, m_Config.ReversedBorder);
+      for (const Detection &Det : Detections) {
         Track t;
-        t.id = det.id;
-        t.margin = det.decision_margin;
+        t.Id = Det.Id;
+        t.Margin = Det.DecisionMargin;
         for (int k = 0; k < 4; ++k) {
-          t.p[k][0] = det.p[k][0];
-          t.p[k][1] = det.p[k][1];
+          t.p[k][0] = Det.p[k][0];
+          t.p[k][1] = Det.p[k][1];
         }
-        result.push_back(t);
+        Result.push_back(t);
       }
     } catch (...) {
-      result.clear();
+      Result.clear();
     }
-    lock.lock();
-    bg_result_ = std::move(result);
-    bg_result_index_ = index;
-    bg_ready_ = true;
-    bg_running_ = false;
-    bg_idle_cv_.notify_all();
+    Lock.lock();
+    m_BgResult = std::move(Result);
+    m_BgResultIndex = Index;
+    m_BgReady = true;
+    m_BgRunning = false;
+    m_BgIdleCv.notify_all();
   }
 }
 
 void TrackingDetector::CollectBackground() {
-  std::vector<Track> result;
-  uint64_t index;
+  std::vector<Track> Result;
+  uint64_t Index;
   {
-    std::lock_guard<std::mutex> lock(bg_mutex_);
-    if (!bg_ready_) return;
-    result = std::move(bg_result_);
-    index = bg_result_index_;
-    bg_ready_ = false;
+    std::lock_guard<std::mutex> Lock(m_BgMutex);
+    if (!m_BgReady) return;
+    Result = std::move(m_BgResult);
+    Index = m_BgResultIndex;
+    m_BgReady = false;
   }
-  if (index <= last_full_index_) return;
-  for (size_t a = 0; a < result.size(); ++a) {
-    for (size_t b = a + 1; b < result.size(); ++b) {
-      if (result[a].id == result[b].id) return;
+  if (Index <= m_LastFullIndex) return;
+  for (size_t a = 0; a < Result.size(); ++a) {
+    for (size_t b = a + 1; b < Result.size(); ++b) {
+      if (Result[a].Id == Result[b].Id) return;
     }
   }
-  for (Track &t : result) {
-    const bool known = std::any_of(tracks_.begin(), tracks_.end(), [&](const Track &o) { return o.id == t.id; });
-    if (known) continue;
-    t.span = static_cast<uint32_t>(frame_index_ - index);
-    t.tentative = true;
-    tracks_.push_back(t);
+  for (Track &t : Result) {
+    const bool Known = std::any_of(m_Tracks.begin(), m_Tracks.end(), [&](const Track &o) { return o.Id == t.Id; });
+    if (Known) continue;
+    t.Span = static_cast<uint32_t>(m_FrameIndex - Index);
+    t.Tentative = true;
+    m_Tracks.push_back(t);
   }
 }
 
-void TrackingDetector::UpdateTracks(const DetectionList &dets) {
-  std::vector<Track> next;
-  for (const Detection &det : dets) {
+void TrackingDetector::UpdateTracks(const DetectionList &Detections) {
+  std::vector<Track> Next;
+  for (const Detection &Det : Detections) {
     Track t;
-    t.id = det.id;
-    t.margin = det.decision_margin;
+    t.Id = Det.Id;
+    t.Margin = Det.DecisionMargin;
     for (int k = 0; k < 4; ++k) {
-      t.p[k][0] = det.p[k][0];
-      t.p[k][1] = det.p[k][1];
+      t.p[k][0] = Det.p[k][0];
+      t.p[k][1] = Det.p[k][1];
     }
-    const auto old = std::find_if(tracks_.begin(), tracks_.end(),
-                                  [&](const Track &o) { return o.id == t.id; });
-    if (old != tracks_.end()) {
-      const double span = std::max<uint32_t>(old->span, 1);
+    const auto Old = std::find_if(m_Tracks.begin(), m_Tracks.end(),
+                                  [&](const Track &o) { return o.Id == t.Id; });
+    if (Old != m_Tracks.end()) {
+      const double Span = std::max<uint32_t>(Old->Span, 1);
       for (int k = 0; k < 4; ++k) {
-        for (int c = 0; c < 2; ++c) t.v[k][c] = (t.p[k][c] - old->p[k][c]) / span;
+        for (int c = 0; c < 2; ++c) t.v[k][c] = (t.p[k][c] - Old->p[k][c]) / Span;
       }
     }
-    next.push_back(t);
+    Next.push_back(t);
   }
   // The same ID twice cannot be told apart by ID, so such a scene is never tracked.
-  for (size_t a = 0; a < next.size(); ++a) {
-    for (size_t b = a + 1; b < next.size(); ++b) {
-      if (next[a].id == next[b].id) next.clear();
+  for (size_t a = 0; a < Next.size(); ++a) {
+    for (size_t b = a + 1; b < Next.size(); ++b) {
+      if (Next[a].Id == Next[b].Id) Next.clear();
     }
-    if (next.empty()) break;
+    if (Next.empty()) break;
   }
-  tracks_ = std::move(next);
+  m_Tracks = std::move(Next);
 }
 
 void TrackingDetector::PredictQuad(const Track &t, DetectedQuad *q) const {
@@ -314,180 +314,180 @@ void TrackingDetector::PredictQuad(const Track &t, DetectedQuad *q) const {
   }
 }
 
-bool TrackingDetector::Accept(const Detection &det, const Track &t, const DetectedQuad &from) const {
-  if (det.id != t.id) return false;
-  if (det.decision_margin < tracking_.min_margin ||
-      det.decision_margin < tracking_.min_margin_ratio * t.margin) {
+bool TrackingDetector::Accept(const Detection &Det, const Track &t, const DetectedQuad &From) const {
+  if (Det.Id != t.Id) return false;
+  if (Det.DecisionMargin < m_Tracking.MinMargin ||
+      Det.DecisionMargin < m_Tracking.MinMarginRatio * t.Margin) {
     return false;
   }
-  const double side = Side(t.p);
-  const double ratio = Side(det.p) / side;
-  if (ratio > tracking_.max_scale_change || ratio * tracking_.max_scale_change < 1.0) return false;
+  const double SideLength = Side(t.p);
+  const double Ratio = Side(Det.p) / SideLength;
+  if (Ratio > m_Tracking.MaxScaleChange || Ratio * m_Tracking.MaxScaleChange < 1.0) return false;
   double cx, cy;
-  geom::QuadCentre(from.p, &cx, &cy);
-  return std::hypot(det.c[0] - cx, det.c[1] - cy) <= tracking_.max_jump_frac * side;
+  geom::QuadCentre(From.p, &cx, &cy);
+  return std::hypot(Det.c[0] - cx, Det.c[1] - cy) <= m_Tracking.MaxJumpFrac * SideLength;
 }
 
 // Refines one quad on a box-decimated crop (by d) until it settles; the corners come back in frame pixels.
-bool TrackingDetector::CoarseStart(const uint8_t *grey_frame, const Track &t, int d, DetectedQuad *out) {
-  const int w = static_cast<int>(config_.width), h = static_cast<int>(config_.height);
-  const double side = Side(t.p);
-  if (side / d < 16.0) return false;
-  DetectedQuad pred;
-  PredictQuad(t, &pred);
+bool TrackingDetector::CoarseStart(const uint8_t *pGreyFrame, const Track &t, int d, DetectedQuad *pOut) {
+  const int w = static_cast<int>(m_Config.Width), h = static_cast<int>(m_Config.Height);
+  const double SideLength = Side(t.p);
+  if (SideLength / d < 16.0) return false;
+  DetectedQuad Pred;
+  PredictQuad(t, &Pred);
   double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   for (int k = 0; k < 4; ++k) {
-    const double *both[2] = {t.p[k], pred.p[k]};
-    for (const double *p : both) {
+    const double *pBoth[2] = {t.p[k], Pred.p[k]};
+    for (const double *p : pBoth) {
       x0 = std::min(x0, p[0]);
       x1 = std::max(x1, p[0]);
       y0 = std::min(y0, p[1]);
       y1 = std::max(y1, p[1]);
     }
   }
-  const double pad = std::max(16.0, tracking_.coarse_pad_frac * side) + 4.0 * d;
-  const int rx0 = std::max(0, static_cast<int>(std::floor(x0 - pad)));
-  const int ry0 = std::max(0, static_cast<int>(std::floor(y0 - pad)));
-  const int rx1 = std::min(w, static_cast<int>(std::ceil(x1 + pad)));
-  const int ry1 = std::min(h, static_cast<int>(std::ceil(y1 + pad)));
+  const double Pad = std::max(16.0, m_Tracking.CoarsePadFrac * SideLength) + 4.0 * d;
+  const int rx0 = std::max(0, static_cast<int>(std::floor(x0 - Pad)));
+  const int ry0 = std::max(0, static_cast<int>(std::floor(y0 - Pad)));
+  const int rx1 = std::min(w, static_cast<int>(std::ceil(x1 + Pad)));
+  const int ry1 = std::min(h, static_cast<int>(std::ceil(y1 + Pad)));
   const int ow = (rx1 - rx0) / d, oh = (ry1 - ry0) / d;
   if (ow < 16 || oh < 16) return false;
-  BoxDecimate(grey_frame, w, rx0, ry0, ow * d, oh * d, d, &coarse_img_);
-  const double centre = 0.5 * (d - 1);
+  BoxDecimate(pGreyFrame, w, rx0, ry0, ow * d, oh * d, d, &m_CoarseImg);
+  const double Centre = 0.5 * (d - 1);
   DetectedQuad q;
   for (int k = 0; k < 4; ++k) {
-    q.p[k][0] = (pred.p[k][0] - rx0 - centre) / d;
-    q.p[k][1] = (pred.p[k][1] - ry0 - centre) / d;
+    q.p[k][0] = (Pred.p[k][0] - rx0 - Centre) / d;
+    q.p[k][1] = (Pred.p[k][1] - ry0 - Centre) / d;
   }
-  bool settled = false;
-  for (int iter = 0; iter < 8 && !settled; ++iter) {
-    const DetectionList &dets = coarse_decoder_->Decode({q}, coarse_img_.data(), static_cast<uint32_t>(ow),
-                                                        static_cast<uint32_t>(oh), config_.reversed_border);
-    if (dets.size() != 1) return false;
-    const Detection &det = dets[0];
-    if (det.id != t.id || det.decision_margin < 0.5f * tracking_.min_margin) return false;
-    settled = MaxShift(det, q) <= tracking_.coarse_converge_px;
-    QuadFromDetection(det, &q);
+  bool Settled = false;
+  for (int Iter = 0; Iter < 8 && !Settled; ++Iter) {
+    const DetectionList &Detections = m_pCoarseDecoder->Decode({q}, m_CoarseImg.data(), static_cast<uint32_t>(ow),
+                                                               static_cast<uint32_t>(oh), m_Config.ReversedBorder);
+    if (Detections.size() != 1) return false;
+    const Detection &Det = Detections[0];
+    if (Det.Id != t.Id || Det.DecisionMargin < 0.5f * m_Tracking.MinMargin) return false;
+    Settled = MaxShift(Det, q) <= m_Tracking.CoarseConvergePx;
+    QuadFromDetection(Det, &q);
   }
-  if (!settled) return false;
+  if (!Settled) return false;
   for (int k = 0; k < 4; ++k) {
     if (q.p[k][0] < 2.0 || q.p[k][1] < 2.0 || q.p[k][0] > ow - 3.0 || q.p[k][1] > oh - 3.0) return false;
-    out->p[k][0] = q.p[k][0] * d + rx0 + centre;
-    out->p[k][1] = q.p[k][1] * d + ry0 + centre;
+    pOut->p[k][0] = q.p[k][0] * d + rx0 + Centre;
+    pOut->p[k][1] = q.p[k][1] * d + ry0 + Centre;
   }
-  const double ratio = Side(out->p) / side;
-  return ratio <= tracking_.max_scale_change && ratio * tracking_.max_scale_change >= 1.0;
+  const double Ratio = Side(pOut->p) / SideLength;
+  return Ratio <= m_Tracking.MaxScaleChange && Ratio * m_Tracking.MaxScaleChange >= 1.0;
 }
 
 void TrackingDetector::EnsureCoarse() {
-  if (coarse_decoder_) return;
-  coarse_decoder_ = std::make_unique<TagDecoder>(decoder_config_, 2, 1, 0.0f,
-                                                 config_.PoolOptions(), false, config_.small_tag_rescue);
+  if (m_pCoarseDecoder) return;
+  m_pCoarseDecoder = std::make_unique<TagDecoder>(m_DecoderConfig, 2, 1, 0.0f,
+                                                  m_Config.PoolOptions(), false, m_Config.SmallTagRescue);
 }
 
-// Decodes from cur[i] for i in `active`, feeding each tag's refined corners back until they stop moving.
+// Decodes from cur[i] for i in `Active`, feeding each tag's refined corners back until they stop moving.
 // ok[i] is set when track i decodes as itself and has settled; the last decode's detections come back.
-const DetectionList *TrackingDetector::Solve(const uint8_t *grey_frame, std::vector<size_t> active,
-                                              const std::vector<DetectedQuad> &start, std::vector<DetectedQuad> *cur,
+const DetectionList *TrackingDetector::Solve(const uint8_t *pGreyFrame, std::vector<size_t> Active,
+                                              const std::vector<DetectedQuad> &Start, std::vector<DetectedQuad> *pCur,
                                               std::vector<char> *ok) {
-  const DetectionList *dets = nullptr;
-  for (size_t i : active) (*ok)[i] = 0;
-  for (uint32_t iter = 0; iter < tracking_.max_iterations && !active.empty(); ++iter) {
-    std::vector<DetectedQuad> quads;
-    for (size_t i : active) quads.push_back((*cur)[i]);
-    dets = &full_decoder_->Decode(quads, grey_frame, config_.width, config_.height, config_.reversed_border);
-    std::vector<size_t> next;
-    bool moving = false;
-    for (size_t i : active) {
-      const Detection *hit = nullptr;
-      int hits = 0;
-      for (const Detection &det : *dets) {
-        if (det.id == tracks_[i].id) {
-          hit = &det;
-          ++hits;
+  const DetectionList *pDetections = nullptr;
+  for (size_t i : Active) (*ok)[i] = 0;
+  for (uint32_t Iter = 0; Iter < m_Tracking.MaxIterations && !Active.empty(); ++Iter) {
+    std::vector<DetectedQuad> Quads;
+    for (size_t i : Active) Quads.push_back((*pCur)[i]);
+    pDetections = &m_pFullDecoder->Decode(Quads, pGreyFrame, m_Config.Width, m_Config.Height, m_Config.ReversedBorder);
+    std::vector<size_t> Next;
+    bool Moving = false;
+    for (size_t i : Active) {
+      const Detection *pHit = nullptr;
+      int Hits = 0;
+      for (const Detection &Det : *pDetections) {
+        if (Det.Id == m_Tracks[i].Id) {
+          pHit = &Det;
+          ++Hits;
         }
       }
       (*ok)[i] = 0;
-      if (hits != 1 || !Accept(*hit, tracks_[i], start[i])) continue;
-      const double shift = MaxShift(*hit, (*cur)[i]);
-      QuadFromDetection(*hit, &(*cur)[i]);
-      if (shift > tracking_.converge_px) {
-        if (iter == 0 && shift > tracking_.max_first_shift_px) continue;
-        moving = true;
+      if (Hits != 1 || !Accept(*pHit, m_Tracks[i], Start[i])) continue;
+      const double Shift = MaxShift(*pHit, (*pCur)[i]);
+      QuadFromDetection(*pHit, &(*pCur)[i]);
+      if (Shift > m_Tracking.ConvergePx) {
+        if (Iter == 0 && Shift > m_Tracking.MaxFirstShiftPx) continue;
+        Moving = true;
       } else {
         (*ok)[i] = 1;
       }
-      next.push_back(i);
+      Next.push_back(i);
     }
-    active = std::move(next);
-    if (!moving) break;
+    Active = std::move(Next);
+    if (!Moving) break;
   }
-  return dets;
+  return pDetections;
 }
 
-const DetectionList *TrackingDetector::TrackFrame(const uint8_t *grey_frame, bool partial, Path *path) {
-  const size_t n = tracks_.size();
-  const double w = config_.width, h = config_.height;
-  std::vector<DetectedQuad> start(n), cur;
+const DetectionList *TrackingDetector::TrackFrame(const uint8_t *pGreyFrame, bool Partial, Path *pPath) {
+  const size_t n = m_Tracks.size();
+  const double w = m_Config.Width, h = m_Config.Height;
+  std::vector<DetectedQuad> Start(n), Cur;
   std::vector<char> ok(n, 0);
-  std::vector<size_t> active;
+  std::vector<size_t> Active;
   for (size_t i = 0; i < n; ++i) {
-    PredictQuad(tracks_[i], &start[i]);
-    bool edge = false;
+    PredictQuad(m_Tracks[i], &Start[i]);
+    bool Edge = false;
     for (int k = 0; k < 4; ++k) {
-      edge = edge || start[i].p[k][0] < 2.0 || start[i].p[k][1] < 2.0 || start[i].p[k][0] > w - 3.0 ||
-             start[i].p[k][1] > h - 3.0;
+      Edge = Edge || Start[i].p[k][0] < 2.0 || Start[i].p[k][1] < 2.0 || Start[i].p[k][0] > w - 3.0 ||
+             Start[i].p[k][1] > h - 3.0;
     }
-    if (edge && partial && tracks_[i].tentative) continue;
-    if (edge) return nullptr;
-    active.push_back(i);
+    if (Edge && Partial && m_Tracks[i].Tentative) continue;
+    if (Edge) return nullptr;
+    Active.push_back(i);
   }
-  if (active.empty()) return nullptr;
+  if (Active.empty()) return nullptr;
   // A track from the background detector is not trusted to a refine from its old corners: it starts from
   // a decimated refine.
-  for (size_t i : std::vector<size_t>(active)) {
-    if (!tracks_[i].tentative) continue;
+  for (size_t i : std::vector<size_t>(Active)) {
+    if (!m_Tracks[i].Tentative) continue;
     EnsureCoarse();
-    const int d0 = std::clamp(static_cast<int>(std::ceil(Speed(tracks_[i]) / 8.0)), 2, 8);
+    const int d0 = std::clamp(static_cast<int>(std::ceil(Speed(m_Tracks[i]) / 8.0)), 2, 8);
     DetectedQuad q;
-    if (CoarseStart(grey_frame, tracks_[i], d0, &q) || (d0 < 8 && CoarseStart(grey_frame, tracks_[i], 2 * d0, &q))) {
-      start[i] = q;
+    if (CoarseStart(pGreyFrame, m_Tracks[i], d0, &q) || (d0 < 8 && CoarseStart(pGreyFrame, m_Tracks[i], 2 * d0, &q))) {
+      Start[i] = q;
     } else {
-      active.erase(std::find(active.begin(), active.end(), i));
+      Active.erase(std::find(Active.begin(), Active.end(), i));
     }
   }
-  if (active.empty()) return nullptr;
-  cur = start;
-  const DetectionList *solved = Solve(grey_frame, active, start, &cur, &ok);
+  if (Active.empty()) return nullptr;
+  Cur = Start;
+  const DetectionList *pSolved = Solve(pGreyFrame, Active, Start, &Cur, &ok);
 
-  std::vector<size_t> accepted;
-  for (size_t i : active) {
-    if (ok[i]) accepted.push_back(i);
+  std::vector<size_t> Accepted;
+  for (size_t i : Active) {
+    if (ok[i]) Accepted.push_back(i);
   }
-  if (accepted.empty() || (!partial && accepted.size() != n)) return nullptr;
-  if (partial && !tracking_.async_drop_lost) {
+  if (Accepted.empty() || (!Partial && Accepted.size() != n)) return nullptr;
+  if (Partial && !m_Tracking.AsyncDropLost) {
     for (size_t i = 0; i < n; ++i) {
-      if (!tracks_[i].tentative && std::find(accepted.begin(), accepted.end(), i) == accepted.end()) return nullptr;
+      if (!m_Tracks[i].Tentative && std::find(Accepted.begin(), Accepted.end(), i) == Accepted.end()) return nullptr;
     }
   }
   // Only accepted tracks are reported: the other detections are left out.
-  tracked_out_.clear();
-  for (const Detection &det : *solved) {
-    if (std::any_of(accepted.begin(), accepted.end(), [&](size_t i) { return tracks_[i].id == det.id; })) {
-      tracked_out_.push_back(det);
+  m_TrackedOut.clear();
+  for (const Detection &Det : *pSolved) {
+    if (std::any_of(Accepted.begin(), Accepted.end(), [&](size_t i) { return m_Tracks[i].Id == Det.Id; })) {
+      m_TrackedOut.push_back(Det);
     }
   }
   for (size_t i = 0; i < n; ++i) {
-    if (!tracks_[i].tentative) continue;
-    const bool in = std::find(accepted.begin(), accepted.end(), i) != accepted.end();
-    ++(in ? stats_.tentative_accepted : stats_.tentative_rejected);
+    if (!m_Tracks[i].Tentative) continue;
+    const bool in = std::find(Accepted.begin(), Accepted.end(), i) != Accepted.end();
+    ++(in ? m_Stats.TentativeAccepted : m_Stats.TentativeRejected);
   }
   for (size_t i = 0; i < n; ++i) {
-    if (!tracks_[i].tentative && std::find(accepted.begin(), accepted.end(), i) == accepted.end()) ++stats_.tracks_dropped;
+    if (!m_Tracks[i].Tentative && std::find(Accepted.begin(), Accepted.end(), i) == Accepted.end()) ++m_Stats.TracksDropped;
   }
-  UpdateTracks(tracked_out_);
-  *path = Path::kTracked;
-  return &tracked_out_;
+  UpdateTracks(m_TrackedOut);
+  *pPath = Path::kTracked;
+  return &m_TrackedOut;
 }
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

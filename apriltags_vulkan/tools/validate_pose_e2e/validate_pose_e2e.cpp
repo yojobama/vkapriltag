@@ -33,9 +33,9 @@ extern "C" {
 
 namespace {
 
-using apriltag_vulkan::CameraIntrinsics;
-using apriltag_vulkan::PoseEstimator;
-using apriltag_vulkan::TagPose;
+using vkat::CameraIntrinsics;
+using vkat::PoseEstimator;
+using vkat::TagPose;
 
 constexpr double kPi = 3.14159265358979323846;
 
@@ -56,37 +56,37 @@ double RotationAngleDeg(const double A[3][3], const double B[3][3]) {
   const double ax = D[2][1] - D[1][2];
   const double ay = D[0][2] - D[2][0];
   const double az = D[1][0] - D[0][1];
-  const double sin_scaled = std::sqrt(ax * ax + ay * ay + az * az) * 0.5;
-  const double cos_scaled = (D[0][0] + D[1][1] + D[2][2] - 1.0) * 0.5;
-  return std::atan2(sin_scaled, cos_scaled) * 180.0 / kPi;
+  const double SinScaled = std::sqrt(ax * ax + ay * ay + az * az) * 0.5;
+  const double CosScaled = (D[0][0] + D[1][1] + D[2][2] - 1.0) * 0.5;
+  return std::atan2(SinScaled, CosScaled) * 180.0 / kPi;
 }
 
 // One side's pose for one tag id in a common representation, keeping both ambiguity solutions (picked and runner-up)
 // so branch flips can be told apart from corner divergence.
 struct PoseResult {
-  int id = 0;
-  double R[3][3] = {};   // the picked solution
+  int Id = 0;
+  double R[3][3] = {};  // the picked solution
   double t[3] = {};
-  double alt_R[3][3] = {};  // the runner-up, if the ambiguity search found one
-  double alt_t[3] = {};
-  double err = 0.0;      // object-space error of the picked solution
-  double alt_err = 0.0;
-  bool has_alt = false;
-  bool picked_alt = false;  // true when solution2 beat solution1
-  double corners[4][2] = {};
-  double px_size = 0.0;  // mean edge length in pixels: how big the tag is
-  bool valid = false;
+  double AltR[3][3] = {};  // the runner-up, if the ambiguity search found one
+  double AltT[3] = {};
+  double Err = 0.0;  // object-space error of the picked solution
+  double AltErr = 0.0;
+  bool HasAlt = false;
+  bool PickedAlt = false;  // true when solution2 beat solution1
+  double Corners[4][2] = {};
+  double PxSize = 0.0;  // mean edge length in pixels: how big the tag is
+  bool Valid = false;
 };
 
 // Mean of the four edge lengths of the quad, in pixels.
 double QuadPixelSize(const double p[4][2]) {
-  double sum = 0.0;
+  double Sum = 0.0;
   for (int c = 0; c < 4; ++c) {
     const double dx = p[(c + 1) % 4][0] - p[c][0];
     const double dy = p[(c + 1) % 4][1] - p[c][1];
-    sum += std::sqrt(dx * dx + dy * dy);
+    Sum += std::sqrt(dx * dx + dy * dy);
   }
-  return sum / 4.0;
+  return Sum / 4.0;
 }
 
 // Mean signed corner offset; a constant non-zero value indicates a coordinate-convention difference.
@@ -112,90 +112,90 @@ double CornerRms(const double a[4][2], const double b[4][2]) {
 }
 
 struct MatchDelta {
-  int id = 0;
-  double rot_deg = 0.0;
+  int Id = 0;
+  double RotDeg = 0.0;
   double dt_abs = 0.0;
   double dt_rel = 0.0;
   // Same comparison against the reference's other ambiguity solution.
-  double rot_deg_vs_alt = 0.0;
-  bool branch_flip = false;
+  double RotDegVsAlt = 0.0;
+  bool BranchFlip = false;
 };
 
 struct ImageSummary {
-  std::string file;
-  int ref_count = 0;
-  int our_count = 0;
-  int matched = 0;
-  double mean_rot = 0.0, worst_rot = 0.0;
-  double mean_dt_rel = 0.0, worst_dt_rel = 0.0;
+  std::string File;
+  int RefCount = 0;
+  int OurCount = 0;
+  int Matched = 0;
+  double MeanRot = 0.0, WorstRot = 0.0;
+  double MeanDtRel = 0.0, WorstDtRel = 0.0;
 };
 
 struct Stat3 {
-  double mean = 0.0, median = 0.0, worst = 0.0;
+  double Mean = 0.0, Median = 0.0, Worst = 0.0;
 };
 
 Stat3 Summarise(std::vector<double> v) {
   Stat3 s;
   if (v.empty()) return s;
   std::sort(v.begin(), v.end());
-  double sum = 0.0;
-  for (double x : v) sum += x;
-  s.mean = sum / v.size();
-  s.median = v[v.size() / 2];
-  s.worst = v.back();
+  double Sum = 0.0;
+  for (double x : v) Sum += x;
+  s.Mean = Sum / v.size();
+  s.Median = v[v.size() / 2];
+  s.Worst = v.back();
   return s;
 }
 
 }  // namespace
 
-int Run(int argc, char **argv) {
-  std::string load_path;
-  std::string family_name = "tag36h11";
-  uint32_t decimation = 2;
-  double tagsize = 0.1651;  // metres; matches validate_pose.cpp's default.
+int Run(int Argc, char **pArgv) {
+  std::string LoadPath;
+  std::string FamilyName = "tag36h11";
+  uint32_t Decimation = 2;
+  double TagSize = 0.1651;  // metres; matches validate_pose.cpp's default.
   // 0 means derive per image: fx = fy = image width, cx/cy = image centre.
-  double fx_override = 0.0, fy_override = 0.0, cx_override = -1.0, cy_override = -1.0;
-  bool verbose = false;
-  // refine_edges: libapriltag defaults to on; vkapriltag's TagDecoder supports it via --our-refine-edges.
+  double FxOverride = 0.0, FyOverride = 0.0, CxOverride = -1.0, CyOverride = -1.0;
+  bool Verbose = false;
+  // RefineQuadEdges: libapriltag defaults to on; vkapriltag's TagDecoder supports it via --our-refine-edges.
   // Both off is the default; --ref-refine-edges alone is an asymmetric comparison; both on compares shipping configurations.
-  bool ref_refine_edges = false;
-  bool our_refine_edges = false;
+  bool RefRefineEdges = false;
+  bool OurRefineEdges = false;
 
-  for (int i = 1; i < argc; ++i) {
-    std::string arg = argv[i];
-    auto next = [&](const char *name) -> std::string {
-      if (i + 1 >= argc) throw std::runtime_error(std::string("missing value for ") + name);
-      return argv[++i];
+  for (int i = 1; i < Argc; ++i) {
+    std::string Arg = pArgv[i];
+    auto Next = [&](const char *pName) -> std::string {
+      if (i + 1 >= Argc) throw std::runtime_error(std::string("missing value for ") + pName);
+      return pArgv[++i];
     };
-    if (arg == "--data") {
-      load_path = next("--data");
-    } else if (arg == "--family") {
-      family_name = next("--family");
-    } else if (arg == "--decimation") {
-      decimation = static_cast<uint32_t>(std::max(1, std::stoi(next("--decimation"))));
-    } else if (arg == "--tagsize") {
-      tagsize = std::stod(next("--tagsize"));
-    } else if (arg == "--fx") {
-      fx_override = std::stod(next("--fx"));
-    } else if (arg == "--fy") {
-      fy_override = std::stod(next("--fy"));
-    } else if (arg == "--cx") {
-      cx_override = std::stod(next("--cx"));
-    } else if (arg == "--cy") {
-      cy_override = std::stod(next("--cy"));
-    } else if (arg == "--verbose") {
-      verbose = true;
-    } else if (arg == "--ref-refine-edges") {
-      ref_refine_edges = (std::stoi(next("--ref-refine-edges")) != 0);
-    } else if (arg == "--our-refine-edges") {
-      our_refine_edges = (std::stoi(next("--our-refine-edges")) != 0);
+    if (Arg == "--data") {
+      LoadPath = Next("--data");
+    } else if (Arg == "--family") {
+      FamilyName = Next("--family");
+    } else if (Arg == "--decimation") {
+      Decimation = static_cast<uint32_t>(std::max(1, std::stoi(Next("--decimation"))));
+    } else if (Arg == "--tagsize") {
+      TagSize = std::stod(Next("--tagsize"));
+    } else if (Arg == "--fx") {
+      FxOverride = std::stod(Next("--fx"));
+    } else if (Arg == "--fy") {
+      FyOverride = std::stod(Next("--fy"));
+    } else if (Arg == "--cx") {
+      CxOverride = std::stod(Next("--cx"));
+    } else if (Arg == "--cy") {
+      CyOverride = std::stod(Next("--cy"));
+    } else if (Arg == "--verbose") {
+      Verbose = true;
+    } else if (Arg == "--ref-refine-edges") {
+      RefRefineEdges = (std::stoi(Next("--ref-refine-edges")) != 0);
+    } else if (Arg == "--our-refine-edges") {
+      OurRefineEdges = (std::stoi(Next("--our-refine-edges")) != 0);
     } else {
-      std::cerr << "Unknown argument: " << arg << std::endl;
+      std::cerr << "Unknown argument: " << Arg << std::endl;
       return 1;
     }
   }
 
-  if (load_path.empty()) {
+  if (LoadPath.empty()) {
     std::cerr << "Usage: apriltag_pose_e2e_validate --data <dir-or-file> [--family tag36h11] "
                  "[--decimation N] [--tagsize M] [--fx F --fy F --cx C --cy C] "
                  "[--ref-refine-edges 0|1] [--our-refine-edges 0|1]"
@@ -203,144 +203,144 @@ int Run(int argc, char **argv) {
     return 1;
   }
 
-  std::filesystem::path path = load_path;
+  std::filesystem::path Path = LoadPath;
   std::error_code ec;
-  std::vector<std::string> files;
-  if (std::filesystem::is_directory(path, ec)) {
-    for (const auto &entry : std::filesystem::directory_iterator(path)) {
-      if (!std::filesystem::is_regular_file(entry.path())) continue;
-      cv::Mat img = cv::imread(entry.path().string(), cv::IMREAD_GRAYSCALE);
-      if (img.empty()) {
-        std::cerr << "Skipping (failed to load): " << entry.path().string() << std::endl;
+  std::vector<std::string> Files;
+  if (std::filesystem::is_directory(Path, ec)) {
+    for (const auto &Entry : std::filesystem::directory_iterator(Path)) {
+      if (!std::filesystem::is_regular_file(Entry.path())) continue;
+      cv::Mat Img = cv::imread(Entry.path().string(), cv::IMREAD_GRAYSCALE);
+      if (Img.empty()) {
+        std::cerr << "Skipping (failed to load): " << Entry.path().string() << std::endl;
         continue;
       }
-      if (img.cols % 2 != 0 || img.rows % 2 != 0) {
-        std::cerr << "Skipping (odd dimensions): " << entry.path().string() << std::endl;
+      if (Img.cols % 2 != 0 || Img.rows % 2 != 0) {
+        std::cerr << "Skipping (odd dimensions): " << Entry.path().string() << std::endl;
         continue;
       }
-      files.push_back(entry.path().string());
+      Files.push_back(Entry.path().string());
     }
-    std::sort(files.begin(), files.end());
-  } else if (std::filesystem::is_regular_file(path, ec)) {
-    files.push_back(path.string());
+    std::sort(Files.begin(), Files.end());
+  } else if (std::filesystem::is_regular_file(Path, ec)) {
+    Files.push_back(Path.string());
   } else {
-    std::cerr << "Error: " << load_path << " is not a valid file or directory." << std::endl;
+    std::cerr << "Error: " << LoadPath << " is not a valid file or directory." << std::endl;
     return 1;
   }
 
-  std::cout << "Testing " << files.size() << " image(s) from: " << load_path << std::endl;
-  std::cout << "tagsize=" << tagsize << " m, decimation=" << decimation
-            << ", family=" << family_name << std::endl;
+  std::cout << "Testing " << Files.size() << " image(s) from: " << LoadPath << std::endl;
+  std::cout << "tagsize=" << TagSize << " m, decimation=" << Decimation
+            << ", family=" << FamilyName << std::endl;
   std::cout << "============================================================" << std::endl;
 
-  std::vector<ImageSummary> summaries;
-  std::vector<double> all_rot_deg, all_dt_rel;
+  std::vector<ImageSummary> Summaries;
+  std::vector<double> AllRotDeg, AllDtRel;
   // Rotation delta after resolving branch flips (against whichever reference minimum our side converged to).
-  std::vector<double> all_rot_resolved, all_corner_rms;
-  int branch_flips = 0;
-  int images_zero_matched = 0;
-  int images_failed = 0;
+  std::vector<double> AllRotResolved, AllCornerRms;
+  int BranchFlips = 0;
+  int ImagesZeroMatched = 0;
+  int ImagesFailed = 0;
 
-  for (const std::string &file : files) {
-    cv::Mat image = cv::imread(file, cv::IMREAD_GRAYSCALE);
-    if (image.empty()) {
-      std::cerr << "Failed to load: " << file << std::endl;
-      ++images_failed;
+  for (const std::string &File : Files) {
+    cv::Mat GreyImage = cv::imread(File, cv::IMREAD_GRAYSCALE);
+    if (GreyImage.empty()) {
+      std::cerr << "Failed to load: " << File << std::endl;
+      ++ImagesFailed;
       continue;
     }
-    const uint32_t width = static_cast<uint32_t>(image.cols);
-    const uint32_t height = static_cast<uint32_t>(image.rows);
+    const uint32_t Width = static_cast<uint32_t>(GreyImage.cols);
+    const uint32_t Height = static_cast<uint32_t>(GreyImage.rows);
 
-    CameraIntrinsics intr;
-    intr.fx = fx_override > 0.0 ? fx_override : static_cast<double>(width);
-    intr.fy = fy_override > 0.0 ? fy_override : static_cast<double>(width);
-    intr.cx = cx_override >= 0.0 ? cx_override : width / 2.0;
-    intr.cy = cy_override >= 0.0 ? cy_override : height / 2.0;
+    CameraIntrinsics Intr;
+    Intr.fx = FxOverride > 0.0 ? FxOverride : static_cast<double>(Width);
+    Intr.fy = FyOverride > 0.0 ? FyOverride : static_cast<double>(Width);
+    Intr.cx = CxOverride >= 0.0 ? CxOverride : Width / 2.0;
+    Intr.cy = CyOverride >= 0.0 ? CyOverride : Height / 2.0;
 
-    const apriltag_vulkan::Family *tf = nullptr;
-    if (!setup_tag_family(&tf, family_name.c_str())) {
-      std::cerr << "Failed to set up family '" << family_name << "' for " << file << std::endl;
-      ++images_failed;
+    const vkat::Family *tf = nullptr;
+    if (!SetupTagFamily(&tf, FamilyName.c_str())) {
+      std::cerr << "Failed to set up family '" << FamilyName << "' for " << File << std::endl;
+      ++ImagesFailed;
       continue;
     }
 
     // ---------------- vkapriltag pipeline: detection ----------------
-    apriltag_vulkan::TagDecoderConfig decoder_config;
-    decoder_config.families = {tf};
-    decoder_config.refine_edges = our_refine_edges;
+    vkat::TagDecoderConfig DecoderConfig;
+    DecoderConfig.pFamilies = {tf};
+    DecoderConfig.RefineQuadEdges = OurRefineEdges;
 
-    apriltag_vulkan::DetectorConfig config;
-    config.width = width;
-    config.height = height;
-    config.decimation = decimation;
-    config.tag_width = static_cast<uint32_t>(tf->width_at_border);
-    config.reversed_border = tf->reversed_border;
-    config.normal_border = !tf->reversed_border;
+    vkat::DetectorConfig Config;
+    Config.Width = Width;
+    Config.Height = Height;
+    Config.Decimation = Decimation;
+    Config.TagWidth = static_cast<uint32_t>(tf->WidthAtBorder);
+    Config.ReversedBorder = tf->ReversedBorder;
+    Config.NormalBorder = !tf->ReversedBorder;
 
-    apriltag_vulkan::vk::Context ctx;
-    apriltag_vulkan::GpuDetector detector(ctx, config);
-    apriltag_vulkan::QuadDecode quad_decode(config);
-    apriltag_vulkan::TagDecoder tag_decoder(decoder_config, decimation);
+    vkat::vk::Context Ctx;
+    vkat::GpuDetector Detector(Ctx, Config);
+    vkat::QuadDecode QuadDecoder(Config);
+    vkat::TagDecoder DecodeStage(DecoderConfig, Decimation);
 
-    detector.Detect(image.data);
-    std::vector<apriltag_vulkan::DetectedQuad> quads =
-        quad_decode.Decode(detector.last_line_fit_points);
-    const apriltag_vulkan::DetectionList &ours = tag_decoder.Decode(quads, image.data, width, height, config.reversed_border);
+    Detector.Detect(GreyImage.data);
+    std::vector<vkat::DetectedQuad> Quads =
+        QuadDecoder.Decode(Detector.LastLineFitPoints);
+    const vkat::DetectionList &Ours = DecodeStage.Decode(Quads, GreyImage.data, Width, Height, Config.ReversedBorder);
 
     // ---------------- stock libapriltag pipeline: detection ----------------
-    apriltag_family_t *up_family = upstream::CreateFamily(family_name.c_str());
+    apriltag_family_t *pUpFamily = upstream::CreateFamily(FamilyName.c_str());
     apriltag_detector_t *td_ref = apriltag_detector_create();
-    apriltag_detector_add_family(td_ref, up_family);
-    td_ref->quad_decimate = static_cast<float>(decimation);
+    apriltag_detector_add_family(td_ref, pUpFamily);
+    td_ref->quad_decimate = static_cast<float>(Decimation);
     td_ref->nthreads = 1;
-    td_ref->refine_edges = ref_refine_edges;
+    td_ref->refine_edges = RefRefineEdges;
 
-    image_u8_t im{
-        .width = static_cast<int32_t>(width),
-        .height = static_cast<int32_t>(height),
-        .stride = static_cast<int32_t>(width),
-        .buf = image.data,
+    image_u8_t Im{
+        .width = static_cast<int32_t>(Width),
+        .height = static_cast<int32_t>(Height),
+        .stride = static_cast<int32_t>(Width),
+        .buf = GreyImage.data,
     };
-    zarray_t *ref = apriltag_detector_detect(td_ref, &im);
+    zarray_t *pRef = apriltag_detector_detect(td_ref, &Im);
 
     // ---------------- pose: reference side (apriltag_pose.c) ----------------
-    std::map<int, PoseResult> ref_poses;
-    for (int i = 0; i < zarray_size(ref); ++i) {
-      apriltag_detection_t *det = nullptr;
-      zarray_get(ref, i, &det);
-      if (det == nullptr || det->H == nullptr) continue;
-      apriltag_detection_info_t info{det, tagsize, intr.fx, intr.fy, intr.cx, intr.cy};
+    std::map<int, PoseResult> RefPoses;
+    for (int i = 0; i < zarray_size(pRef); ++i) {
+      apriltag_detection_t *pDetection = nullptr;
+      zarray_get(pRef, i, &pDetection);
+      if (pDetection == nullptr || pDetection->H == nullptr) continue;
+      apriltag_detection_info_t Info{pDetection, TagSize, Intr.fx, Intr.fy, Intr.cx, Intr.cy};
       // Calls the orthogonal-iteration entry point directly to obtain the runner-up; min(err1, err2) matches estimate_tag_pose's pick.
       apriltag_pose_t p1{}, p2{};
       double e1 = HUGE_VAL, e2 = HUGE_VAL;
-      estimate_tag_pose_orthogonal_iteration(&info, &e1, &p1, &e2, &p2,
+      estimate_tag_pose_orthogonal_iteration(&Info, &e1, &p1, &e2, &p2,
                                              PoseEstimator::kDefaultIterations);
       PoseResult pr;
-      pr.id = det->id;
+      pr.Id = pDetection->id;
       for (int c = 0; c < 4; ++c) {
-        pr.corners[c][0] = det->p[c][0];
-        pr.corners[c][1] = det->p[c][1];
+        pr.Corners[c][0] = pDetection->p[c][0];
+        pr.Corners[c][1] = pDetection->p[c][1];
       }
-      pr.px_size = QuadPixelSize(pr.corners);
-      const bool has1 = (p1.R != nullptr && p1.t != nullptr);
-      const bool has2 = (p2.R != nullptr && p2.t != nullptr) && std::isfinite(e2);
-      pr.valid = has1 || has2;
-      if (pr.valid) {
-        const bool take2 = has2 && (!has1 || e2 < e1);
-        const apriltag_pose_t &win = take2 ? p2 : p1;
-        const apriltag_pose_t &lose = take2 ? p1 : p2;
-        pr.picked_alt = take2;
-        pr.err = take2 ? e2 : e1;
-        pr.alt_err = take2 ? e1 : e2;
+      pr.PxSize = QuadPixelSize(pr.Corners);
+      const bool Has1 = (p1.R != nullptr && p1.t != nullptr);
+      const bool Has2 = (p2.R != nullptr && p2.t != nullptr) && std::isfinite(e2);
+      pr.Valid = Has1 || Has2;
+      if (pr.Valid) {
+        const bool Take2 = Has2 && (!Has1 || e2 < e1);
+        const apriltag_pose_t &Win = Take2 ? p2 : p1;
+        const apriltag_pose_t &Lose = Take2 ? p1 : p2;
+        pr.PickedAlt = Take2;
+        pr.Err = Take2 ? e2 : e1;
+        pr.AltErr = Take2 ? e1 : e2;
         for (int a = 0; a < 3; ++a) {
-          pr.t[a] = MATD_EL(win.t, a, 0);
-          for (int b = 0; b < 3; ++b) pr.R[a][b] = MATD_EL(win.R, a, b);
+          pr.t[a] = MATD_EL(Win.t, a, 0);
+          for (int b = 0; b < 3; ++b) pr.R[a][b] = MATD_EL(Win.R, a, b);
         }
-        pr.has_alt = has1 && has2;
-        if (pr.has_alt) {
+        pr.HasAlt = Has1 && Has2;
+        if (pr.HasAlt) {
           for (int a = 0; a < 3; ++a) {
-            pr.alt_t[a] = MATD_EL(lose.t, a, 0);
-            for (int b = 0; b < 3; ++b) pr.alt_R[a][b] = MATD_EL(lose.R, a, b);
+            pr.AltT[a] = MATD_EL(Lose.t, a, 0);
+            for (int b = 0; b < 3; ++b) pr.AltR[a][b] = MATD_EL(Lose.R, a, b);
           }
         }
       }
@@ -349,156 +349,156 @@ int Run(int argc, char **argv) {
       if (p2.R) matd_destroy(p2.R);
       if (p2.t) matd_destroy(p2.t);
       // Keep the first detection when a tag ID repeats.
-      ref_poses.emplace(pr.id, pr);
+      RefPoses.emplace(pr.Id, pr);
     }
 
     // ---------------- pose: vkapriltag side (PoseEstimator) ----------------
-    const PoseEstimator est(intr, tagsize);
-    std::map<int, PoseResult> our_poses;
-    for (const apriltag_vulkan::Detection &det : ours) {
-      double H[3][3], corners[4][2];
+    const PoseEstimator Est(Intr, TagSize);
+    std::map<int, PoseResult> OurPoses;
+    for (const vkat::Detection &Det : Ours) {
+      double H[3][3], Corners[4][2];
       for (int a = 0; a < 3; ++a)
-        for (int b = 0; b < 3; ++b) H[a][b] = det.H[a * 3 + b];
+        for (int b = 0; b < 3; ++b) H[a][b] = Det.H[a * 3 + b];
       for (int c = 0; c < 4; ++c) {
-        corners[c][0] = det.p[c][0];
-        corners[c][1] = det.p[c][1];
+        Corners[c][0] = Det.p[c][0];
+        Corners[c][1] = Det.p[c][1];
       }
       // EstimateBoth + min(error) matches Estimate(), and also yields the runner-up.
-      const apriltag_vulkan::TagPosePair pair = est.EstimateBoth(corners, H);
+      const vkat::TagPosePair Pair = Est.EstimateBoth(Corners, H);
       PoseResult pr;
-      pr.id = det.id;
+      pr.Id = Det.Id;
       for (int c = 0; c < 4; ++c) {
-        pr.corners[c][0] = corners[c][0];
-        pr.corners[c][1] = corners[c][1];
+        pr.Corners[c][0] = Corners[c][0];
+        pr.Corners[c][1] = Corners[c][1];
       }
-      pr.px_size = QuadPixelSize(pr.corners);
-      const bool has1 = pair.solution1.valid;
-      const bool has2 = pair.solution2.valid;
-      pr.valid = has1 || has2;
-      if (pr.valid) {
-        const bool take2 = has2 && (!has1 || pair.solution2.error < pair.solution1.error);
-        const TagPose &win = take2 ? pair.solution2 : pair.solution1;
-        const TagPose &lose = take2 ? pair.solution1 : pair.solution2;
-        pr.picked_alt = take2;
-        pr.err = win.error;
-        pr.alt_err = lose.error;
+      pr.PxSize = QuadPixelSize(pr.Corners);
+      const bool Has1 = Pair.Solution1.Valid;
+      const bool Has2 = Pair.Solution2.Valid;
+      pr.Valid = Has1 || Has2;
+      if (pr.Valid) {
+        const bool Take2 = Has2 && (!Has1 || Pair.Solution2.Error < Pair.Solution1.Error);
+        const TagPose &Win = Take2 ? Pair.Solution2 : Pair.Solution1;
+        const TagPose &Lose = Take2 ? Pair.Solution1 : Pair.Solution2;
+        pr.PickedAlt = Take2;
+        pr.Err = Win.Error;
+        pr.AltErr = Lose.Error;
         for (int a = 0; a < 3; ++a) {
-          pr.t[a] = win.t[a];
-          for (int b = 0; b < 3; ++b) pr.R[a][b] = win.R[a][b];
+          pr.t[a] = Win.t[a];
+          for (int b = 0; b < 3; ++b) pr.R[a][b] = Win.R[a][b];
         }
-        pr.has_alt = has1 && has2;
-        if (pr.has_alt) {
+        pr.HasAlt = Has1 && Has2;
+        if (pr.HasAlt) {
           for (int a = 0; a < 3; ++a) {
-            pr.alt_t[a] = lose.t[a];
-            for (int b = 0; b < 3; ++b) pr.alt_R[a][b] = lose.R[a][b];
+            pr.AltT[a] = Lose.t[a];
+            for (int b = 0; b < 3; ++b) pr.AltR[a][b] = Lose.R[a][b];
           }
         }
       }
-      our_poses.emplace(pr.id, pr);
+      OurPoses.emplace(pr.Id, pr);
     }
 
     // ---------------- match by ID, compute deltas ----------------
-    ImageSummary summary;
-    summary.file = std::filesystem::path(file).filename().string();
-    summary.ref_count = static_cast<int>(ref_poses.size());
-    summary.our_count = static_cast<int>(our_poses.size());
+    ImageSummary Summary;
+    Summary.File = std::filesystem::path(File).filename().string();
+    Summary.RefCount = static_cast<int>(RefPoses.size());
+    Summary.OurCount = static_cast<int>(OurPoses.size());
 
-    std::vector<double> img_rot, img_dt_rel;
-    for (const auto &[id, rp] : ref_poses) {
-      auto it = our_poses.find(id);
-      if (it == our_poses.end()) continue;
+    std::vector<double> ImgRot, ImgDtRel;
+    for (const auto &[Id, rp] : RefPoses) {
+      auto it = OurPoses.find(Id);
+      if (it == OurPoses.end()) continue;
       const PoseResult &op = it->second;
-      if (!rp.valid || !op.valid) continue;  // detected both sides, but pose failed on one
-      const double rot_deg = RotationAngleDeg(rp.R, op.R);
-      double diff[3];
-      for (int a = 0; a < 3; ++a) diff[a] = op.t[a] - rp.t[a];
-      const double dt_abs = Norm3(diff);
-      const double ref_norm = Norm3(rp.t);
-      const double dt_rel = (ref_norm > 0.0) ? dt_abs / ref_norm : dt_abs;
+      if (!rp.Valid || !op.Valid) continue;  // detected both sides, but pose failed on one
+      const double RotDeg = RotationAngleDeg(rp.R, op.R);
+      double Diff[3];
+      for (int a = 0; a < 3; ++a) Diff[a] = op.t[a] - rp.t[a];
+      const double dt_abs = Norm3(Diff);
+      const double RefNorm = Norm3(rp.t);
+      const double dt_rel = (RefNorm > 0.0) ? dt_abs / RefNorm : dt_abs;
 
       // Our winner against the reference's runner-up; if the pipelines picked opposite ambiguity branches this is the meaningful comparison.
-      const double rot_vs_alt =
-          rp.has_alt ? RotationAngleDeg(rp.alt_R, op.R) : std::numeric_limits<double>::quiet_NaN();
-      const bool flip = rp.has_alt && rot_vs_alt < rot_deg * 0.5;
+      const double RotVsAlt =
+          rp.HasAlt ? RotationAngleDeg(rp.AltR, op.R) : std::numeric_limits<double>::quiet_NaN();
+      const bool Flip = rp.HasAlt && RotVsAlt < RotDeg * 0.5;
 
-      if (verbose) {
-        const double crms = CornerRms(op.corners, rp.corners);
-        // err_gap: how close the reference's two minima are; a flip is benign when small.
-        const double err_gap =
-            rp.has_alt && rp.alt_err > 0.0 ? std::fabs(rp.err - rp.alt_err) / rp.alt_err : 0.0;
-        double mdx = 0.0, mdy = 0.0;
-        MeanCornerOffset(op.corners, rp.corners, &mdx, &mdy);
+      if (Verbose) {
+        const double Crms = CornerRms(op.Corners, rp.Corners);
+        // ErrGap: how close the reference's two minima are; a flip is benign when small.
+        const double ErrGap =
+            rp.HasAlt && rp.AltErr > 0.0 ? std::fabs(rp.Err - rp.AltErr) / rp.AltErr : 0.0;
+        double Mdx = 0.0, Mdy = 0.0;
+        MeanCornerOffset(op.Corners, rp.Corners, &Mdx, &Mdy);
         std::printf(
             "    id=%-4d px=%6.1f corner_rms=%7.4f px mean_d=(%+.4f,%+.4f) | rot=%8.3f deg"
             " vs_alt=%8.3f dt_rel=%.3e | ref_err=%.4e alt=%.4e gap=%.3f pick2=%d | our_pick2=%d%s\n",
-            id, rp.px_size, crms, mdx, mdy, rot_deg, rot_vs_alt, dt_rel, rp.err, rp.alt_err,
-            err_gap, rp.picked_alt ? 1 : 0, op.picked_alt ? 1 : 0,
-            flip ? "  <== BRANCH FLIP" : "");
+            Id, rp.PxSize, Crms, Mdx, Mdy, RotDeg, RotVsAlt, dt_rel, rp.Err, rp.AltErr,
+            ErrGap, rp.PickedAlt ? 1 : 0, op.PickedAlt ? 1 : 0,
+            Flip ? "  <== BRANCH FLIP" : "");
       }
 
-      img_rot.push_back(rot_deg);
-      img_dt_rel.push_back(dt_rel);
-      all_rot_deg.push_back(rot_deg);
-      all_dt_rel.push_back(dt_rel);
-      all_corner_rms.push_back(CornerRms(op.corners, rp.corners));
-      if (flip) {
-        ++branch_flips;
-        all_rot_resolved.push_back(rot_vs_alt);
+      ImgRot.push_back(RotDeg);
+      ImgDtRel.push_back(dt_rel);
+      AllRotDeg.push_back(RotDeg);
+      AllDtRel.push_back(dt_rel);
+      AllCornerRms.push_back(CornerRms(op.Corners, rp.Corners));
+      if (Flip) {
+        ++BranchFlips;
+        AllRotResolved.push_back(RotVsAlt);
       } else {
-        all_rot_resolved.push_back(rot_deg);
+        AllRotResolved.push_back(RotDeg);
       }
     }
-    summary.matched = static_cast<int>(img_rot.size());
-    if (!img_rot.empty()) {
-      const Stat3 rs = Summarise(img_rot);
-      const Stat3 ds = Summarise(img_dt_rel);
-      summary.mean_rot = rs.mean;
-      summary.worst_rot = rs.worst;
-      summary.mean_dt_rel = ds.mean;
-      summary.worst_dt_rel = ds.worst;
+    Summary.Matched = static_cast<int>(ImgRot.size());
+    if (!ImgRot.empty()) {
+      const Stat3 rs = Summarise(ImgRot);
+      const Stat3 ds = Summarise(ImgDtRel);
+      Summary.MeanRot = rs.Mean;
+      Summary.WorstRot = rs.Worst;
+      Summary.MeanDtRel = ds.Mean;
+      Summary.WorstDtRel = ds.Worst;
     } else {
-      ++images_zero_matched;
+      ++ImagesZeroMatched;
     }
-    summaries.push_back(summary);
+    Summaries.push_back(Summary);
 
-    std::cout << summary.file << " (" << width << "x" << height << "): "
-              << "libapriltag=" << summary.ref_count << " tags, vkapriltag=" << summary.our_count
-              << " tags, matched=" << summary.matched;
-    if (summary.matched > 0) {
-      std::cout << " | rot deg mean=" << summary.mean_rot << " worst=" << summary.worst_rot
-                << " | dt_rel mean=" << summary.mean_dt_rel << " worst=" << summary.worst_dt_rel;
+    std::cout << Summary.File << " (" << Width << "x" << Height << "): "
+              << "libapriltag=" << Summary.RefCount << " tags, vkapriltag=" << Summary.OurCount
+              << " tags, matched=" << Summary.Matched;
+    if (Summary.Matched > 0) {
+      std::cout << " | rot deg mean=" << Summary.MeanRot << " worst=" << Summary.WorstRot
+                << " | dt_rel mean=" << Summary.MeanDtRel << " worst=" << Summary.WorstDtRel;
     } else {
       std::cout << " | NO MATCHED TAGS";
     }
     std::cout << std::endl;
 
-    apriltag_detections_destroy(ref);
+    apriltag_detections_destroy(pRef);
     apriltag_detector_destroy(td_ref);
-    upstream::DestroyFamily(up_family, family_name.c_str());
-    teardown_tag_family(&tf, family_name.c_str());
+    upstream::DestroyFamily(pUpFamily, FamilyName.c_str());
+    TeardownTagFamily(&tf, FamilyName.c_str());
   }
 
   std::cout << "============================================================" << std::endl;
-  std::cout << "Images tested: " << files.size() << " (" << images_failed << " failed to load, "
-            << images_zero_matched << " with zero matched tags)" << std::endl;
+  std::cout << "Images tested: " << Files.size() << " (" << ImagesFailed << " failed to load, "
+            << ImagesZeroMatched << " with zero matched tags)" << std::endl;
 
-  if (!all_rot_deg.empty()) {
-    const Stat3 rs = Summarise(all_rot_deg);
-    const Stat3 ds = Summarise(all_dt_rel);
-    const Stat3 rr = Summarise(all_rot_resolved);
-    const Stat3 cs = Summarise(all_corner_rms);
-    std::cout << "Aggregate over " << all_rot_deg.size() << " matched tag(s) across all images:"
+  if (!AllRotDeg.empty()) {
+    const Stat3 rs = Summarise(AllRotDeg);
+    const Stat3 ds = Summarise(AllDtRel);
+    const Stat3 rr = Summarise(AllRotResolved);
+    const Stat3 cs = Summarise(AllCornerRms);
+    std::cout << "Aggregate over " << AllRotDeg.size() << " matched tag(s) across all images:"
               << std::endl;
-    std::printf("  corner RMS (px):             mean=%.6f  median=%.6f  worst=%.6f\n", cs.mean,
-                cs.median, cs.worst);
-    std::printf("  rotation delta (deg):        mean=%.6f  median=%.6f  worst=%.6f\n", rs.mean,
-                rs.median, rs.worst);
-    std::printf("  translation delta (rel |t|): mean=%.6f  median=%.6f  worst=%.6f\n", ds.mean,
-                ds.median, ds.worst);
-    std::printf("  branch flips: %d of %zu matched tag(s)\n", branch_flips, all_rot_deg.size());
+    std::printf("  corner RMS (px):             mean=%.6f  median=%.6f  worst=%.6f\n", cs.Mean,
+                cs.Median, cs.Worst);
+    std::printf("  rotation delta (deg):        mean=%.6f  median=%.6f  worst=%.6f\n", rs.Mean,
+                rs.Median, rs.Worst);
+    std::printf("  translation delta (rel |t|): mean=%.6f  median=%.6f  worst=%.6f\n", ds.Mean,
+                ds.Median, ds.Worst);
+    std::printf("  branch flips: %d of %zu matched tag(s)\n", BranchFlips, AllRotDeg.size());
     std::printf("  rotation delta EXCLUDING branch flips (deg): mean=%.6f  median=%.6f  "
                 "worst=%.6f\n",
-                rr.mean, rr.median, rr.worst);
+                rr.Mean, rr.Median, rr.Worst);
   } else {
     std::cout << "No matched tags across any image - nothing to compare." << std::endl;
   }
@@ -506,9 +506,9 @@ int Run(int argc, char **argv) {
   return 0;
 }
 
-int main(int argc, char **argv) {
+int main(int Argc, char **pArgv) {
   try {
-    return Run(argc, argv);
+    return Run(Argc, pArgv);
   } catch (const std::exception &e) {
     std::fprintf(stderr, "error: %s\n", e.what());
     return 1;

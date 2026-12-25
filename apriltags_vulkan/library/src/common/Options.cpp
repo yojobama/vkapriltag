@@ -17,7 +17,7 @@
 extern char **environ;
 #endif
 
-namespace apriltag_vulkan {
+namespace vkat {
 namespace {
 
 using T = OptionType;
@@ -118,27 +118,27 @@ const OptionDescriptor kTable[] = {
 };
 
 const std::unordered_map<std::string_view, size_t> &Index() {
-  static const std::unordered_map<std::string_view, size_t> index = [] {
+  static const std::unordered_map<std::string_view, size_t> s_Index = [] {
     std::unordered_map<std::string_view, size_t> m;
-    for (size_t i = 0; i < std::size(kTable); ++i) m.emplace(kTable[i].name, i);
+    for (size_t i = 0; i < std::size(kTable); ++i) m.emplace(kTable[i].pName, i);
     return m;
   }();
-  return index;
+  return s_Index;
 }
 
 // The overrides, indexed as kTable.
 struct Overrides {
-  std::mutex mutex;
-  std::optional<std::string> values[std::size(kTable)];
+  std::mutex Mutex;
+  std::optional<std::string> Values[std::size(kTable)];
 };
 Overrides &TheOverrides() {
-  static Overrides overrides;
-  return overrides;
+  static Overrides s_Overrides;
+  return s_Overrides;
 }
 
-size_t IndexOf(const char *name) {
-  const auto it = Index().find(name);
-  if (it == Index().end()) throw std::logic_error(std::string("setting is not in the options registry: ") + name);
+size_t IndexOf(const char *pName) {
+  const auto it = Index().find(pName);
+  if (it == Index().end()) throw std::logic_error(std::string("setting is not in the options registry: ") + pName);
   return it->second;
 }
 
@@ -157,8 +157,8 @@ char **ProcessEnvironment() {
 
 std::span<const OptionDescriptor> OptionTable() { return kTable; }
 
-const char *OptionTypeName(OptionType type) {
-  switch (type) {
+const char *OptionTypeName(OptionType Type) {
+  switch (Type) {
     case T::kBool: return "bool";
     case T::kInt: return "int";
     case T::kFloat: return "float";
@@ -170,8 +170,8 @@ const char *OptionTypeName(OptionType type) {
   return "";
 }
 
-const char *OptionCategoryName(OptionCategory category) {
-  switch (category) {
+const char *OptionCategoryName(OptionCategory Category) {
+  switch (Category) {
     case C::kEnvironment: return "Environment variables";
     case C::kPlatform: return "Platform variables read";
     case C::kInternal: return "Internal settings";
@@ -179,8 +179,8 @@ const char *OptionCategoryName(OptionCategory category) {
   return "";
 }
 
-const char *OptionPrecedenceName(OptionPrecedence precedence) {
-  switch (precedence) {
+const char *OptionPrecedenceName(OptionPrecedence Precedence) {
+  switch (Precedence) {
     case P::kWins: return "overrides the field";
     case P::kAlone: return "no field";
     case P::kEnableOnly: return "can only enable";
@@ -191,152 +191,152 @@ const char *OptionPrecedenceName(OptionPrecedence precedence) {
 }
 
 std::string OptionsMarkdown() {
-  std::string out;
-  for (const bool internal : {false, true}) {
-    out += internal ? "### Internal settings (`vk_eval --set name=value`)\n\n| Setting" : "### Environment variables\n\n| Variable";
-    out += " | Type | Default | Configuration field | Precedence | Effect |\n| --- | --- | --- | --- | --- | --- |\n";
+  std::string Out;
+  for (const bool Internal : {false, true}) {
+    Out += Internal ? "### Internal settings (`vk_eval --set name=value`)\n\n| Setting" : "### Environment variables\n\n| Variable";
+    Out += " | Type | Default | Configuration field | Precedence | Effect |\n| --- | --- | --- | --- | --- | --- |\n";
     for (const OptionDescriptor &d : kTable) {
-      if ((d.category == C::kInternal) != internal) continue;
-      out += "| `";
-      out += d.name;
-      out += "` | ";
-      out += OptionTypeName(d.type);
-      out += " | ";
-      out += d.default_text;
-      out += " | ";
-      if (d.config[0] != '\0') {
-        out += "`";
-        out += d.config;
-        out += "`";
+      if ((d.Category == C::kInternal) != Internal) continue;
+      Out += "| `";
+      Out += d.pName;
+      Out += "` | ";
+      Out += OptionTypeName(d.Type);
+      Out += " | ";
+      Out += d.pDefaultText;
+      Out += " | ";
+      if (d.pConfig[0] != '\0') {
+        Out += "`";
+        Out += d.pConfig;
+        Out += "`";
       }
-      out += " | ";
-      out += OptionPrecedenceName(d.precedence);
-      out += " | ";
-      out += d.doc;
-      out += " |\n";
+      Out += " | ";
+      Out += OptionPrecedenceName(d.Precedence);
+      Out += " | ";
+      Out += d.pDoc;
+      Out += " |\n";
     }
-    out += "\n";
+    Out += "\n";
   }
-  return out;
+  return Out;
 }
 
 Options Options::Current() {
   Options o;
-  o.values_.resize(std::size(kTable));
-  Overrides &overrides = TheOverrides();
-  std::lock_guard<std::mutex> lock(overrides.mutex);
+  o.m_Values.resize(std::size(kTable));
+  Overrides &OverrideSet = TheOverrides();
+  std::lock_guard<std::mutex> Lock(OverrideSet.Mutex);
   for (size_t i = 0; i < std::size(kTable); ++i) {
-    if (kTable[i].category != C::kInternal) {
-      if (const char *v = std::getenv(kTable[i].name)) o.values_[i] = v;
+    if (kTable[i].Category != C::kInternal) {
+      if (const char *v = std::getenv(kTable[i].pName)) o.m_Values[i] = v;
     }
-    if (overrides.values[i]) o.values_[i] = overrides.values[i];
+    if (OverrideSet.Values[i]) o.m_Values[i] = OverrideSet.Values[i];
   }
   return o;
 }
 
-void Options::Override(const char *name, const char *value) {
-  const size_t i = IndexOf(name);
-  Overrides &overrides = TheOverrides();
-  std::lock_guard<std::mutex> lock(overrides.mutex);
-  if (value != nullptr) {
-    overrides.values[i] = value;
+void Options::Override(const char *pName, const char *pValue) {
+  const size_t i = IndexOf(pName);
+  Overrides &OverrideSet = TheOverrides();
+  std::lock_guard<std::mutex> Lock(OverrideSet.Mutex);
+  if (pValue != nullptr) {
+    OverrideSet.Values[i] = pValue;
   } else {
-    overrides.values[i].reset();
+    OverrideSet.Values[i].reset();
   }
 }
 
-const std::optional<std::string> &Options::Raw(const char *name) const { return values_.at(IndexOf(name)); }
+const std::optional<std::string> &Options::Raw(const char *pName) const { return m_Values.at(IndexOf(pName)); }
 
-bool Options::Has(const char *name) const { return Raw(name).has_value(); }
+bool Options::Has(const char *pName) const { return Raw(pName).has_value(); }
 
-bool Options::Bool(const char *name, bool fallback) const {
-  const auto &v = Raw(name);
-  return v ? (*v)[0] != '0' : fallback;
+bool Options::Bool(const char *pName, bool Fallback) const {
+  const auto &v = Raw(pName);
+  return v ? (*v)[0] != '0' : Fallback;
 }
 
-bool Options::Flag(const char *name) const {
-  const auto &v = Raw(name);
+bool Options::Flag(const char *pName) const {
+  const auto &v = Raw(pName);
   return v && !v->empty() && (*v)[0] != '0';
 }
 
-int Options::Int(const char *name, int fallback) const {
-  const auto &v = Raw(name);
-  return v ? std::atoi(v->c_str()) : fallback;
+int Options::Int(const char *pName, int Fallback) const {
+  const auto &v = Raw(pName);
+  return v ? std::atoi(v->c_str()) : Fallback;
 }
 
-std::optional<long> Options::Long(const char *name) const {
-  const auto &v = Raw(name);
+std::optional<long> Options::Long(const char *pName) const {
+  const auto &v = Raw(pName);
   if (!v) return std::nullopt;
   return std::strtol(v->c_str(), nullptr, 10);
 }
 
-std::optional<unsigned long> Options::ULong(const char *name) const {
-  const auto &v = Raw(name);
+std::optional<unsigned long> Options::ULong(const char *pName) const {
+  const auto &v = Raw(pName);
   if (!v) return std::nullopt;
   return std::strtoul(v->c_str(), nullptr, 10);
 }
 
-double Options::Float(const char *name, double fallback) const {
-  const auto &v = Raw(name);
-  return v ? std::atof(v->c_str()) : fallback;
+double Options::Float(const char *pName, double Fallback) const {
+  const auto &v = Raw(pName);
+  return v ? std::atof(v->c_str()) : Fallback;
 }
 
-std::optional<int> Options::StrictInt(const char *name) const {
-  const auto &v = Raw(name);
+std::optional<int> Options::StrictInt(const char *pName) const {
+  const auto &v = Raw(pName);
   if (!v || v->empty()) return std::nullopt;
-  char *end = nullptr;
+  char *pEnd = nullptr;
   errno = 0;
-  const long parsed = std::strtol(v->c_str(), &end, 10);
-  if (end == v->c_str() || *end != '\0' || errno == ERANGE || parsed < INT_MIN || parsed > INT_MAX) {
-    throw std::runtime_error(std::string(name) + "=" + *v + " is not an integer");
+  const long Parsed = std::strtol(v->c_str(), &pEnd, 10);
+  if (pEnd == v->c_str() || *pEnd != '\0' || errno == ERANGE || Parsed < INT_MIN || Parsed > INT_MAX) {
+    throw std::runtime_error(std::string(pName) + "=" + *v + " is not an integer");
   }
-  return static_cast<int>(parsed);
+  return static_cast<int>(Parsed);
 }
 
-std::optional<std::pair<uint32_t, uint32_t>> Options::WxH(const char *name) const {
-  const auto &v = Raw(name);
+std::optional<std::pair<uint32_t, uint32_t>> Options::WxH(const char *pName) const {
+  const auto &v = Raw(pName);
   if (!v || v->empty()) return std::nullopt;
-  char *end = nullptr;
-  const long w = std::strtol(v->c_str(), &end, 10);
-  if (end == v->c_str() || *end != 'x' || w <= 0) return std::nullopt;
-  const char *h_start = end + 1;
-  const long h = std::strtol(h_start, &end, 10);
-  if (end == h_start || *end != '\0' || h <= 0) return std::nullopt;
+  char *pEnd = nullptr;
+  const long w = std::strtol(v->c_str(), &pEnd, 10);
+  if (pEnd == v->c_str() || *pEnd != 'x' || w <= 0) return std::nullopt;
+  const char *pHStart = pEnd + 1;
+  const long h = std::strtol(pHStart, &pEnd, 10);
+  if (pEnd == pHStart || *pEnd != '\0' || h <= 0) return std::nullopt;
   return std::make_pair(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
 }
 
-int Options::Choice(const char *name, std::initializer_list<const char *> values) const {
-  const auto &v = Raw(name);
+int Options::Choice(const char *pName, std::initializer_list<const char *> Values) const {
+  const auto &v = Raw(pName);
   if (!v) return -1;
   int i = 0;
-  for (const char *candidate : values) {
-    if (*v == candidate) return i;
+  for (const char *pCandidate : Values) {
+    if (*v == pCandidate) return i;
     ++i;
   }
   return -1;
 }
 
-std::optional<std::string> Options::String(const char *name) const { return Raw(name); }
+std::optional<std::string> Options::String(const char *pName) const { return Raw(pName); }
 
 std::vector<std::string> IgnoredEnvironmentVariables() {
-  std::vector<std::string> ignored;
-  char **const environment = ProcessEnvironment();
-  for (char **entry = environment; entry != nullptr && *entry != nullptr; ++entry) {
-    const std::string_view text(*entry);
-    const std::string_view name = text.substr(0, text.find('='));
-    if (!name.starts_with("APRILTAG_VK_") && !name.starts_with("APRILTAG_CPU_")) continue;
-    if (!Index().contains(name)) ignored.emplace_back(name);
+  std::vector<std::string> Ignored;
+  char **const pEnvironment = ProcessEnvironment();
+  for (char **pEntry = pEnvironment; pEntry != nullptr && *pEntry != nullptr; ++pEntry) {
+    const std::string_view Text(*pEntry);
+    const std::string_view Name = Text.substr(0, Text.find('='));
+    if (!Name.starts_with("APRILTAG_VK_") && !Name.starts_with("APRILTAG_CPU_")) continue;
+    if (!Index().contains(Name)) Ignored.emplace_back(Name);
   }
-  return ignored;
+  return Ignored;
 }
 
 void WarnIgnoredEnvironmentVariables() {
-  static std::atomic<bool> warned{false};
-  const std::vector<std::string> ignored = IgnoredEnvironmentVariables();
-  if (ignored.empty() || warned.exchange(true)) return;
-  std::string line = "vkapriltag: these environment variables no longer have an effect:";
-  for (const std::string &name : ignored) line += " " + name;
-  std::fprintf(stderr, "%s\n", line.c_str());
+  static std::atomic<bool> s_Warned{false};
+  const std::vector<std::string> Ignored = IgnoredEnvironmentVariables();
+  if (Ignored.empty() || s_Warned.exchange(true)) return;
+  std::string Line = "vkapriltag: these environment variables no longer have an effect:";
+  for (const std::string &Name : Ignored) Line += " " + Name;
+  std::fprintf(stderr, "%s\n", Line.c_str());
 }
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

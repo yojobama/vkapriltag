@@ -3,7 +3,7 @@
 
 #include "vkapriltag/Family.h"
 
-namespace apriltag_vulkan {
+namespace vkat {
 
 extern const Family kTag36h11;
 extern const Family kTag25h9;
@@ -14,4 +14,4 @@ extern const Family kTagStandard41h12;
 extern const Family kTagStandard52h13;
 extern const Family kTagCustom48h12;
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

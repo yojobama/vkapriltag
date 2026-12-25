@@ -19,42 +19,42 @@
 #define VKAPRILTAG_LOBE_SIMD 1
 #endif
 
-namespace apriltag_vulkan::lobe {
+namespace vkat::lobe {
 
 // The run of positive differences around the strongest one: its peak, ends and first two moments.
 struct Lobe {
-  int best = 0, first = 0, last = 0, sum = 0, moment = 0;
+  int Best = 0, First = 0, Last = 0, Sum = 0, Moment = 0;
 };
 
 // The largest n of the vector forms: n differences need n + 1 of their sixteen values.
 constexpr int kMaxSimdDifferences = 15;
 
 // d[j] = sign * (v[j + 1] - v[j]) for j in [0, n). Takes the first largest d and the run of values above a
-// twentieth of it. Returns false if the largest is below `minimum` (at least 1).
+// twentieth of it. Returns false if the largest is below `Minimum` (at least 1).
 template <typename Value>
-inline bool FindScalar(Value value, int n, int sign, int minimum, Lobe *out) {
-  int d[32], best = 0, bj = -1;
-  int prev = value(0);
+inline bool FindScalar(Value ValueAt, int n, int Sign, int Minimum, Lobe *pOut) {
+  int d[32], Best = 0, bj = -1;
+  int Prev = ValueAt(0);
   for (int j = 0; j < n; ++j) {
-    const int v = value(j + 1);
-    d[j] = (v - prev) * sign;
-    prev = v;
-    if (d[j] > best) {
-      best = d[j];
+    const int v = ValueAt(j + 1);
+    d[j] = (v - Prev) * Sign;
+    Prev = v;
+    if (d[j] > Best) {
+      Best = d[j];
       bj = j;
     }
   }
-  if (bj < 0 || best < minimum) return false;
-  const int cut = best / 20;
+  if (bj < 0 || Best < Minimum) return false;
+  const int Cut = Best / 20;
   int jl = bj, jr = bj;
-  while (jl > 0 && d[jl - 1] > cut) --jl;
-  while (jr < n - 1 && d[jr + 1] > cut) ++jr;
-  int sum = 0, moment = 0;
+  while (jl > 0 && d[jl - 1] > Cut) --jl;
+  while (jr < n - 1 && d[jr + 1] > Cut) ++jr;
+  int Sum = 0, Moment = 0;
   for (int j = jl; j <= jr; ++j) {
-    sum += d[j];
-    moment += d[j] * j;
+    Sum += d[j];
+    Moment += d[j] * j;
   }
-  *out = {best, jl, jr, sum, moment};
+  *pOut = {Best, jl, jr, Sum, Moment};
   return true;
 }
 
@@ -166,55 +166,55 @@ inline void Transpose(V16 r[8]) {
 #endif
 
 // FindScalar over the sixteen values (a, b), of which those past n are ignored; n <= kMaxSimdDifferences.
-inline bool Find(V16 a, V16 b, int n, int sign, int minimum, Lobe *out) {
+inline bool Find(V16 a, V16 b, int n, int Sign, int Minimum, Lobe *pOut) {
   alignas(16) static constexpr int16_t kIndex[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
-  const V16 ia = Load(kIndex), ib = Load(kIndex + 8), count = Set(n), flip = Set(sign < 0 ? -1 : 0);
-  V16 da = Sub(Xor(Sub(Next(a, b), a), flip), flip), db = Sub(Xor(Sub(Next(b, b), b), flip), flip);
-  da = And(da, Greater(count, ia));
-  db = And(db, Greater(count, ib));
-  const int best = Max(da, db);
-  if (best < minimum) return false;
-  const V16 top = Set(best), cut = Set(best / 20);
-  const int peak = std::countr_zero(Mask(Equal(da, top), Equal(db, top)));  // in mask bits
-  const uint64_t above = Mask(Greater(da, cut), Greater(db, cut));
-  const uint64_t gaps_below = ~above & ((uint64_t{1} << peak) - 1);
-  const int first = gaps_below == 0 ? 0 : (63 - std::countl_zero(gaps_below)) / kMaskBits + 1;
-  const int last = (peak + std::countr_one(above >> peak)) / kMaskBits - 1;
-  const V16 lo = Set(first - 1), hi = Set(last + 1), one = Set(1);
+  const V16 ia = Load(kIndex), ib = Load(kIndex + 8), Count = Set(n), Flip = Set(Sign < 0 ? -1 : 0);
+  V16 da = Sub(Xor(Sub(Next(a, b), a), Flip), Flip), db = Sub(Xor(Sub(Next(b, b), b), Flip), Flip);
+  da = And(da, Greater(Count, ia));
+  db = And(db, Greater(Count, ib));
+  const int Best = Max(da, db);
+  if (Best < Minimum) return false;
+  const V16 Top = Set(Best), Cut = Set(Best / 20);
+  const int Peak = std::countr_zero(Mask(Equal(da, Top), Equal(db, Top)));  // in mask bits
+  const uint64_t Above = Mask(Greater(da, Cut), Greater(db, Cut));
+  const uint64_t GapsBelow = ~Above & ((uint64_t{1} << Peak) - 1);
+  const int First = GapsBelow == 0 ? 0 : (63 - std::countl_zero(GapsBelow)) / kMaskBits + 1;
+  const int Last = (Peak + std::countr_one(Above >> Peak)) / kMaskBits - 1;
+  const V16 lo = Set(First - 1), hi = Set(Last + 1), One = Set(1);
   da = And(da, And(Greater(ia, lo), Greater(hi, ia)));
   db = And(db, And(Greater(ib, lo), Greater(hi, ib)));
-  *out = {best, first, last, Dot(da, one, db, one), Dot(da, ia, db, ib)};
+  *pOut = {Best, First, Last, Dot(da, One, db, One), Dot(da, ia, db, ib)};
   return true;
 }
 
-// The sixteen pixels from p along a row; `smooth` weights them 1, 2, 1 with the rows above and below.
-inline void RowValues(const uint8_t *p, ptrdiff_t stride, bool smooth, V16 *a, V16 *b) {
+// The sixteen pixels from p along a row; `Smooth` weights them 1, 2, 1 with the rows above and below.
+inline void RowValues(const uint8_t *p, ptrdiff_t Stride, bool Smooth, V16 *a, V16 *b) {
   Widen16(p, a, b);
-  if (!smooth) return;
+  if (!Smooth) return;
   V16 ua, ub, da, db;
-  Widen16(p - stride, &ua, &ub);
-  Widen16(p + stride, &da, &db);
+  Widen16(p - Stride, &ua, &ub);
+  Widen16(p + Stride, &da, &db);
   *a = Add(Add(*a, *a), Add(ua, da));
   *b = Add(Add(*b, *b), Add(ub, db));
 }
 
 constexpr int kMaxColumnRows = 24;  // rows ColumnValues takes
 
-// Eight neighbouring columns of `rows` pixels from p, turned so that column k is out[k]; `smooth` weights each
+// Eight neighbouring columns of `Rows` pixels from p, turned so that column k is out[k]; `Smooth` weights each
 // pixel 1, 2, 1 with those left and right of it.
-inline void ColumnValues(const uint8_t *p, ptrdiff_t stride, int rows, bool smooth, int16_t out[8][40]) {
-  for (int base = 0; base < rows; base += 8) {
+inline void ColumnValues(const uint8_t *p, ptrdiff_t Stride, int Rows, bool Smooth, int16_t Out[8][40]) {
+  for (int Base = 0; Base < Rows; Base += 8) {
     V16 r[8];
     for (int i = 0; i < 8; ++i) {
-      const uint8_t *q = p + std::min(base + i, rows - 1) * stride;
+      const uint8_t *q = p + std::min(Base + i, Rows - 1) * Stride;
       r[i] = Widen8(q);
-      if (smooth) r[i] = Add(Add(r[i], r[i]), Add(Widen8(q - 1), Widen8(q + 1)));
+      if (Smooth) r[i] = Add(Add(r[i], r[i]), Add(Widen8(q - 1), Widen8(q + 1)));
     }
     Transpose(r);
-    for (int k = 0; k < 8; ++k) Store(out[k] + base, r[k]);
+    for (int k = 0; k < 8; ++k) Store(Out[k] + Base, r[k]);
   }
 }
 
 #endif  // VKAPRILTAG_LOBE_SIMD
 
-}  // namespace apriltag_vulkan::lobe
+}  // namespace vkat::lobe

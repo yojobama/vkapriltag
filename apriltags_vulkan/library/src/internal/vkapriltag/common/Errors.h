@@ -2,7 +2,7 @@
 
 #include <stdexcept>
 
-namespace apriltag_vulkan {
+namespace vkat {
 
 // Vulkan or the driver failed; the public interface reports it as ErrorCode::kDevice.
 class DeviceError : public std::runtime_error {
@@ -16,4 +16,4 @@ class UnsupportedError : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

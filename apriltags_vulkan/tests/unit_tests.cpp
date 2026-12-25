@@ -36,8 +36,8 @@
 #include "vkapriltag/gpu/StageTable.h"
 #include "vkapriltag/vk/Context.h"
 
-namespace av = apriltag_vulkan;
-namespace tst = apriltag_vulkan::testing;
+namespace av = vkat;
+namespace tst = vkat::testing;
 
 constexpr double kPi = 3.14159265358979323846;
 
@@ -50,140 +50,140 @@ struct Family {
   explicit Family(const char *n) : f(av::Family::ByName(n)) { CHECK(f != nullptr); }
 };
 
-// The cells of a family's tag image (total_width squared, 0 or 255), as libapriltag's apriltag_to_image draws them.
-std::vector<uint8_t> RenderTag(const av::Family *fam, int idx) {
-  const int tw = fam->total_width;
-  std::vector<uint8_t> im(size_t(tw) * tw, 0);
-  const int white_border_width = fam->width_at_border + (fam->reversed_border ? 0 : 2);
-  const int white_border_start = (tw - white_border_width) / 2;
-  for (int i = 0; i < white_border_width - 1; i += 1) {
-    im[size_t(white_border_start) * tw + white_border_start + i] = 255;
-    im[size_t(white_border_start + i) * tw + tw - 1 - white_border_start] = 255;
-    im[size_t(tw - 1 - white_border_start) * tw + white_border_start + i + 1] = 255;
-    im[size_t(white_border_start + 1 + i) * tw + white_border_start] = 255;
+// The cells of a family's tag image (TotalWidth squared, 0 or 255), as libapriltag's apriltag_to_image draws them.
+std::vector<uint8_t> RenderTag(const av::Family *pFam, int Idx) {
+  const int tw = pFam->TotalWidth;
+  std::vector<uint8_t> Im(size_t(tw) * tw, 0);
+  const int WhiteBorderWidth = pFam->WidthAtBorder + (pFam->ReversedBorder ? 0 : 2);
+  const int WhiteBorderStart = (tw - WhiteBorderWidth) / 2;
+  for (int i = 0; i < WhiteBorderWidth - 1; i += 1) {
+    Im[size_t(WhiteBorderStart) * tw + WhiteBorderStart + i] = 255;
+    Im[size_t(WhiteBorderStart + i) * tw + tw - 1 - WhiteBorderStart] = 255;
+    Im[size_t(tw - 1 - WhiteBorderStart) * tw + WhiteBorderStart + i + 1] = 255;
+    Im[size_t(WhiteBorderStart + 1 + i) * tw + WhiteBorderStart] = 255;
   }
-  const int border_start = (tw - fam->width_at_border) / 2;
-  const uint64_t code = fam->codes[idx];
-  for (uint32_t i = 0; i < fam->nbits; i++) {
-    if (code & (uint64_t{1} << (fam->nbits - i - 1))) im[size_t(fam->bit_y[i] + border_start) * tw + fam->bit_x[i] + border_start] = 255;
+  const int BorderStart = (tw - pFam->WidthAtBorder) / 2;
+  const uint64_t Code = pFam->pCodes[Idx];
+  for (uint32_t i = 0; i < pFam->NumBits; i++) {
+    if (Code & (uint64_t{1} << (pFam->NumBits - i - 1))) Im[size_t(pFam->pBitY[i] + BorderStart) * tw + pFam->pBitX[i] + BorderStart] = 255;
   }
-  return im;
+  return Im;
 }
 
 bool Adjacent(const av::Family *f, int a, int b) {
-  return a != b && std::abs(int(f->bit_x[a]) - int(f->bit_x[b])) <= 1 &&
-         std::abs(int(f->bit_y[a]) - int(f->bit_y[b])) <= 1;
+  return a != b && std::abs(int(f->pBitX[a]) - int(f->pBitX[b])) <= 1 &&
+         std::abs(int(f->pBitY[a]) - int(f->pBitY[b])) <= 1;
 }
 
-uint64_t Cell(const av::Family *f, int k) { return uint64_t{1} << (f->nbits - 1 - k); }
+uint64_t Cell(const av::Family *f, int k) { return uint64_t{1} << (f->NumBits - 1 - k); }
 
-uint64_t RotateTimes(uint64_t w, int nbits, int times) {
-  for (int i = 0; i < times; ++i) w = tst::Rotate90(w, nbits);
+uint64_t RotateTimes(uint64_t w, int NumBits, int Times) {
+  for (int i = 0; i < Times; ++i) w = tst::Rotate90(w, NumBits);
   return w;
 }
 
 void TestRotate90() {
   // Each bit moves a quarter turn: by nbits / 4 places, with bit 0 fixed when nbits % 4 == 1.
   const struct {
-    int nbits, fixed, shift;
-  } cases[] = {{36, 0, 9}, {16, 0, 4}, {25, 1, 6}, {21, 1, 5}};
-  for (const auto &c : cases) {
-    const int moving = c.nbits - c.fixed;
-    for (int k = 0; k < c.nbits; ++k) {
-      const int to = k < c.fixed ? k : c.fixed + (k - c.fixed + c.shift) % moving;
-      CHECK(tst::Rotate90(uint64_t{1} << k, c.nbits) == uint64_t{1} << to);
+    int NumBits, Fixed, Shift;
+  } Cases[] = {{36, 0, 9}, {16, 0, 4}, {25, 1, 6}, {21, 1, 5}};
+  for (const auto &c : Cases) {
+    const int Moving = c.NumBits - c.Fixed;
+    for (int k = 0; k < c.NumBits; ++k) {
+      const int to = k < c.Fixed ? k : c.Fixed + (k - c.Fixed + c.Shift) % Moving;
+      CHECK(tst::Rotate90(uint64_t{1} << k, c.NumBits) == uint64_t{1} << to);
     }
-    std::mt19937_64 rng(7 + c.nbits);
+    std::mt19937_64 Rng(7 + c.NumBits);
     for (int i = 0; i < 50; ++i) {
-      const uint64_t w = rng() & ((uint64_t{1} << c.nbits) - 1);
-      CHECK(RotateTimes(w, c.nbits, 4) == w);
-      CHECK(tst::Rotate90(w, c.nbits) < (uint64_t{1} << c.nbits));
+      const uint64_t w = Rng() & ((uint64_t{1} << c.NumBits) - 1);
+      CHECK(RotateTimes(w, c.NumBits, 4) == w);
+      CHECK(tst::Rotate90(w, c.NumBits) < (uint64_t{1} << c.NumBits));
     }
   }
   CHECK(tst::Rotate90(0x1234, 16) == 0x2341);
 }
 
 void TestErrorsConnected() {
-  Family fam("tag36h11");
-  const av::Family *f = fam.f;
+  Family Fam("tag36h11");
+  const av::Family *f = Fam.f;
   CHECK(tst::ErrorsConnected(f, 0));
   CHECK(tst::ErrorsConnected(f, Cell(f, 10)));
-  int adjacent_cell = -1, distant_cell = -1;
-  for (int k = 1; k < int(f->nbits); ++k) {
-    if (adjacent_cell < 0 && Adjacent(f, 0, k)) adjacent_cell = k;
-    if (distant_cell < 0 && std::abs(int(f->bit_x[0]) - int(f->bit_x[k])) >= 3) distant_cell = k;
+  int AdjacentCell = -1, DistantCell = -1;
+  for (int k = 1; k < int(f->NumBits); ++k) {
+    if (AdjacentCell < 0 && Adjacent(f, 0, k)) AdjacentCell = k;
+    if (DistantCell < 0 && std::abs(int(f->pBitX[0]) - int(f->pBitX[k])) >= 3) DistantCell = k;
   }
-  CHECK(adjacent_cell > 0 && distant_cell > 0);
-  CHECK(tst::ErrorsConnected(f, Cell(f, 0) | Cell(f, adjacent_cell)));
-  CHECK(!tst::ErrorsConnected(f, Cell(f, 0) | Cell(f, distant_cell)));
+  CHECK(AdjacentCell > 0 && DistantCell > 0);
+  CHECK(tst::ErrorsConnected(f, Cell(f, 0) | Cell(f, AdjacentCell)));
+  CHECK(!tst::ErrorsConnected(f, Cell(f, 0) | Cell(f, DistantCell)));
   // A chain a - b - c is connected through b even though a and c are not adjacent.
-  int chain_c = -1;
-  for (int k = 0; k < int(f->nbits) && chain_c < 0; ++k) {
-    if (k != 0 && k != adjacent_cell && Adjacent(f, adjacent_cell, k) && !Adjacent(f, 0, k)) chain_c = k;
+  int ChainC = -1;
+  for (int k = 0; k < int(f->NumBits) && ChainC < 0; ++k) {
+    if (k != 0 && k != AdjacentCell && Adjacent(f, AdjacentCell, k) && !Adjacent(f, 0, k)) ChainC = k;
   }
-  CHECK(chain_c > 0);
-  CHECK(tst::ErrorsConnected(f, Cell(f, 0) | Cell(f, adjacent_cell) | Cell(f, chain_c)));
-  CHECK(!tst::ErrorsConnected(f, Cell(f, 0) | Cell(f, chain_c) | Cell(f, distant_cell)));
+  CHECK(ChainC > 0);
+  CHECK(tst::ErrorsConnected(f, Cell(f, 0) | Cell(f, AdjacentCell) | Cell(f, ChainC)));
+  CHECK(!tst::ErrorsConnected(f, Cell(f, 0) | Cell(f, ChainC) | Cell(f, DistantCell)));
 }
 
 void TestMatchThreeTouchingBits() {
-  for (const char *name : {"tag36h11", "tag25h9"}) {
-    Family fam(name);
-    const av::Family *f = fam.f;
-    av::ThirdBitIndex index;
-    tst::BuildThirdBitIndex(f, &index);
+  for (const char *pName : {"tag36h11", "tag25h9"}) {
+    Family Fam(pName);
+    const av::Family *f = Fam.f;
+    av::ThirdBitIndex Index;
+    tst::BuildThirdBitIndex(f, &Index);
     // Three cells that touch in a chain, and three that are pairwise apart.
     int a = 12, b = -1, c = -1;
-    for (int k = 0; k < int(f->nbits); ++k) {
+    for (int k = 0; k < int(f->NumBits); ++k) {
       if (b < 0 && Adjacent(f, a, k)) b = k;
     }
-    for (int k = 0; k < int(f->nbits); ++k) {
+    for (int k = 0; k < int(f->NumBits); ++k) {
       if (k != a && k != b && Adjacent(f, b, k)) c = k;
     }
     CHECK(b >= 0 && c >= 0);
-    const uint64_t touching = Cell(f, a) | Cell(f, b) | Cell(f, c);
-    uint64_t apart = Cell(f, 0);
-    int picked[3] = {0, -1, -1}, n = 1;
-    for (int k = 1; k < int(f->nbits) && n < 3; ++k) {
+    const uint64_t Touching = Cell(f, a) | Cell(f, b) | Cell(f, c);
+    uint64_t Apart = Cell(f, 0);
+    int Picked[3] = {0, -1, -1}, n = 1;
+    for (int k = 1; k < int(f->NumBits) && n < 3; ++k) {
       bool ok = true;
       for (int i = 0; i < n; ++i) {
-        ok = ok && (std::abs(int(f->bit_x[k]) - int(f->bit_x[picked[i]])) >= 3 ||
-                    std::abs(int(f->bit_y[k]) - int(f->bit_y[picked[i]])) >= 3);
+        ok = ok && (std::abs(int(f->pBitX[k]) - int(f->pBitX[Picked[i]])) >= 3 ||
+                    std::abs(int(f->pBitY[k]) - int(f->pBitY[Picked[i]])) >= 3);
       }
       if (ok) {
-        picked[n++] = k;
-        apart |= Cell(f, k);
+        Picked[n++] = k;
+        Apart |= Cell(f, k);
       }
     }
     CHECK(n == 3);
-    CHECK(!tst::ErrorsConnected(f, apart));
-    for (int id : {0, 5, int(f->ncodes) / 2, int(f->ncodes) - 1}) {
-      for (int rot = 0; rot < 4; ++rot) {
-        // The word, rotated `rot` times, is the code with the three touching cells wrong.
-        const uint64_t word = RotateTimes(f->codes[id] ^ touching, int(f->nbits), (4 - rot) % 4);
-        int got_id = -1, got_rot = -1;
-        if (!tst::MatchThreeTouchingBits(index, word, &got_id, &got_rot)) std::printf("  %s id %d rot %d a %d b %d c %d\n", name, id, rot, a, b, c);
-        CHECK(tst::MatchThreeTouchingBits(index, word, &got_id, &got_rot));
-        CHECK(got_id == id);
-        CHECK(got_rot == rot);
-        CHECK(!tst::MatchThreeTouchingBits(index, RotateTimes(f->codes[id] ^ apart, int(f->nbits), (4 - rot) % 4), &got_id, &got_rot));
+    CHECK(!tst::ErrorsConnected(f, Apart));
+    for (int Id : {0, 5, int(f->NumCodes) / 2, int(f->NumCodes) - 1}) {
+      for (int Rot = 0; Rot < 4; ++Rot) {
+        // The word, rotated `Rot` times, is the code with the three touching cells wrong.
+        const uint64_t Word = RotateTimes(f->pCodes[Id] ^ Touching, int(f->NumBits), (4 - Rot) % 4);
+        int GotId = -1, GotRot = -1;
+        if (!tst::MatchThreeTouchingBits(Index, Word, &GotId, &GotRot)) std::printf("  %s id %d rot %d a %d b %d c %d\n", pName, Id, Rot, a, b, c);
+        CHECK(tst::MatchThreeTouchingBits(Index, Word, &GotId, &GotRot));
+        CHECK(GotId == Id);
+        CHECK(GotRot == Rot);
+        CHECK(!tst::MatchThreeTouchingBits(Index, RotateTimes(f->pCodes[Id] ^ Apart, int(f->NumBits), (4 - Rot) % 4), &GotId, &GotRot));
         // Two wrong cells decode normally, so the third-bit match declines them.
-        CHECK(!tst::MatchThreeTouchingBits(index, RotateTimes(f->codes[id] ^ (Cell(f, a) | Cell(f, b)), int(f->nbits), (4 - rot) % 4), &got_id, &got_rot));
+        CHECK(!tst::MatchThreeTouchingBits(Index, RotateTimes(f->pCodes[Id] ^ (Cell(f, a) | Cell(f, b)), int(f->NumBits), (4 - Rot) % 4), &GotId, &GotRot));
       }
-      int got_id, got_rot;
-      CHECK(!tst::MatchThreeTouchingBits(index, f->codes[id], &got_id, &got_rot));
+      int GotId, GotRot;
+      CHECK(!tst::MatchThreeTouchingBits(Index, f->pCodes[Id], &GotId, &GotRot));
     }
   }
 }
 
 void TestMaxCorrectedBits() {
   const struct {
-    const char *name;
-    int bits;
-  } cases[] = {{"tag36h11", 2}, {"tag25h9", 2}, {"tag16h5", 0}};
-  for (const auto &c : cases) {
-    Family fam(c.name);
-    CHECK(tst::MaxCorrectedBits(fam.f) == c.bits);
+    const char *pName;
+    int Bits;
+  } Cases[] = {{"tag36h11", 2}, {"tag25h9", 2}, {"tag16h5", 0}};
+  for (const auto &c : Cases) {
+    Family Fam(c.pName);
+    CHECK(tst::MaxCorrectedBits(Fam.f) == c.Bits);
   }
 }
 
@@ -198,63 +198,63 @@ void TestDecode() {
 
 void TestIntersectLines() {
   // A line is [Ex Ey nx ny]: a point on it and a normal, with the direction (ny, -nx).
-  const double square[4][4] = {{10, 10, 0, 1}, {20, 10, -1, 0}, {20, 20, 0, -1}, {10, 20, 1, 0}};
+  const double Square[4][4] = {{10, 10, 0, 1}, {20, 10, -1, 0}, {20, 20, 0, -1}, {10, 20, 1, 0}};
   av::Quad q = {};
-  av::testing::IntersectLines(square, &q);
-  const double want[4][2] = {{10, 10}, {20, 10}, {20, 20}, {10, 20}};
+  av::testing::IntersectLines(Square, &q);
+  const double Want[4][2] = {{10, 10}, {20, 10}, {20, 20}, {10, 20}};
   for (int i = 0; i < 4; ++i) {
-    CHECK_NEAR(q.p[i][0], want[i][0], 1e-5);
-    CHECK_NEAR(q.p[i][1], want[i][1], 1e-5);
+    CHECK_NEAR(q.p[i][0], Want[i][0], 1e-5);
+    CHECK_NEAR(q.p[i][1], Want[i][1], 1e-5);
   }
 
   // Lines through the sides of an irregular quad, each given by an arbitrary point on the side.
-  const double corner[4][2] = {{13.5, 7.25}, {61.0, 12.5}, {55.5, 49.75}, {9.25, 41.0}};
-  double lines[4][4];
+  const double Corner[4][2] = {{13.5, 7.25}, {61.0, 12.5}, {55.5, 49.75}, {9.25, 41.0}};
+  double Lines[4][4];
   for (int i = 0; i < 4; ++i) {
-    const double dx = corner[(i + 1) & 3][0] - corner[i][0], dy = corner[(i + 1) & 3][1] - corner[i][1];
-    const double len = std::hypot(dx, dy), t = 0.3 + 0.1 * i;
-    lines[i][0] = corner[i][0] + t * dx;
-    lines[i][1] = corner[i][1] + t * dy;
-    lines[i][2] = -dy / len;
-    lines[i][3] = dx / len;
+    const double dx = Corner[(i + 1) & 3][0] - Corner[i][0], dy = Corner[(i + 1) & 3][1] - Corner[i][1];
+    const double Len = std::hypot(dx, dy), t = 0.3 + 0.1 * i;
+    Lines[i][0] = Corner[i][0] + t * dx;
+    Lines[i][1] = Corner[i][1] + t * dy;
+    Lines[i][2] = -dy / Len;
+    Lines[i][3] = dx / Len;
   }
   av::Quad r = {};
-  av::testing::IntersectLines(lines, &r);
+  av::testing::IntersectLines(Lines, &r);
   for (int i = 0; i < 4; ++i) {
-    CHECK_NEAR(r.p[i][0], corner[i][0], 1e-4);
-    CHECK_NEAR(r.p[i][1], corner[i][1], 1e-4);
+    CHECK_NEAR(r.p[i][0], Corner[i][0], 1e-4);
+    CHECK_NEAR(r.p[i][1], Corner[i][1], 1e-4);
   }
 
   // Parallel neighbours keep the corner they had.
-  double par[4][4];
-  std::memcpy(par, square, sizeof par);
-  par[1][2] = 0;
-  par[1][3] = 1;
+  double Par[4][4];
+  std::memcpy(Par, Square, sizeof Par);
+  Par[1][2] = 0;
+  Par[1][3] = 1;
   av::Quad k = {};
   for (int i = 0; i < 4; ++i) k.p[i][0] = k.p[i][1] = -7.0f;
-  av::testing::IntersectLines(par, &k);
+  av::testing::IntersectLines(Par, &k);
   CHECK(k.p[1][0] == -7.0f && k.p[1][1] == -7.0f);
 }
 
 void TestFitSide() {
-  const double angle = 0.4, dx = std::cos(angle), dy = std::sin(angle);
+  const double Angle = 0.4, dx = std::cos(Angle), dy = std::sin(Angle);
   double xs[20], ys[20], ws[20];
   double cx = 0, cy = 0, sw = 0;
   for (int i = 0; i < 20; ++i) {
-    const double t = -9.5 + i, off = 3.0;  // the line sits 3 units along its normal
-    xs[i] = t * dx - off * dy;
-    ys[i] = t * dy + off * dx;
+    const double t = -9.5 + i, Off = 3.0;  // the line sits 3 units along its normal
+    xs[i] = t * dx - Off * dy;
+    ys[i] = t * dy + Off * dx;
     ws[i] = 1.0 + 0.25 * (i % 5);
     cx += ws[i] * xs[i];
     cy += ws[i] * ys[i];
     sw += ws[i];
   }
-  double mx, my, theta;
-  av::testing::FitSide(xs, ys, ws, 20, 4.0, &mx, &my, &theta);
+  double mx, my, Theta;
+  av::testing::FitSide(xs, ys, ws, 20, 4.0, &mx, &my, &Theta);
   CHECK_NEAR(mx, cx / sw, 1e-9);
   CHECK_NEAR(my, cy / sw, 1e-9);
   // The normal is perpendicular to the line's direction, up to sign.
-  CHECK_NEAR(std::fabs(std::cos(theta) * dx + std::sin(theta) * dy), 0.0, 1e-9);
+  CHECK_NEAR(std::fabs(std::cos(Theta) * dx + std::sin(Theta) * dy), 0.0, 1e-9);
 
   // A point with negligible weight leaves the fit where it was.
   double xo[21], yo[21], wo[21];
@@ -264,17 +264,17 @@ void TestFitSide() {
   xo[20] = 40.0;
   yo[20] = -30.0;
   wo[20] = 1e-12;
-  double mx2, my2, theta2;
-  av::testing::FitSide(xo, yo, wo, 21, 4.0, &mx2, &my2, &theta2);
+  double mx2, my2, Theta2;
+  av::testing::FitSide(xo, yo, wo, 21, 4.0, &mx2, &my2, &Theta2);
   CHECK_NEAR(mx2, mx, 1e-6);
   CHECK_NEAR(my2, my, 1e-6);
-  CHECK_NEAR(std::fabs(std::cos(theta2) * dx + std::sin(theta2) * dy), 0.0, 1e-6);
+  CHECK_NEAR(std::fabs(std::cos(Theta2) * dx + std::sin(Theta2) * dy), 0.0, 1e-6);
 
   // A horizontal line has a vertical normal.
   double hx[5] = {-2, -1, 0, 1, 2}, hy[5] = {1, 1, 1, 1, 1}, hw[5] = {1, 1, 1, 1, 1};
-  av::testing::FitSide(hx, hy, hw, 5, 4.0, &mx, &my, &theta);
+  av::testing::FitSide(hx, hy, hw, 5, 4.0, &mx, &my, &Theta);
   CHECK_NEAR(my, 1.0, 1e-12);
-  CHECK_NEAR(std::fabs(std::sin(theta)), 1.0, 1e-9);
+  CHECK_NEAR(std::fabs(std::sin(Theta)), 1.0, 1e-9);
 }
 
 void TestGeometry() {
@@ -284,43 +284,43 @@ void TestGeometry() {
 
 // ---------------------------------------------------------------- shared geometry helpers (Geometry.h)
 
-namespace geo = apriltag_vulkan::geom;
+namespace geo = vkat::geom;
 
 void TestBilinearAndMedian() {
   // A 4 x 3 image with two bytes of row padding.
-  uint8_t buf[6 * 3] = {0, 100, 8, 8, 0, 0, 200, 40, 8, 8, 0, 0, 16, 32, 64, 128, 0, 0};
-  av::Image im = {buf, 4, 3, 6};
-  CHECK_NEAR(geo::BilinearAt<double>(&im, 0, 0, 0.25, 0.5), 92.5, 0.0);
-  CHECK_NEAR(geo::BilinearAt<float>(&im, 0, 0, 0.25f, 0.5f), 92.5, 0.0);
-  CHECK_NEAR(geo::BilinearAt<double>(&im, 2, 1, 1.0, 1.0), 128.0, 0.0);
+  uint8_t Pixels6x3[6 * 3] = {0, 100, 8, 8, 0, 0, 200, 40, 8, 8, 0, 0, 16, 32, 64, 128, 0, 0};
+  av::Image Im = {Pixels6x3, 4, 3, 6};
+  CHECK_NEAR(geo::BilinearAt<double>(&Im, 0, 0, 0.25, 0.5), 92.5, 0.0);
+  CHECK_NEAR(geo::BilinearAt<float>(&Im, 0, 0, 0.25f, 0.5f), 92.5, 0.0);
+  CHECK_NEAR(geo::BilinearAt<double>(&Im, 2, 1, 1.0, 1.0), 128.0, 0.0);
 
   double v = -1;
   // Pixel centres are at i + 0.5 in pixel-edge coordinates.
-  CHECK(geo::SampleEdge<double>(&im, 0.5, 0.5, &v) && v == 0.0);
-  CHECK(geo::SampleEdge<float>(&im, 1.5, 0.5, &v) && v == 100.0);
-  CHECK(geo::SampleEdge<double>(&im, 0.75, 1.0, &v) && v == 92.5);
-  CHECK(!geo::SampleEdge<double>(&im, 0.25, 0.5, &v));   // left of the first pixel centre
-  CHECK(!geo::SampleEdge<double>(&im, 0.5, 2.75, &v));   // below the last row's centre
-  CHECK(!geo::SampleEdge<float>(&im, 3.5, 0.5, &v));     // right of the last pixel centre
-  CHECK(geo::SampleEdge<float>(&im, 3.25, 1.5, &v));
+  CHECK(geo::SampleEdge<double>(&Im, 0.5, 0.5, &v) && v == 0.0);
+  CHECK(geo::SampleEdge<float>(&Im, 1.5, 0.5, &v) && v == 100.0);
+  CHECK(geo::SampleEdge<double>(&Im, 0.75, 1.0, &v) && v == 92.5);
+  CHECK(!geo::SampleEdge<double>(&Im, 0.25, 0.5, &v));  // left of the first pixel centre
+  CHECK(!geo::SampleEdge<double>(&Im, 0.5, 2.75, &v));  // below the last row's centre
+  CHECK(!geo::SampleEdge<float>(&Im, 3.5, 0.5, &v));    // right of the last pixel centre
+  CHECK(geo::SampleEdge<float>(&Im, 3.25, 1.5, &v));
 
-  double five[5] = {5, 1, 9, 3, 7};
-  CHECK(geo::MedianInPlace(five, 5) == 5.0);
-  float four[4] = {4, 1, 3, 2};
-  CHECK(geo::MedianInPlace(four, 4) == 3.0f);
+  double Five[5] = {5, 1, 9, 3, 7};
+  CHECK(geo::MedianInPlace(Five, 5) == 5.0);
+  float Four[4] = {4, 1, 3, 2};
+  CHECK(geo::MedianInPlace(Four, 4) == 3.0f);
 }
 
 void TestLineCorners() {
   // x = 10 (point (10, 5), normal (1, 0)) meets y = 20 (point (3, 20), normal (0, 1)) at (10, 20).
-  const double vertical[4] = {10, 5, 1, 0}, horizontal[4] = {3, 20, 0, 1};
-  double x = 0, y = 0, det = 0;
-  geo::LineCorner(vertical, horizontal, &x, &y, &det);
+  const double Vertical[4] = {10, 5, 1, 0}, Horizontal[4] = {3, 20, 0, 1};
+  double x = 0, y = 0, Det = 0;
+  geo::LineCorner(Vertical, Horizontal, &x, &y, &Det);
   CHECK_NEAR(x, 10.0, 1e-12);
   CHECK_NEAR(y, 20.0, 1e-12);
-  CHECK_NEAR(std::fabs(det), 1.0, 1e-12);
-  const double parallel[4] = {7, 1, 1, 0};
-  geo::LineCorner(vertical, parallel, &x, &y, &det);
-  CHECK(std::fabs(det) < 1e-12);
+  CHECK_NEAR(std::fabs(Det), 1.0, 1e-12);
+  const double Parallel[4] = {7, 1, 1, 0};
+  geo::LineCorner(Vertical, Parallel, &x, &y, &Det);
+  CHECK(std::fabs(Det) < 1e-12);
 
   // Point-and-direction form.
   CHECK(geo::IntersectDirected(0, 0, 1, 0, 3, -2, 0, 1, &x, &y));
@@ -333,40 +333,40 @@ void TestLineCorners() {
 }
 
 void TestProjectHomography() {
-  const double affine[9] = {2, 0, 1, 0, 2, 3, 0, 0, 1};
+  const double Affine[9] = {2, 0, 1, 0, 2, 3, 0, 0, 1};
   double u = 0, v = 0, w = 0;
-  geo::ProjectHomography(affine, 1.0, 1.0, &u, &v);
+  geo::ProjectHomography(Affine, 1.0, 1.0, &u, &v);
   CHECK(u == 3.0 && v == 5.0);
-  const double persp[9] = {1, 0, 0, 0, 1, 0, 0.5, 0, 1};  // w = 0.5 x + 1
-  geo::ProjectHomography(persp, 2.0, 3.0, &u, &v);
+  const double Persp[9] = {1, 0, 0, 0, 1, 0, 0.5, 0, 1};  // w = 0.5 x + 1
+  geo::ProjectHomography(Persp, 2.0, 3.0, &u, &v);
   CHECK(u == 1.0 && v == 1.5);
   // The eight-entry form takes the last entry separately and reports the denominator.
-  geo::ProjectHomography(persp, 1.0, 2.0, 3.0, &u, &v, &w);
+  geo::ProjectHomography(Persp, 1.0, 2.0, 3.0, &u, &v, &w);
   CHECK(u == 1.0 && v == 1.5 && w == 2.0);
   // The unit square's corners under a scale and shift.
-  const double shift[9] = {10, 0, 5, 0, 10, 7, 0, 0, 1};
+  const double Shift[9] = {10, 0, 5, 0, 10, 7, 0, 0, 1};
   const double cu[4] = {0, 1, 1, 0}, cv[4] = {0, 0, 1, 1};
-  const double want[4][2] = {{5, 7}, {15, 7}, {15, 17}, {5, 17}};
+  const double Want[4][2] = {{5, 7}, {15, 7}, {15, 17}, {5, 17}};
   for (int k = 0; k < 4; ++k) {
-    geo::ProjectHomography(shift, cu[k], cv[k], &u, &v);
-    CHECK(u == want[k][0] && v == want[k][1]);
+    geo::ProjectHomography(Shift, cu[k], cv[k], &u, &v);
+    CHECK(u == Want[k][0] && v == Want[k][1]);
   }
 }
 
 void TestSmallSolvers() {
-  const double diag[9] = {2, 0, 0, 0, 4, 0, 0, 0, 5};
-  CHECK(geo::Det3(diag) == 40.0);
-  double inv[9];
-  geo::Adjugate3(diag, 1.0 / 40.0, inv);
-  const double want_diag[9] = {0.5, 0, 0, 0, 0.25, 0, 0, 0, 0.2};
-  for (int i = 0; i < 9; ++i) CHECK_NEAR(inv[i], want_diag[i], 1e-15);
+  const double Diag[9] = {2, 0, 0, 0, 4, 0, 0, 0, 5};
+  CHECK(geo::Det3(Diag) == 40.0);
+  double Inv[9];
+  geo::Adjugate3(Diag, 1.0 / 40.0, Inv);
+  const double WantDiag[9] = {0.5, 0, 0, 0, 0.25, 0, 0, 0, 0.2};
+  for (int i = 0; i < 9; ++i) CHECK_NEAR(Inv[i], WantDiag[i], 1e-15);
 
   // det = 1; the inverse is integral.
   const double m[9] = {1, 2, 3, 0, 1, 4, 5, 6, 0};
   CHECK(geo::Det3(m) == 1.0);
-  geo::Adjugate3(m, 1.0, inv);
-  const double want[9] = {-24, 18, 5, 20, -15, -4, -5, 4, 1};
-  for (int i = 0; i < 9; ++i) CHECK(inv[i] == want[i]);
+  geo::Adjugate3(m, 1.0, Inv);
+  const double Want[9] = {-24, 18, 5, 20, -15, -4, -5, 4, 1};
+  for (int i = 0; i < 9; ++i) CHECK(Inv[i] == Want[i]);
 
   // A system that needs a row swap: x = (2, 3, -1).
   double a[4][4] = {{2, 1, -1, 0}, {-3, -1, 2, 0}, {-2, 1, 2, 0}, {0, 0, 0, 1}};
@@ -380,55 +380,55 @@ void TestSmallSolvers() {
   double pb[4] = {3, 4, 6, 0};
   CHECK(geo::SolveGauss(3, p, pb, x));
   CHECK(x[0] == 4.0 && x[1] == 3.0 && x[2] == 3.0);
-  double sing[4][4] = {{1, 2, 0, 0}, {2, 4, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+  double Sing[4][4] = {{1, 2, 0, 0}, {2, 4, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
   double sb[4] = {1, 2, 3, 0};
-  CHECK(!geo::SolveGauss(3, sing, sb, x));
+  CHECK(!geo::SolveGauss(3, Sing, sb, x));
 }
 
 void TestHull() {
   // Sorted unique points of a 4 x 4 grid plus interior points: the hull is the four corners.
   using P = std::pair<int, int>;
-  std::vector<P> pts;
+  std::vector<P> Pts;
   for (int x = 0; x <= 4; ++x)
-    for (int y = 0; y <= 4; ++y) pts.push_back({x, y});
-  auto cross = [](const P &o, const P &a, const P &b) {
+    for (int y = 0; y <= 4; ++y) Pts.push_back({x, y});
+  auto Cross = [](const P &o, const P &a, const P &b) {
     return static_cast<int64_t>(a.first - o.first) * (b.second - o.second) -
            static_cast<int64_t>(a.second - o.second) * (b.first - o.first);
   };
-  std::vector<P> hull(2 * pts.size());
-  hull.resize(geo::MonotoneChain(pts.data(), pts.size(), hull.data(), cross));
-  const P want[4] = {{0, 0}, {4, 0}, {4, 4}, {0, 4}};  // counter-clockwise from the lowest-x, lowest-y point
-  CHECK(hull.size() == 4);
-  for (size_t i = 0; i < hull.size() && i < 4; ++i) CHECK(hull[i] == want[i]);
+  std::vector<P> Hull(2 * Pts.size());
+  Hull.resize(geo::MonotoneChain(Pts.data(), Pts.size(), Hull.data(), Cross));
+  const P Want[4] = {{0, 0}, {4, 0}, {4, 4}, {0, 4}};  // counter-clockwise from the lowest-x, lowest-y point
+  CHECK(Hull.size() == 4);
+  for (size_t i = 0; i < Hull.size() && i < 4; ++i) CHECK(Hull[i] == Want[i]);
 
   // Doubles, with a collinear point on an edge that is dropped.
   struct Pt {
     double x, y;
   };
   const Pt sq[6] = {{0, 0}, {0, 2}, {1, 1}, {2, 0}, {2, 2}, {1, 0}};
-  std::vector<Pt> sorted(sq, sq + 6);
-  std::sort(sorted.begin(), sorted.end(), [](const Pt &a, const Pt &b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
-  auto dcross = [](const Pt &o, const Pt &a, const Pt &b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); };
-  std::vector<Pt> dh(2 * sorted.size());
-  dh.resize(geo::MonotoneChain(sorted.data(), sorted.size(), dh.data(), dcross));
+  std::vector<Pt> Sorted(sq, sq + 6);
+  std::sort(Sorted.begin(), Sorted.end(), [](const Pt &a, const Pt &b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
+  auto Dcross = [](const Pt &o, const Pt &a, const Pt &b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); };
+  std::vector<Pt> dh(2 * Sorted.size());
+  dh.resize(geo::MonotoneChain(Sorted.data(), Sorted.size(), dh.data(), Dcross));
   CHECK(dh.size() == 4);
-  double area2 = 0;  // twice the signed area: positive for counter-clockwise
+  double Area2 = 0;  // twice the signed area: positive for counter-clockwise
   for (size_t i = 0; i < dh.size(); ++i) {
     const Pt &a = dh[i], &b = dh[(i + 1) % dh.size()];
-    area2 += a.x * b.y - a.y * b.x;
+    Area2 += a.x * b.y - a.y * b.x;
   }
-  CHECK_NEAR(area2, 8.0, 1e-12);
+  CHECK_NEAR(Area2, 8.0, 1e-12);
 }
 
 void TestQuadShape() {
-  const double rect[4][2] = {{1, 2}, {7, 2}, {7, 10}, {1, 10}};  // 6 x 8
-  CHECK_NEAR(geo::MeanSide(rect), 7.0, 1e-15);
-  CHECK_NEAR(geo::MinSide(rect), 6.0, 1e-15);
+  const double Rect[4][2] = {{1, 2}, {7, 2}, {7, 10}, {1, 10}};  // 6 x 8
+  CHECK_NEAR(geo::MeanSide(Rect), 7.0, 1e-15);
+  CHECK_NEAR(geo::MinSide(Rect), 6.0, 1e-15);
   double cx, cy;
-  geo::QuadCentre(rect, &cx, &cy);
+  geo::QuadCentre(Rect, &cx, &cy);
   CHECK(cx == 4.0 && cy == 6.0);
-  const geo::Bounds b = geo::QuadBounds(rect);
-  CHECK(b.xlo == 1.0 && b.xhi == 7.0 && b.ylo == 2.0 && b.yhi == 10.0);
+  const geo::Bounds b = geo::QuadBounds(Rect);
+  CHECK(b.Xlo == 1.0 && b.Xhi == 7.0 && b.Ylo == 2.0 && b.Yhi == 10.0);
 
   // Float corners (upstream's quad) take the float path and a rotated corner order changes nothing.
   const float fq[4][2] = {{3, 4}, {3, 0}, {0, 0}, {0, 4}};
@@ -437,7 +437,7 @@ void TestQuadShape() {
   geo::QuadCentre(fq, &cx, &cy);
   CHECK(cx == 1.5 && cy == 2.0);
   const geo::Bounds fb = geo::QuadBounds(fq);
-  CHECK(fb.xlo == 0.0 && fb.xhi == 3.0 && fb.ylo == 0.0 && fb.yhi == 4.0);
+  CHECK(fb.Xlo == 0.0 && fb.Xhi == 3.0 && fb.Ylo == 0.0 && fb.Yhi == 4.0);
 }
 
 void TestGeom() {
@@ -453,177 +453,177 @@ void TestGeom() {
 
 // A black square (corners given in pixel-edge coordinates, pixel i covering [i, i + 1)) on white,
 // supersampled 8x8 and blurred with a Gaussian of the given sigma.
-std::vector<uint8_t> RenderQuad(int w, int h, const double c[4][2], double sigma, double black = 0, double white = 255) {
+std::vector<uint8_t> RenderQuad(int w, int h, const double c[4][2], double Sigma, double Black = 0, double White = 255) {
   constexpr int kSs = 8;
-  std::vector<float> img(size_t(w) * h);
+  std::vector<float> Img(size_t(w) * h);
   for (int y = 0; y < h; ++y) {
     for (int x = 0; x < w; ++x) {
-      int inside = 0;
+      int Inside = 0;
       for (int sy = 0; sy < kSs; ++sy) {
         for (int sx = 0; sx < kSs; ++sx) {
           const double px = x + (sx + 0.5) / kSs, py = y + (sy + 0.5) / kSs;
-          bool pos = false, neg = false;
+          bool Pos = false, Neg = false;
           for (int k = 0; k < 4; ++k) {
             const double *a = c[k], *b = c[(k + 1) & 3];
-            ((b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]) >= 0 ? pos : neg) = true;
+            ((b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]) >= 0 ? Pos : Neg) = true;
           }
-          inside += !(pos && neg);
+          Inside += !(Pos && Neg);
         }
       }
-      img[size_t(y) * w + x] = float(white + (black - white) * inside / (kSs * kSs));
+      Img[size_t(y) * w + x] = float(White + (Black - White) * Inside / (kSs * kSs));
     }
   }
-  if (sigma > 0) {
-    const int r = int(std::ceil(3 * sigma));
+  if (Sigma > 0) {
+    const int r = int(std::ceil(3 * Sigma));
     std::vector<float> k(2 * r + 1);
-    float sum = 0;
-    for (int i = -r; i <= r; ++i) sum += k[i + r] = float(std::exp(-0.5 * i * i / (sigma * sigma)));
-    for (float &v : k) v /= sum;
-    std::vector<float> tmp(img.size());
-    for (int pass = 0; pass < 2; ++pass) {
+    float Sum = 0;
+    for (int i = -r; i <= r; ++i) Sum += k[i + r] = float(std::exp(-0.5 * i * i / (Sigma * Sigma)));
+    for (float &v : k) v /= Sum;
+    std::vector<float> Tmp(Img.size());
+    for (int Pass = 0; Pass < 2; ++Pass) {
       for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
-          float acc = 0;
+          float Acc = 0;
           for (int i = -r; i <= r; ++i) {
-            const int xx = pass == 0 ? std::clamp(x + i, 0, w - 1) : x, yy = pass == 1 ? std::clamp(y + i, 0, h - 1) : y;
-            acc += k[i + r] * img[size_t(yy) * w + xx];
+            const int xx = Pass == 0 ? std::clamp(x + i, 0, w - 1) : x, yy = Pass == 1 ? std::clamp(y + i, 0, h - 1) : y;
+            Acc += k[i + r] * Img[size_t(yy) * w + xx];
           }
-          tmp[size_t(y) * w + x] = acc;
+          Tmp[size_t(y) * w + x] = Acc;
         }
       }
-      img.swap(tmp);
+      Img.swap(Tmp);
     }
   }
-  std::vector<uint8_t> out(img.size());
-  for (size_t i = 0; i < img.size(); ++i) out[i] = uint8_t(std::lround(std::clamp(img[i], 0.0f, 255.0f)));
-  return out;
+  std::vector<uint8_t> Out(Img.size());
+  for (size_t i = 0; i < Img.size(); ++i) Out[i] = uint8_t(std::lround(std::clamp(Img[i], 0.0f, 255.0f)));
+  return Out;
 }
 
 struct EdgeCase {
-  double side, angle_deg, sigma;
+  double Side, AngleDeg, Sigma;
 };
 
 // Worst corner error after refining a quad that starts about a pixel off its true corners.
-double RefineError(bool exact, const EdgeCase &c, double *signed_dx = nullptr, double *signed_dy = nullptr) {
-  constexpr int W = 160, H = 160;
-  const double cx = 79.6, cy = 80.3, a = c.angle_deg * kPi / 180.0;
-  double truth[4][2];
-  const double base[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+double RefineError(bool Exact, const EdgeCase &c, double *pSignedDx = nullptr, double *pSignedDy = nullptr) {
+  constexpr int kW = 160, H = 160;
+  const double cx = 79.6, cy = 80.3, a = c.AngleDeg * kPi / 180.0;
+  double Truth[4][2];
+  const double Base[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
   for (int k = 0; k < 4; ++k) {
-    const double x = base[k][0] * c.side / 2, y = base[k][1] * c.side / 2;
-    truth[k][0] = cx + x * std::cos(a) - y * std::sin(a);
-    truth[k][1] = cy + x * std::sin(a) + y * std::cos(a);
+    const double x = Base[k][0] * c.Side / 2, y = Base[k][1] * c.Side / 2;
+    Truth[k][0] = cx + x * std::cos(a) - y * std::sin(a);
+    Truth[k][1] = cy + x * std::sin(a) + y * std::cos(a);
   }
-  std::vector<uint8_t> pix = RenderQuad(W, H, truth, c.sigma);
-  av::Image im = {pix.data(), W, H, W};
+  std::vector<uint8_t> Pix = RenderQuad(kW, H, Truth, c.Sigma);
+  av::Image Im = {Pix.data(), kW, H, kW};
 
-  Family fam("tag36h11");
-  const double nudge[4][2] = {{0.8, -0.6}, {-0.7, 0.9}, {0.6, 0.7}, {-0.9, -0.5}};
+  Family Fam("tag36h11");
+  const double Nudge[4][2] = {{0.8, -0.6}, {-0.7, 0.9}, {0.6, 0.7}, {-0.9, -0.5}};
   av::Quad q = {};
   for (int k = 0; k < 4; ++k) {
-    q.p[k][0] = float(truth[k][0] + nudge[k][0]);
-    q.p[k][1] = float(truth[k][1] + nudge[k][1]);
+    q.p[k][0] = float(Truth[k][0] + Nudge[k][0]);
+    q.p[k][1] = float(Truth[k][1] + Nudge[k][1]);
   }
-  q.reversed_border = false;
-  if (exact) {
-    tst::RefineEdgesExact(1, &im, &q);
+  q.ReversedBorder = false;
+  if (Exact) {
+    tst::RefineEdgesExact(1, &Im, &q);
   } else {
-    av::RefineEdges(1, int(fam.f->width_at_border), &im, &q);
+    av::RefineEdges(1, int(Fam.f->WidthAtBorder), &Im, &q);
   }
-  double worst = 0, sx = 0, sy = 0;
+  double Worst = 0, sx = 0, sy = 0;
   for (int k = 0; k < 4; ++k) {
-    worst = std::max(worst, std::hypot(q.p[k][0] - truth[k][0], q.p[k][1] - truth[k][1]));
-    sx += q.p[k][0] - truth[k][0];
-    sy += q.p[k][1] - truth[k][1];
+    Worst = std::max(Worst, std::hypot(q.p[k][0] - Truth[k][0], q.p[k][1] - Truth[k][1]));
+    sx += q.p[k][0] - Truth[k][0];
+    sy += q.p[k][1] - Truth[k][1];
   }
-  if (signed_dx) *signed_dx = sx / 4;
-  if (signed_dy) *signed_dy = sy / 4;
-  return worst;
+  if (pSignedDx) *pSignedDx = sx / 4;
+  if (pSignedDy) *pSignedDy = sy / 4;
+  return Worst;
 }
 
-// The worst corner error of the profile refinement on a tag whose border is `border` cells wide, blurred and then
-// exposed `gain` times (values above 255 clip).
-double TagRefineError(double border, double gain) {
-  constexpr int W = 160, H = 160, kSs = 8, kCells = 8;
+// The worst corner error of the profile refinement on a tag whose border is `Border` cells wide, blurred and then
+// exposed `Gain` times (values above 255 clip).
+double TagRefineError(double Border, double Gain) {
+  constexpr int kW = 160, H = 160, kSs = 8, kCells = 8;
   constexpr double kSide = 80, kSigma = 0.7;
   const double cx = 79.6, cy = 80.3, a = 17 * kPi / 180.0;
-  std::vector<double> img(size_t(W) * H);
+  std::vector<double> Img(size_t(kW) * H);
   for (int y = 0; y < H; ++y) {
-    for (int x = 0; x < W; ++x) {
-      int white = 0;
+    for (int x = 0; x < kW; ++x) {
+      int White = 0;
       for (int s = 0; s < kSs * kSs; ++s) {
         const double dx = x + (s % kSs + 0.5) / kSs - cx, dy = y + (s / kSs + 0.5) / kSs - cy;
         const double u = ((dx * std::cos(a) + dy * std::sin(a)) / kSide + 0.5) * kCells;
         const double v = ((-dx * std::sin(a) + dy * std::cos(a)) / kSide + 0.5) * kCells;
-        const double depth = std::min({u, v, kCells - u, kCells - v});
+        const double Depth = std::min({u, v, kCells - u, kCells - v});
         const int i = std::clamp(int(std::floor(u)), 1, kCells - 2), j = std::clamp(int(std::floor(v)), 1, kCells - 2);
-        white += depth < 0 || (depth >= border && (i * 5 + j * 3 + i * j) % 7 < 4);
+        White += Depth < 0 || (Depth >= Border && (i * 5 + j * 3 + i * j) % 7 < 4);
       }
-      img[size_t(y) * W + x] = double(white) / (kSs * kSs);
+      Img[size_t(y) * kW + x] = double(White) / (kSs * kSs);
     }
   }
   const int r = 3;
-  std::vector<uint8_t> pix(img.size(), 255);
+  std::vector<uint8_t> Pix(Img.size(), 255);
   for (int y = r; y < H - r; ++y) {
-    for (int x = r; x < W - r; ++x) {
-      double sum = 0, weight = 0;
+    for (int x = r; x < kW - r; ++x) {
+      double Sum = 0, Weight = 0;
       for (int j = -r; j <= r; ++j) {
         for (int i = -r; i <= r; ++i) {
           const double w = std::exp(-0.5 * (i * i + j * j) / (kSigma * kSigma));
-          sum += w * img[size_t(y + j) * W + x + i];
-          weight += w;
+          Sum += w * Img[size_t(y + j) * kW + x + i];
+          Weight += w;
         }
       }
-      pix[size_t(y) * W + x] = uint8_t(std::lround(std::min(255.0, 20 + 235 * gain * sum / weight)));
+      Pix[size_t(y) * kW + x] = uint8_t(std::lround(std::min(255.0, 20 + 235 * Gain * Sum / Weight)));
     }
   }
-  av::Image im = {pix.data(), W, H, W};
-  const double base[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
-  double truth[4][2];
+  av::Image Im = {Pix.data(), kW, H, kW};
+  const double Base[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+  double Truth[4][2];
   av::Quad q = {};
   for (int k = 0; k < 4; ++k) {
-    const double x = base[k][0] * kSide / 2, y = base[k][1] * kSide / 2;
-    truth[k][0] = cx + x * std::cos(a) - y * std::sin(a);
-    truth[k][1] = cy + x * std::sin(a) + y * std::cos(a);
-    q.p[k][0] = float(truth[k][0] + 0.4);
-    q.p[k][1] = float(truth[k][1] - 0.3);
+    const double x = Base[k][0] * kSide / 2, y = Base[k][1] * kSide / 2;
+    Truth[k][0] = cx + x * std::cos(a) - y * std::sin(a);
+    Truth[k][1] = cy + x * std::sin(a) + y * std::cos(a);
+    q.p[k][0] = float(Truth[k][0] + 0.4);
+    q.p[k][1] = float(Truth[k][1] - 0.3);
   }
-  av::RefineEdges(1, kCells, &im, &q);
-  double worst = 0;
-  for (int k = 0; k < 4; ++k) worst = std::max(worst, std::hypot(q.p[k][0] - truth[k][0], q.p[k][1] - truth[k][1]));
-  return worst;
+  av::RefineEdges(1, kCells, &Im, &q);
+  double Worst = 0;
+  for (int k = 0; k < 4; ++k) Worst = std::max(Worst, std::hypot(q.p[k][0] - Truth[k][0], q.p[k][1] - Truth[k][1]));
+  return Worst;
 }
 
 // The clipped-exposure correction acts on clipping, and not on a border that is not one cell wide.
 void TestClipBias() {
-  const double plain = TagRefineError(1.0, 1.0), thin = TagRefineError(0.93, 1.0), thick = TagRefineError(1.07, 1.0);
-  const double clipped = TagRefineError(1.0, 1.8);
-  std::printf("  border 1.00: %.3f px, 0.93: %.3f px, 1.07: %.3f px, clipped: %.3f px\n", plain, thin, thick, clipped);
-  CHECK(plain < 0.08);
-  CHECK(thin < 0.08);
-  CHECK(thick < 0.08);
-  CHECK(clipped < 0.15);
+  const double Plain = TagRefineError(1.0, 1.0), Thin = TagRefineError(0.93, 1.0), Thick = TagRefineError(1.07, 1.0);
+  const double Clipped = TagRefineError(1.0, 1.8);
+  std::printf("  border 1.00: %.3f px, 0.93: %.3f px, 1.07: %.3f px, clipped: %.3f px\n", Plain, Thin, Thick, Clipped);
+  CHECK(Plain < 0.08);
+  CHECK(Thin < 0.08);
+  CHECK(Thick < 0.08);
+  CHECK(Clipped < 0.15);
 }
 
 // Quads that are degenerate, outside the image or huge are refined without reading outside the image.
 void TestHostileQuads() {
-  for (const auto &size : {std::pair{64, 48}, std::pair{7, 5}, std::pair{1, 1}}) {
-    const int w = size.first, h = size.second;
-    std::vector<uint8_t> pix(size_t(w) * h);
-    uint32_t seed = 12345;
-    auto next = [&seed] { return seed = seed * 1664525u + 1013904223u, seed >> 8; };
-    for (auto &v : pix) v = uint8_t(next());
-    av::Image im = {pix.data(), w, h, w};
+  for (const auto &Size : {std::pair{64, 48}, std::pair{7, 5}, std::pair{1, 1}}) {
+    const int w = Size.first, h = Size.second;
+    std::vector<uint8_t> Pix(size_t(w) * h);
+    uint32_t Seed = 12345;
+    auto NextRandom = [&Seed] { return Seed = Seed * 1664525u + 1013904223u, Seed >> 8; };
+    for (auto &v : Pix) v = uint8_t(NextRandom());
+    av::Image Im = {Pix.data(), w, h, w};
     for (int i = 0; i < 20000; ++i) {
-      const float spread = i % 4 == 0 ? 1e10f : i % 4 == 1 ? 200.0f : 60.0f;
+      const float Spread = i % 4 == 0 ? 1e10f : i % 4 == 1 ? 200.0f : 60.0f;
       av::Quad q = {};
-      for (auto &corner : q.p) {
-        for (float &v : corner) v = (float(next() % 2001) / 1000.0f - 0.5f) * spread;
+      for (auto &Corner : q.p) {
+        for (float &v : Corner) v = (float(NextRandom() % 2001) / 1000.0f - 0.5f) * Spread;
       }
       if (i % 5 == 0) q.p[1][0] = q.p[0][0], q.p[1][1] = q.p[0][1];
       if (i % 7 == 0) q.p[2][0] = q.p[1][0];
-      q.reversed_border = i % 2 != 0;
-      av::RefineEdges(1 + i % 2, 8, &im, &q);
+      q.ReversedBorder = i % 2 != 0;
+      av::RefineEdges(1 + i % 2, 8, &Im, &q);
     }
   }
 }
@@ -633,19 +633,19 @@ void TestEdges() {
   // the starting quad is about 1 px off. The exact refinement drifts with blur, the profile one handles it by its level pass.
   const struct {
     EdgeCase c;
-    double exact_bound, profile_bound;
-  } cases[] = {{{60, 0, 0}, 0.2, 0.1},     {{60, 0, 1.0}, 0.3, 0.5},  {{60, 0, 2.0}, 0.85, 0.15},
+    double ExactBound, ProfileBound;
+  } Cases[] = {{{60, 0, 0}, 0.2, 0.1},     {{60, 0, 1.0}, 0.3, 0.5},  {{60, 0, 2.0}, 0.85, 0.15},
                {{60, 23, 0}, 0.1, 0.1},    {{60, 23, 1.0}, 0.3, 0.5}, {{60, 41, 1.5}, 0.6, 0.1},
                {{90, 12, 1.0}, 0.3, 0.5}};
-  for (const auto &t : cases) {
+  for (const auto &t : Cases) {
     double dx = 0, dy = 0;
-    const double exact = RefineError(true, t.c, &dx, &dy);
-    CHECK(exact <= t.exact_bound);
+    const double Exact = RefineError(true, t.c, &dx, &dy);
+    CHECK(Exact <= t.ExactBound);
     CHECK(std::hypot(dx, dy) < 0.15);  // no systematic shift: the pixel-edge convention holds
-    const double prof = RefineError(false, t.c, &dx, &dy);
-    CHECK(prof <= t.profile_bound);
+    const double Prof = RefineError(false, t.c, &dx, &dy);
+    CHECK(Prof <= t.ProfileBound);
     CHECK(std::hypot(dx, dy) < 0.15);
-    std::printf("  side %.0f angle %2.0f sigma %.1f: exact %.3f px, profile %.3f px\n", t.c.side, t.c.angle_deg, t.c.sigma, exact, prof);
+    std::printf("  side %.0f angle %2.0f sigma %.1f: exact %.3f px, profile %.3f px\n", t.c.Side, t.c.AngleDeg, t.c.Sigma, Exact, Prof);
   }
   TestClipBias();
   TestHostileQuads();
@@ -653,99 +653,99 @@ void TestEdges() {
 
 // ---------------------------------------------------------------- polish on synthetic tags
 
-// Draws a tag of `cell` pixels per cell turned by `degrees`, blurred by a Gaussian of `sigma` and along (mx, my), and
+// Draws a tag of `CellSize` pixels per cell turned by `Degrees`, blurred by a Gaussian of `Sigma` and along (mx, my), and
 // polishes a detection of it whose corners are off. Returns the worst corner error, and the one before in *before.
-double PolishError(double cell, double degrees, double sigma, double mx, double my, double *before) {
-  const av::Family *family = av::Family::ByName("tag36h11");
+double PolishError(double CellSize, double Degrees, double Sigma, double mx, double my, double *pBefore) {
+  const av::Family *pFamily = av::Family::ByName("tag36h11");
   constexpr int kSize = 200, kFine = 4, kId = 17;
-  const int cells = family->width_at_border;
-  std::vector<uint8_t> white(size_t(cells) * cells, 0);
-  for (uint32_t b = 0; b < family->nbits; ++b) {
-    if ((family->codes[kId] >> (family->nbits - 1 - b)) & 1u) white[size_t(family->bit_y[b]) * cells + family->bit_x[b]] = 1;
+  const int Cells = pFamily->WidthAtBorder;
+  std::vector<uint8_t> White(size_t(Cells) * Cells, 0);
+  for (uint32_t b = 0; b < pFamily->NumBits; ++b) {
+    if ((pFamily->pCodes[kId] >> (pFamily->NumBits - 1 - b)) & 1u) White[size_t(pFamily->pBitY[b]) * Cells + pFamily->pBitX[b]] = 1;
   }
-  const double a = degrees * 0.017453292519943295, ca = std::cos(a), sa = std::sin(a), centre = kSize / 2 + 0.3;
-  const int moves = mx != 0 || my != 0 ? 15 : 1;
-  std::vector<double> img(size_t(kSize) * kSize);
+  const double a = Degrees * 0.017453292519943295, ca = std::cos(a), sa = std::sin(a), Centre = kSize / 2 + 0.3;
+  const int Moves = mx != 0 || my != 0 ? 15 : 1;
+  std::vector<double> Img(size_t(kSize) * kSize);
   for (int y = 0; y < kSize; ++y) {
     for (int x = 0; x < kSize; ++x) {
-      double sum = 0;
-      for (int k = 0; k < kFine * kFine * moves; ++k) {
-        const double along = moves == 1 ? 0.0 : (k / (kFine * kFine) + 0.5) / moves - 0.5;
-        const double dx = x + (k % kFine + 0.5) / kFine + along * mx - centre, dy = y + (k / kFine % kFine + 0.5) / kFine + along * my - centre;
-        const double u = (dx * ca + dy * sa) / cell + cells / 2.0, v = (dy * ca - dx * sa) / cell + cells / 2.0;
-        const bool inside = u >= 0 && v >= 0 && u < cells && v < cells;
-        sum += !inside || white[size_t(v) * cells + size_t(u)] ? 200 : 40;
+      double Sum = 0;
+      for (int k = 0; k < kFine * kFine * Moves; ++k) {
+        const double Along = Moves == 1 ? 0.0 : (k / (kFine * kFine) + 0.5) / Moves - 0.5;
+        const double dx = x + (k % kFine + 0.5) / kFine + Along * mx - Centre, dy = y + (k / kFine % kFine + 0.5) / kFine + Along * my - Centre;
+        const double u = (dx * ca + dy * sa) / CellSize + Cells / 2.0, v = (dy * ca - dx * sa) / CellSize + Cells / 2.0;
+        const bool Inside = u >= 0 && v >= 0 && u < Cells && v < Cells;
+        Sum += !Inside || White[size_t(v) * Cells + size_t(u)] ? 200 : 40;
       }
-      img[size_t(y) * kSize + x] = sum / (kFine * kFine * moves);
+      Img[size_t(y) * kSize + x] = Sum / (kFine * kFine * Moves);
     }
   }
-  if (sigma > 0) {
-    const int r = int(std::ceil(4 * sigma));
-    for (int pass = 0; pass < 2; ++pass) {
-      std::vector<double> out(img.size());
+  if (Sigma > 0) {
+    const int r = int(std::ceil(4 * Sigma));
+    for (int Pass = 0; Pass < 2; ++Pass) {
+      std::vector<double> Out(Img.size());
       for (int y = 0; y < kSize; ++y) {
         for (int x = 0; x < kSize; ++x) {
-          double sum = 0, total = 0;
+          double Sum = 0, Total = 0;
           for (int k = -r; k <= r; ++k) {
-            const int xx = std::clamp(pass == 0 ? x + k : x, 0, kSize - 1), yy = std::clamp(pass == 1 ? y + k : y, 0, kSize - 1);
-            const double w = std::exp(-0.5 * k * k / (sigma * sigma));
-            sum += w * img[size_t(yy) * kSize + xx];
-            total += w;
+            const int xx = std::clamp(Pass == 0 ? x + k : x, 0, kSize - 1), yy = std::clamp(Pass == 1 ? y + k : y, 0, kSize - 1);
+            const double w = std::exp(-0.5 * k * k / (Sigma * Sigma));
+            Sum += w * Img[size_t(yy) * kSize + xx];
+            Total += w;
           }
-          out[size_t(y) * kSize + x] = sum / total;
+          Out[size_t(y) * kSize + x] = Sum / Total;
         }
       }
-      img.swap(out);
+      Img.swap(Out);
     }
   }
-  std::vector<uint8_t> grey(img.size());
-  for (size_t i = 0; i < img.size(); ++i) grey[i] = uint8_t(img[i] + 0.5);
+  std::vector<uint8_t> Grey(Img.size());
+  for (size_t i = 0; i < Img.size(); ++i) Grey[i] = uint8_t(Img[i] + 0.5);
   // The tag's square [-1, 1] to pixels, for the truth and for a start that is moved, turned and too large.
-  const auto map = [&](double half, double turn, double cx, double cy, double h[9]) {
-    const double c1 = std::cos(a + turn) * half, s1 = std::sin(a + turn) * half;
+  const auto Map = [&](double Half, double Turn, double cx, double cy, double h[9]) {
+    const double c1 = std::cos(a + Turn) * Half, s1 = std::sin(a + Turn) * Half;
     const double m[9] = {c1, -s1, cx, s1, c1, cy, 0, 0, 1};
     std::copy(m, m + 9, h);
   };
-  double truth[9];
-  map(cell * cells / 2, 0, centre, centre, truth);
-  av::Detection det;
-  det.family = family;
-  det.id = kId;
-  map(cell * cells / 2 + 0.2, 0.003, centre + 0.25, centre - 0.2, det.H);
-  det.c[0] = det.H[2];
-  det.c[1] = det.H[5];
-  double error[2] = {0, 0};
-  bool polished = false;
-  for (int pass = 0; pass < 2; ++pass) {
-    if (pass == 1) {
-      const av::Image view{grey.data(), kSize, kSize, kSize};
-      polished = av::PolishDetection(&view, &det);
+  double Truth[9];
+  Map(CellSize * Cells / 2, 0, Centre, Centre, Truth);
+  av::Detection Det;
+  Det.pFamily = pFamily;
+  Det.Id = kId;
+  Map(CellSize * Cells / 2 + 0.2, 0.003, Centre + 0.25, Centre - 0.2, Det.H);
+  Det.c[0] = Det.H[2];
+  Det.c[1] = Det.H[5];
+  double Error[2] = {0, 0};
+  bool Polished = false;
+  for (int Pass = 0; Pass < 2; ++Pass) {
+    if (Pass == 1) {
+      const av::Image View{Grey.data(), kSize, kSize, kSize};
+      Polished = av::PolishDetection(&View, &Det);
     }
     for (int k = 0; k < 4; ++k) {
       const double x = k == 1 || k == 2 ? 1 : -1, y = k < 2 ? 1 : -1;
-      if (pass == 0) {
-        for (int i = 0; i < 2; ++i) det.p[k][i] = det.H[3 * i] * x + det.H[3 * i + 1] * y + det.H[3 * i + 2];
+      if (Pass == 0) {
+        for (int i = 0; i < 2; ++i) Det.p[k][i] = Det.H[3 * i] * x + Det.H[3 * i + 1] * y + Det.H[3 * i + 2];
       }
-      error[pass] = std::max(error[pass], std::hypot(det.p[k][0] - (truth[0] * x + truth[1] * y + truth[2]),
-                                                     det.p[k][1] - (truth[3] * x + truth[4] * y + truth[5])));
+      Error[Pass] = std::max(Error[Pass], std::hypot(Det.p[k][0] - (Truth[0] * x + Truth[1] * y + Truth[2]),
+                                                     Det.p[k][1] - (Truth[3] * x + Truth[4] * y + Truth[5])));
     }
   }
-  CHECK(polished);
-  *before = error[0];
-  return error[1];
+  CHECK(Polished);
+  *pBefore = Error[0];
+  return Error[1];
 }
 
 void TestPolish() {
   const struct {
-    double cell, degrees, sigma, mx, my, bound;
-  } cases[] = {{12, 0, 0.5, 0, 0, 0.12},   {12, 17, 0.5, 0, 0, 0.02}, {6, 30, 0.8, 0, 0, 0.02}, {4, 11, 0.7, 0, 0, 0.04},
+    double CellSize, Degrees, Sigma, mx, my, Bound;
+  } Cases[] = {{12, 0, 0.5, 0, 0, 0.12},   {12, 17, 0.5, 0, 0, 0.02}, {6, 30, 0.8, 0, 0, 0.02}, {4, 11, 0.7, 0, 0, 0.04},
                {10, 8, 2.0, 0, 0, 0.02}, {10, 25, 0.7, 7, 3, 0.02}, {9, 0, 0.7, 0, 9, 0.1}};
   // Edges along the pixel rows say little about where between two pixels they lie, hence the wider bounds at angle 0.
-  for (const auto &t : cases) {
-    double before = 0;
-    const double after = PolishError(t.cell, t.degrees, t.sigma, t.mx, t.my, &before);
-    std::printf("  cell %.0f angle %.0f blur %.1f motion (%.0f, %.0f): %.3f px to %.4f px\n", t.cell, t.degrees, t.sigma, t.mx, t.my, before, after);
-    CHECK(after < t.bound);
+  for (const auto &t : Cases) {
+    double Before = 0;
+    const double After = PolishError(t.CellSize, t.Degrees, t.Sigma, t.mx, t.my, &Before);
+    std::printf("  cell %.0f angle %.0f blur %.1f motion (%.0f, %.0f): %.3f px to %.4f px\n", t.CellSize, t.Degrees, t.Sigma, t.mx, t.my, Before, After);
+    CHECK(After < t.Bound);
   }
 }
 
@@ -754,253 +754,253 @@ void TestPolish() {
 // The boundary points of the pixels whose centres lie inside a quad (corners in pixel-index
 // coordinates), at the sum of the indices of an inside pixel and its outside neighbour, ordered by
 // angle about the centre as the GPU sorts them.
-void AddRing(std::vector<av::RawLineFitPoint> *out, uint32_t blob, const double c[4][2], int weight = 100) {
-  auto inside = [&](int x, int y) {
-    bool pos = false, neg = false;
+void AddRing(std::vector<av::RawLineFitPoint> *pOut, uint32_t Blob, const double c[4][2], int Weight = 100) {
+  auto Inside = [&](int x, int y) {
+    bool Pos = false, Neg = false;
     for (int k = 0; k < 4; ++k) {
       const double *a = c[k], *b = c[(k + 1) & 3];
-      ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) >= 0 ? pos : neg) = true;
+      ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) >= 0 ? Pos : Neg) = true;
     }
-    return !(pos && neg);
+    return !(Pos && Neg);
   };
   double mx = 0, my = 0;
   for (int k = 0; k < 4; ++k) mx += c[k][0] / 4, my += c[k][1] / 4;
   struct P {
-    double theta;
+    double Theta;
     int x2, y2;
   };
-  std::vector<P> pts;
+  std::vector<P> Pts;
   for (int y = 1; y < 300; ++y) {
     for (int x = 1; x < 300; ++x) {
-      if (!inside(x, y)) continue;
+      if (!Inside(x, y)) continue;
       const int d[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
       for (const auto &n : d) {
-        if (inside(x + n[0], y + n[1])) continue;
+        if (Inside(x + n[0], y + n[1])) continue;
         const int x2 = 2 * x + n[0], y2 = 2 * y + n[1];
-        pts.push_back({std::atan2(y2 * 0.5 - my, x2 * 0.5 - mx), x2, y2});
+        Pts.push_back({std::atan2(y2 * 0.5 - my, x2 * 0.5 - mx), x2, y2});
       }
     }
   }
-  std::sort(pts.begin(), pts.end(), [](const P &a, const P &b) { return a.theta < b.theta; });
-  for (const P &p : pts) {
+  std::sort(Pts.begin(), Pts.end(), [](const P &a, const P &b) { return a.Theta < b.Theta; });
+  for (const P &p : Pts) {
     av::RawLineFitPoint r;
     r.xy2 = uint32_t(p.x2) | (uint32_t(p.y2) << 14);
-    r.w_blob = uint32_t(weight) | (blob << 10);
-    out->push_back(r);
+    r.WBlob = uint32_t(Weight) | (Blob << 10);
+    pOut->push_back(r);
   }
 }
 
-av::DetectorConfig FitConfig(av::DetectorConfig::QuadFitMethod method) {
-  av::DetectorConfig config;
-  config.width = 320;
-  config.height = 320;
-  config.decimation = 1;
-  config.cpu_threads = 1;
-  config.quad_fit_method = method;
-  return config;
+av::DetectorConfig FitConfig(av::DetectorConfig::QuadFitMethod Method) {
+  av::DetectorConfig Config;
+  Config.Width = 320;
+  Config.Height = 320;
+  Config.Decimation = 1;
+  Config.CpuThreads = 1;
+  Config.FitMethod = Method;
+  return Config;
 }
 
 // Worst corner distance between a fitted quad and the true corners, over the four cyclic orders.
-double WorstCorner(const av::DetectedQuad &q, const double corner[4][2]) {
-  double best = 1e30;
-  for (int rot = 0; rot < 4; ++rot) {
-    double worst = 0;
-    for (int k = 0; k < 4; ++k) worst = std::max(worst, std::hypot(q.p[(k + rot) & 3][0] - corner[k][0], q.p[(k + rot) & 3][1] - corner[k][1]));
-    best = std::min(best, worst);
+double WorstCorner(const av::DetectedQuad &q, const double Corner[4][2]) {
+  double Best = 1e30;
+  for (int Rot = 0; Rot < 4; ++Rot) {
+    double Worst = 0;
+    for (int k = 0; k < 4; ++k) Worst = std::max(Worst, std::hypot(q.p[(k + Rot) & 3][0] - Corner[k][0], q.p[(k + Rot) & 3][1] - Corner[k][1]));
+    Best = std::min(Best, Worst);
   }
-  return best;
+  return Best;
 }
 
-void SquareCorners(double cx, double cy, double side, double angle_deg, double corner[4][2]) {
-  const double a = angle_deg * kPi / 180.0, base[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+void SquareCorners(double cx, double cy, double Side, double AngleDeg, double Corner[4][2]) {
+  const double a = AngleDeg * kPi / 180.0, Base[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
   for (int k = 0; k < 4; ++k) {
-    const double x = base[k][0] * side / 2, y = base[k][1] * side / 2;
-    corner[k][0] = cx + x * std::cos(a) - y * std::sin(a);
-    corner[k][1] = cy + x * std::sin(a) + y * std::cos(a);
+    const double x = Base[k][0] * Side / 2, y = Base[k][1] * Side / 2;
+    Corner[k][0] = cx + x * std::cos(a) - y * std::sin(a);
+    Corner[k][1] = cy + x * std::sin(a) + y * std::cos(a);
   }
 }
 
 void TestQuadFit() {
-  for (auto method : {av::DetectorConfig::QuadFitMethod::kDp, av::DetectorConfig::QuadFitMethod::kPeaks}) {
-    const char *mname = method == av::DetectorConfig::QuadFitMethod::kDp ? "dp" : "peaks";
-    av::QuadDecode decode(FitConfig(method));
+  for (auto Method : {av::DetectorConfig::QuadFitMethod::kDp, av::DetectorConfig::QuadFitMethod::kPeaks}) {
+    const char *pMname = Method == av::DetectorConfig::QuadFitMethod::kDp ? "dp" : "peaks";
+    av::QuadDecode Decode(FitConfig(Method));
     // The error is the rasterisation of the ring (about 0.1 px at worst), so a few tenths bound it.
     const struct {
-      double side, angle_deg, bound;
-    } cases[] = {{40, 0, 0.1}, {40, 17, 0.2}, {64, 33, 0.2}, {90, 37, 0.3}, {120, 8, 0.2}};
-    for (const auto &c : cases) {
-      double corner[4][2];
-      SquareCorners(150.5, 140.5, c.side, c.angle_deg, corner);
-      std::vector<av::RawLineFitPoint> points;
-      AddRing(&points, 3, corner);
-      const std::vector<av::DetectedQuad> quads = decode.Decode(points);
-      CHECK(quads.size() == 1);
-      if (quads.size() != 1) continue;
-      const double err = WorstCorner(quads[0], corner);
-      std::printf("  %s side %.0f angle %2.0f: worst corner error %.4f px\n", mname, c.side, c.angle_deg, err);
-      CHECK(err <= c.bound);
-      CHECK(!quads[0].coarse);
+      double Side, AngleDeg, Bound;
+    } Cases[] = {{40, 0, 0.1}, {40, 17, 0.2}, {64, 33, 0.2}, {90, 37, 0.3}, {120, 8, 0.2}};
+    for (const auto &c : Cases) {
+      double Corner[4][2];
+      SquareCorners(150.5, 140.5, c.Side, c.AngleDeg, Corner);
+      std::vector<av::RawLineFitPoint> FitPoints;
+      AddRing(&FitPoints, 3, Corner);
+      const std::vector<av::DetectedQuad> Quads = Decode.Decode(FitPoints);
+      CHECK(Quads.size() == 1);
+      if (Quads.size() != 1) continue;
+      const double Err = WorstCorner(Quads[0], Corner);
+      std::printf("  %s side %.0f angle %2.0f: worst corner error %.4f px\n", pMname, c.Side, c.AngleDeg, Err);
+      CHECK(Err <= c.Bound);
+      CHECK(!Quads[0].Coarse);
     }
 
     // Two blobs give two quads, in blob order.
-    double first[4][2], second[4][2];
-    SquareCorners(80.5, 90.5, 50, 10, first);
-    SquareCorners(200.5, 180.5, 60, 30, second);
-    std::vector<av::RawLineFitPoint> two;
-    AddRing(&two, 1, first);
-    AddRing(&two, 7, second);
-    const std::vector<av::DetectedQuad> pair = decode.Decode(two);
-    CHECK(pair.size() == 2);
-    if (pair.size() == 2) {
-      CHECK(WorstCorner(pair[0], first) <= 0.3);
-      CHECK(WorstCorner(pair[1], second) <= 0.3);
+    double First[4][2], Second[4][2];
+    SquareCorners(80.5, 90.5, 50, 10, First);
+    SquareCorners(200.5, 180.5, 60, 30, Second);
+    std::vector<av::RawLineFitPoint> Two;
+    AddRing(&Two, 1, First);
+    AddRing(&Two, 7, Second);
+    const std::vector<av::DetectedQuad> Pair = Decode.Decode(Two);
+    CHECK(Pair.size() == 2);
+    if (Pair.size() == 2) {
+      CHECK(WorstCorner(Pair[0], First) <= 0.3);
+      CHECK(WorstCorner(Pair[1], Second) <= 0.3);
     }
 
     // Points along one straight line have no four sides.
-    std::vector<av::RawLineFitPoint> line;
+    std::vector<av::RawLineFitPoint> Line;
     for (int i = 0; i < 200; ++i) {
       av::RawLineFitPoint r;
       r.xy2 = uint32_t(100 + 2 * i) | (uint32_t(200 + i) << 14);
-      r.w_blob = 100u | (5u << 10);
-      line.push_back(r);
+      r.WBlob = 100u | (5u << 10);
+      Line.push_back(r);
     }
-    CHECK(decode.Decode(line).empty());
-    CHECK(decode.Decode({}).empty());
+    CHECK(Decode.Decode(Line).empty());
+    CHECK(Decode.Decode({}).empty());
   }
 }
 
 // ---------------------------------------------------------------- float32 quad fit kernels
 
-namespace qf = apriltag_vulkan::quadf32;
+namespace qf = vkat::quadf32;
 
 struct RefSet {
-  double W = 0, N = 0, mx = 0, my = 0, sxx = 0, sxy = 0, syy = 0;
+  double W = 0, N = 0, mx = 0, my = 0, Sxx = 0, Sxy = 0, Syy = 0;
 };
 
 // Central moments of the listed points, in double, with the mean as an offset from (x0, y0).
 RefSet RefMoments(const std::vector<int32_t> &x, const std::vector<int32_t> &y, const std::vector<int32_t> &w,
-                  const std::vector<size_t> &idx, int32_t x0, int32_t y0) {
+                  const std::vector<size_t> &Idx, int32_t x0, int32_t y0) {
   RefSet r;
-  for (size_t i : idx) {
+  for (size_t i : Idx) {
     r.W += w[i];
     r.mx += double(w[i]) * (x[i] - x0);
     r.my += double(w[i]) * (y[i] - y0);
   }
-  r.N = double(idx.size());
+  r.N = double(Idx.size());
   r.mx /= r.W;
   r.my /= r.W;
-  for (size_t i : idx) {
+  for (size_t i : Idx) {
     const double dx = (x[i] - x0) - r.mx, dy = (y[i] - y0) - r.my;
-    r.sxx += w[i] * dx * dx;
-    r.sxy += w[i] * dx * dy;
-    r.syy += w[i] * dy * dy;
+    r.Sxx += w[i] * dx * dx;
+    r.Sxy += w[i] * dx * dy;
+    r.Syy += w[i] * dy * dy;
   }
   return r;
 }
 
 // The error of a reference set's line fit, as the integer code defines it: N * smaller eigenvalue / (8 W).
 double RefLineError(const RefSet &r) {
-  const double a = r.sxx / r.W, b = r.sxy / r.W, c = r.syy / r.W;
+  const double a = r.Sxx / r.W, b = r.Sxy / r.W, c = r.Syy / r.W;
   return r.N * ((a + c) - std::hypot(a - c, 2 * b)) / 8.0;
 }
 
 // Whether a float set matches the reference to the accuracy the fit needs.
 bool SameSet(const qf::Centred &c, const RefSet &r) {
-  const double scale = r.sxx + r.syy + 1.0;
+  const double Scale = r.Sxx + r.Syy + 1.0;
   return c.W == float(r.W) && c.N == float(r.N) && std::fabs(c.mx - r.mx) < 2e-3 && std::fabs(c.my - r.my) < 2e-3 &&
-         std::fabs(c.sxx - r.sxx) < 2e-6 * scale && std::fabs(c.sxy - r.sxy) < 2e-6 * scale &&
-         std::fabs(c.syy - r.syy) < 2e-6 * scale;
+         std::fabs(c.sxx - r.Sxx) < 2e-6 * Scale && std::fabs(c.sxy - r.Sxy) < 2e-6 * Scale &&
+         std::fabs(c.syy - r.Syy) < 2e-6 * Scale;
 }
 
 // The per-side hull fit in double, as the integer code defines it: the strip, the vote and the band.
 bool RefHullSide(const std::vector<int32_t> &x, const std::vector<int32_t> &y, const std::vector<int32_t> &w, size_t n,
-                 const qf::HullEdge &e, double band, int32_t bx, int32_t by, RefSet *out, size_t *inside) {
-  std::vector<std::array<float, 2>> near;
-  std::vector<size_t> near_index;
+                 const qf::HullEdge &e, double Band, int32_t bx, int32_t by, RefSet *pOut, size_t *pInside) {
+  std::vector<std::array<float, 2>> Near;
+  std::vector<size_t> NearIndex;
   for (size_t i = 0; i < n; ++i) {
     const double dx = x[i] - e.p0x, dy = y[i] - e.p0y;
-    const double along = dx * e.ux + dy * e.uy, across = dx * e.uy - dy * e.ux;
-    if (std::fabs(across) > e.window || along < -band || along > e.len + band) continue;
-    near.push_back({static_cast<float>(dx), static_cast<float>(dy)});
-    near_index.push_back(i);
+    const double Along = dx * e.ux + dy * e.uy, Across = dx * e.uy - dy * e.ux;
+    if (std::fabs(Across) > e.Window || Along < -Band || Along > e.Len + Band) continue;
+    Near.push_back({static_cast<float>(dx), static_cast<float>(dy)});
+    NearIndex.push_back(i);
   }
-  const size_t bins = static_cast<size_t>(e.window) + 2;
-  double best_support = -1, best_cos = 1, best_sin = 0, best_offset = 0;
-  std::vector<int> hist;
-  for (int step = 0; step < 21; ++step) {
-    const int deg = (step + 1) / 2 * ((step & 1) ? 1 : -1);
-    const double a = deg * 0.017453292519943295, ca = std::cos(a), sa = std::sin(a);
+  const size_t Bins = static_cast<size_t>(e.Window) + 2;
+  double BestSupport = -1, BestCos = 1, BestSin = 0, BestOffset = 0;
+  std::vector<int> Hist;
+  for (int Step = 0; Step < 21; ++Step) {
+    const int Deg = (Step + 1) / 2 * ((Step & 1) ? 1 : -1);
+    const double a = Deg * 0.017453292519943295, ca = std::cos(a), sa = std::sin(a);
     const double nx = e.uy * ca + e.ux * sa, ny = -(e.ux * ca - e.uy * sa);
-    hist.assign(bins, 0);
-    const float fnx = static_cast<float>(nx * 0.5), fny = static_cast<float>(ny * 0.5);
-    const float shift = static_cast<float>(e.window * 0.5);
-    for (const auto &q : near) {
-      const int b = static_cast<int>(q[0] * fnx + q[1] * fny + shift);
-      if (static_cast<unsigned>(b) < bins) ++hist[b];
+    Hist.assign(Bins, 0);
+    const float Fnx = static_cast<float>(nx * 0.5), Fny = static_cast<float>(ny * 0.5);
+    const float Shift = static_cast<float>(e.Window * 0.5);
+    for (const auto &q : Near) {
+      const int b = static_cast<int>(q[0] * Fnx + q[1] * Fny + Shift);
+      if (static_cast<unsigned>(b) < Bins) ++Hist[b];
     }
-    for (size_t b = 0; b + 1 < bins; ++b) {
-      const double support = hist[b] + hist[b + 1];
-      if (support > best_support) {
-        best_support = support, best_cos = ca, best_sin = sa;
-        best_offset = static_cast<double>(b) * 2.0 - e.window + 2.0;
+    for (size_t b = 0; b + 1 < Bins; ++b) {
+      const double Support = Hist[b] + Hist[b + 1];
+      if (Support > BestSupport) {
+        BestSupport = Support, BestCos = ca, BestSin = sa;
+        BestOffset = static_cast<double>(b) * 2.0 - e.Window + 2.0;
       }
     }
   }
-  const double nx = e.uy * best_cos + e.ux * best_sin, ny = -(e.ux * best_cos - e.uy * best_sin);
-  std::vector<size_t> idx;
-  for (const size_t i : near_index) {
+  const double nx = e.uy * BestCos + e.ux * BestSin, ny = -(e.ux * BestCos - e.uy * BestSin);
+  std::vector<size_t> Idx;
+  for (const size_t i : NearIndex) {
     const double dx = x[i] - e.p0x, dy = y[i] - e.p0y;
-    if (std::fabs(dx * nx + dy * ny - best_offset) > band) continue;
-    idx.push_back(i);
+    if (std::fabs(dx * nx + dy * ny - BestOffset) > Band) continue;
+    Idx.push_back(i);
   }
-  *inside = idx.size();
-  if (idx.size() < 6) return false;
-  *out = RefMoments(x, y, w, idx, bx, by);
+  *pInside = Idx.size();
+  if (Idx.size() < 6) return false;
+  *pOut = RefMoments(x, y, w, Idx, bx, by);
   return true;
 }
 
 // The outlier test in double, as the integer code defines it.
 bool RefHasOutliers(const std::vector<int32_t> &x, const std::vector<int32_t> &y, size_t n, const double c[4][2],
-                    double tolerance, double fraction) {
-  double d[4][2], inv_l2[4];
+                    double Tolerance, double Fraction) {
+  double d[4][2], InvL2[4];
   for (int i = 0; i < 4; ++i) {
     d[i][0] = c[(i + 1) & 3][0] - c[i][0];
     d[i][1] = c[(i + 1) & 3][1] - c[i][1];
     const double l2 = d[i][0] * d[i][0] + d[i][1] * d[i][1];
-    inv_l2[i] = l2 > 0 ? 1.0 / l2 : 0.0;
+    InvL2[i] = l2 > 0 ? 1.0 / l2 : 0.0;
   }
-  const double limit = tolerance * tolerance;
-  const size_t allowed = static_cast<size_t>(fraction * static_cast<double>(n));
-  size_t out = 0;
+  const double Limit = Tolerance * Tolerance;
+  const size_t Allowed = static_cast<size_t>(Fraction * static_cast<double>(n));
+  size_t Out = 0;
   for (size_t k = 0; k < n; ++k) {
-    bool near_side = false;
-    for (int i = 0; i < 4 && !near_side; ++i) {
+    bool NearSide = false;
+    for (int i = 0; i < 4 && !NearSide; ++i) {
       const double ex = x[k] - c[i][0], ey = y[k] - c[i][1];
-      const double t = std::min(1.0, std::max(0.0, (ex * d[i][0] + ey * d[i][1]) * inv_l2[i]));
+      const double t = std::min(1.0, std::max(0.0, (ex * d[i][0] + ey * d[i][1]) * InvL2[i]));
       const double rx = ex - t * d[i][0], ry = ey - t * d[i][1];
-      near_side = rx * rx + ry * ry <= limit;
+      NearSide = rx * rx + ry * ry <= Limit;
     }
-    if (!near_side && ++out > allowed) return true;
+    if (!NearSide && ++Out > Allowed) return true;
   }
   return false;
 }
 
 void TestHullF32() {
-  std::mt19937 rng(11);
+  std::mt19937 Rng(11);
   // Bounding box and keys.
   for (const size_t n : {1u, 3u, 4u, 9u, 250u}) {
     std::vector<int32_t> x(n + 8), y(n + 8), w(n + 8);
-    for (size_t i = 0; i < n; ++i) x[i] = int32_t(rng() % 16384), y[i] = int32_t(rng() % 16384);
-    std::vector<uint32_t> keys(n);
+    for (size_t i = 0; i < n; ++i) x[i] = int32_t(Rng() % 16384), y[i] = int32_t(Rng() % 16384);
+    std::vector<uint32_t> Keys(n);
     int32_t b[4];
-    qf::BoundsAndKeys({x.data(), y.data(), w.data()}, n, b, keys.data());
+    qf::BoundsAndKeys({x.data(), y.data(), w.data()}, n, b, Keys.data());
     int32_t lx = 1 << 30, hx = 0, ly = 1 << 30, hy = 0;
-    bool same = true;
+    bool Same = true;
     for (size_t i = 0; i < n; ++i) {
       lx = std::min(lx, x[i]), hx = std::max(hx, x[i]), ly = std::min(ly, y[i]), hy = std::max(hy, y[i]);
-      same = same && keys[i] == (uint32_t(x[i]) << 14 | uint32_t(y[i]));
+      Same = Same && Keys[i] == (uint32_t(x[i]) << 14 | uint32_t(y[i]));
     }
-    CHECK(same && b[0] == lx && b[1] == hx && b[2] == ly && b[3] == hy);
+    CHECK(Same && b[0] == lx && b[1] == hx && b[2] == ly && b[3] == hy);
   }
 
   // The masked moments: bit-equal to the scalar form, and equal to the sums over the points with weight.
@@ -1008,295 +1008,295 @@ void TestHullF32() {
     const size_t n = 301;
     std::vector<int32_t> x(n + 8), y(n + 8), w(n + 8);
     for (size_t i = 0; i < n; ++i) {
-      x[i] = 15000 + int32_t(rng() % 300);
-      y[i] = 14000 + int32_t(rng() % 300);
-      w[i] = (rng() % 3 == 0) ? 0 : 1 + int32_t(rng() % 1023);
+      x[i] = 15000 + int32_t(Rng() % 300);
+      y[i] = 14000 + int32_t(Rng() % 300);
+      w[i] = (Rng() % 3 == 0) ? 0 : 1 + int32_t(Rng() % 1023);
     }
     const qf::Points p{x.data(), y.data(), w.data()};
     const qf::Centred a = qf::SegmentMomentsAbout(p, 0, n, 0, 0, 15100, 14100, 15000, 14000);
     const qf::Centred b = qf::SegmentMomentsAboutScalar(p, 0, n, 0, 0, 15100, 14100, 15000, 14000);
     CHECK(std::memcmp(&a, &b, sizeof a) == 0);
-    std::vector<size_t> idx;
+    std::vector<size_t> Idx;
     for (size_t i = 0; i < n; ++i) {
-      if (w[i] > 0) idx.push_back(i);
+      if (w[i] > 0) Idx.push_back(i);
     }
-    RefSet r = RefMoments(x, y, w, idx, 15000, 14000);
+    RefSet r = RefMoments(x, y, w, Idx, 15000, 14000);
     r.N = a.N;
     CHECK(SameSet(a, r));
   }
 
   // One hull side against the double version, on a rotated rectangle with a bump and clutter.
-  for (const double angle : {0.0, 7.0, -23.0, 41.0}) {
-    const double ca = std::cos(angle * kPi / 180), sa = std::sin(angle * kPi / 180);
+  for (const double Angle : {0.0, 7.0, -23.0, 41.0}) {
+    const double ca = std::cos(Angle * kPi / 180), sa = std::sin(Angle * kPi / 180);
     std::vector<int32_t> x, y, w;
-    auto add = [&](double u, double v) {
+    auto AddPoint = [&](double u, double v) {
       x.push_back(int32_t(std::lround(600 + u * ca - v * sa)));
       y.push_back(int32_t(std::lround(600 + u * sa + v * ca)));
-      w.push_back(1 + int32_t(rng() % 1023));
+      w.push_back(1 + int32_t(Rng() % 1023));
     };
-    for (int i = 0; i <= 300; i += 2) add(i, double(rng() % 3));
-    for (int i = 0; i <= 200; i += 2) add(300 + double(rng() % 3), i);
-    for (int i = 300; i >= 0; i -= 2) add(i, 200 + double(rng() % 3) + ((i > 100 && i < 140) ? 12 : 0));
-    for (int i = 200; i >= 0; i -= 2) add(double(rng() % 3), i);
-    for (int i = 0; i < 40; ++i) add(double(rng() % 300), double(rng() % 200));
+    for (int i = 0; i <= 300; i += 2) AddPoint(i, double(Rng() % 3));
+    for (int i = 0; i <= 200; i += 2) AddPoint(300 + double(Rng() % 3), i);
+    for (int i = 300; i >= 0; i -= 2) AddPoint(i, 200 + double(Rng() % 3) + ((i > 100 && i < 140) ? 12 : 0));
+    for (int i = 200; i >= 0; i -= 2) AddPoint(double(Rng() % 3), i);
+    for (int i = 0; i < 40; ++i) AddPoint(double(Rng() % 300), double(Rng() % 200));
     const size_t n = x.size();
     const int32_t bx = x[0], by = y[0];
     const qf::HullEdge e{x[0], y[0], ca, sa, 300.0, 75.0};
     std::vector<int32_t> px(x), py(y), pw(w);
     px.resize(n + 8), py.resize(n + 8), pw.resize(n + 8);
-    qf::HullScratch scratch;
-    qf::Centred got;
-    const bool ok = qf::FitHullSide({px.data(), py.data(), pw.data()}, n, bx, by, e, 3.0, scratch, &got);
-    RefSet ref;
-    size_t inside = 0;
-    const bool rok = RefHullSide(x, y, w, n, e, 3.0, bx, by, &ref, &inside);
-    CHECK(ok && rok);
-    qf::Centred plain;
-    CHECK(qf::FitHullSide({px.data(), py.data(), pw.data()}, n, bx, by, e, 3.0, scratch, &plain, false) == ok);
-    CHECK(std::memcmp(&got, &plain, sizeof got) == 0);
-    if (ok && rok) {
-      ref.N = double(inside);
-      CHECK(got.N == float(inside));
-      CHECK(SameSet(got, ref));
-      if (!SameSet(got, ref)) std::printf("  hull side angle %g: W %g vs %g, N %g vs %zu\n", angle, double(got.W), ref.W, double(got.N), inside);
+    qf::HullScratch HullWork;
+    qf::Centred Got;
+    const bool ok = qf::FitHullSide({px.data(), py.data(), pw.data()}, n, bx, by, e, 3.0, HullWork, &Got);
+    RefSet Ref;
+    size_t Inside = 0;
+    const bool Rok = RefHullSide(x, y, w, n, e, 3.0, bx, by, &Ref, &Inside);
+    CHECK(ok && Rok);
+    qf::Centred Plain;
+    CHECK(qf::FitHullSide({px.data(), py.data(), pw.data()}, n, bx, by, e, 3.0, HullWork, &Plain, false) == ok);
+    CHECK(std::memcmp(&Got, &Plain, sizeof Got) == 0);
+    if (ok && Rok) {
+      Ref.N = double(Inside);
+      CHECK(Got.N == float(Inside));
+      CHECK(SameSet(Got, Ref));
+      if (!SameSet(Got, Ref)) std::printf("  hull side angle %g: W %g vs %g, N %g vs %zu\n", Angle, double(Got.W), Ref.W, double(Got.N), Inside);
     }
   }
 
   // The outlier test against the double version: random quads, point sets with a known share far away.
-  int disagreements = 0, decisions = 0;
-  for (int trial = 0; trial < 60; ++trial) {
-    const double cx = 400 + double(rng() % 400), cy = 400 + double(rng() % 400), side = 100 + double(rng() % 200);
+  int Disagreements = 0, Decisions = 0;
+  for (int Trial = 0; Trial < 60; ++Trial) {
+    const double cx = 400 + double(Rng() % 400), cy = 400 + double(Rng() % 400), Side = 100 + double(Rng() % 200);
     double c[4][2];
-    SquareCorners(cx, cy, side, double(rng() % 90), c);
-    const size_t n = 200 + rng() % 300;
+    SquareCorners(cx, cy, Side, double(Rng() % 90), c);
+    const size_t n = 200 + Rng() % 300;
     std::vector<int32_t> x(n + 8), y(n + 8), w(n + 8, 1);
-    const double far_share = (rng() % 100) / 1000.0;
+    const double FarShare = (Rng() % 100) / 1000.0;
     for (size_t i = 0; i < n; ++i) {
-      const int s = int(rng() % 4);
-      const double t = double(rng() % 1000) / 1000.0;
+      const int s = int(Rng() % 4);
+      const double t = double(Rng() % 1000) / 1000.0;
       double px = c[s][0] + t * (c[(s + 1) & 3][0] - c[s][0]), py = c[s][1] + t * (c[(s + 1) & 3][1] - c[s][1]);
-      if (double(rng() % 1000) / 1000.0 < far_share) px += 30, py -= 30;
+      if (double(Rng() % 1000) / 1000.0 < FarShare) px += 30, py -= 30;
       x[i] = int32_t(std::lround(px)), y[i] = int32_t(std::lround(py));
     }
-    for (const double fraction : {0.005, 0.02, 0.05}) {
-      const bool a = qf::HasOutliers({x.data(), y.data(), w.data()}, n, c, 4.0, fraction);
-      const bool b = RefHasOutliers(x, y, n, c, 4.0, fraction);
-      CHECK(a == qf::HasOutliers({x.data(), y.data(), w.data()}, n, c, 4.0, fraction, false));
-      ++decisions;
-      disagreements += a != b;
+    for (const double Fraction : {0.005, 0.02, 0.05}) {
+      const bool a = qf::HasOutliers({x.data(), y.data(), w.data()}, n, c, 4.0, Fraction);
+      const bool b = RefHasOutliers(x, y, n, c, 4.0, Fraction);
+      CHECK(a == qf::HasOutliers({x.data(), y.data(), w.data()}, n, c, 4.0, Fraction, false));
+      ++Decisions;
+      Disagreements += a != b;
     }
   }
-  CHECK(disagreements <= 1);
-  if (disagreements > 0) std::printf("  outlier test: %d of %d decisions differ\n", disagreements, decisions);
+  CHECK(Disagreements <= 1);
+  if (Disagreements > 0) std::printf("  outlier test: %d of %d decisions differ\n", Disagreements, Decisions);
 }
 
 // The hull geometry as it was before the column hull: copies of the earlier routines, as references.
 double RefLineDistance(double ax, double ay, double bx, double by, double x, double y) {
   const double dx = bx - ax, dy = by - ay;
-  const double len = std::sqrt(dx * dx + dy * dy);
-  if (len < 1e-9) return std::hypot(x - ax, y - ay);
-  return std::fabs(dx * (y - ay) - dy * (x - ax)) / len;
+  const double Len = std::sqrt(dx * dx + dy * dy);
+  if (Len < 1e-9) return std::hypot(x - ax, y - ay);
+  return std::fabs(dx * (y - ay) - dy * (x - ax)) / Len;
 }
 
-void RefSimplifyChain(const std::vector<std::pair<int32_t, int32_t>> &hull, size_t i, size_t j, double eps,
-                      std::vector<char> &keep) {
-  const size_t m = hull.size();
+void RefSimplifyChain(const std::vector<std::pair<int32_t, int32_t>> &Hull, size_t i, size_t j, double Eps,
+                      std::vector<char> &Keep) {
+  const size_t m = Hull.size();
   if (j <= i + 1) return;
-  double best = -1;
-  size_t best_k = i;
+  double Best = -1;
+  size_t BestK = i;
   for (size_t k = i + 1; k < j; ++k) {
-    const double d = RefLineDistance(hull[i % m].first, hull[i % m].second, hull[j % m].first, hull[j % m].second,
-                                     hull[k % m].first, hull[k % m].second);
-    if (d > best) {
-      best = d;
-      best_k = k;
+    const double d = RefLineDistance(Hull[i % m].first, Hull[i % m].second, Hull[j % m].first, Hull[j % m].second,
+                                     Hull[k % m].first, Hull[k % m].second);
+    if (d > Best) {
+      Best = d;
+      BestK = k;
     }
   }
-  if (best <= eps) return;
-  keep[best_k % m] = 1;
-  RefSimplifyChain(hull, i, best_k, eps, keep);
-  RefSimplifyChain(hull, best_k, j, eps, keep);
+  if (Best <= Eps) return;
+  Keep[BestK % m] = 1;
+  RefSimplifyChain(Hull, i, BestK, Eps, Keep);
+  RefSimplifyChain(Hull, BestK, j, Eps, Keep);
 }
 
 using IntPoint = std::pair<int32_t, int32_t>;
 
 std::vector<IntPoint> RefHull(const std::vector<int32_t> &x, const std::vector<int32_t> &y, size_t n) {
-  std::vector<uint32_t> keys;
-  for (size_t i = 0; i < n; ++i) keys.push_back(uint32_t(x[i]) << 14 | uint32_t(y[i]));
-  std::sort(keys.begin(), keys.end());
-  keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
-  std::vector<IntPoint> pts, hull;
-  for (const uint32_t key : keys) pts.emplace_back(int32_t(key >> 14), int32_t(key & 0x3FFF));
-  auto cross = [](const IntPoint &o, const IntPoint &a, const IntPoint &b) {
+  std::vector<uint32_t> Keys;
+  for (size_t i = 0; i < n; ++i) Keys.push_back(uint32_t(x[i]) << 14 | uint32_t(y[i]));
+  std::sort(Keys.begin(), Keys.end());
+  Keys.erase(std::unique(Keys.begin(), Keys.end()), Keys.end());
+  std::vector<IntPoint> Pts, Hull;
+  for (const uint32_t Key : Keys) Pts.emplace_back(int32_t(Key >> 14), int32_t(Key & 0x3FFF));
+  auto Cross = [](const IntPoint &o, const IntPoint &a, const IntPoint &b) {
     return int64_t(a.first - o.first) * (b.second - o.second) - int64_t(a.second - o.second) * (b.first - o.first);
   };
-  hull.assign(2 * pts.size(), {0, 0});
-  hull.resize(av::geom::MonotoneChain(pts.data(), pts.size(), hull.data(), cross));
-  return hull;
+  Hull.assign(2 * Pts.size(), {0, 0});
+  Hull.resize(av::geom::MonotoneChain(Pts.data(), Pts.size(), Hull.data(), Cross));
+  return Hull;
 }
 
-std::vector<IntPoint> NewHull(const std::vector<int32_t> &x, const std::vector<int32_t> &y, size_t n, bool *enough) {
+std::vector<IntPoint> NewHull(const std::vector<int32_t> &x, const std::vector<int32_t> &y, size_t n, bool *pEnough) {
   std::vector<int32_t> px(x), py(y), pw(n + 8, 1);
   px.resize(n + 8), py.resize(n + 8);
   const qf::Points p{px.data(), py.data(), pw.data()};
   int32_t b[4];
   qf::BoundsAndKeys(p, n, b, nullptr);
   qf::HullGeom g;
-  std::vector<IntPoint> pts, hull;
-  qf::ColumnCandidates(p, n, b[0], b[1], g, pts);
-  *enough = pts.size() >= 8;
-  auto cross = [](const IntPoint &o, const IntPoint &a, const IntPoint &c) {
+  std::vector<IntPoint> Pts, Hull;
+  qf::ColumnCandidates(p, n, b[0], b[1], g, Pts);
+  *pEnough = Pts.size() >= 8;
+  auto Cross = [](const IntPoint &o, const IntPoint &a, const IntPoint &c) {
     return int64_t(a.first - o.first) * (c.second - o.second) - int64_t(a.second - o.second) * (c.first - o.first);
   };
-  hull.assign(2 * pts.size(), {0, 0});
-  hull.resize(av::geom::MonotoneChain(pts.data(), pts.size(), hull.data(), cross));
-  return hull;
+  Hull.assign(2 * Pts.size(), {0, 0});
+  Hull.resize(av::geom::MonotoneChain(Pts.data(), Pts.size(), Hull.data(), Cross));
+  return Hull;
 }
 
 void TestHullGeomF32() {
-  std::mt19937 rng(23);
-  int hulls = 0, kept_total = 0, compared_edges = 0;
-  for (int trial = 0; trial < 600; ++trial) {
+  std::mt19937 Rng(23);
+  int Hulls = 0, KeptTotal = 0, ComparedEdges = 0;
+  for (int Trial = 0; Trial < 600; ++Trial) {
     std::vector<int32_t> x, y;
-    const int kind = trial % 8;
-    const int32_t base = (trial % 3 == 0) ? 0 : (trial % 3 == 1) ? 7000 : 16000;
-    auto add = [&](double px, double py) {
+    const int Kind = Trial % 8;
+    const int32_t Base = (Trial % 3 == 0) ? 0 : (Trial % 3 == 1) ? 7000 : 16000;
+    auto AddPoint = [&](double px, double py) {
       x.push_back(std::min<int32_t>(16383, std::max<int32_t>(0, int32_t(std::lround(px)))));
       y.push_back(std::min<int32_t>(16383, std::max<int32_t>(0, int32_t(std::lround(py)))));
     };
-    const double w = 60 + double(rng() % 300), h = (kind == 3 ? 3 : 40) + double(rng() % 200);
-    const double ang = (kind == 1 || kind == 5 || kind == 6) ? double(rng() % 90) * kPi / 180 : 0.0;
-    const double ca = std::cos(ang), sa = std::sin(ang);
-    auto place = [&](double u, double v) {
-      add(base + 200 + u * ca - v * sa + double(rng() % 3) * (kind >= 4 ? 1 : 0), base + 200 + u * sa + v * ca + double(rng() % 3) * (kind >= 4 ? 1 : 0));
+    const double w = 60 + double(Rng() % 300), h = (Kind == 3 ? 3 : 40) + double(Rng() % 200);
+    const double Ang = (Kind == 1 || Kind == 5 || Kind == 6) ? double(Rng() % 90) * kPi / 180 : 0.0;
+    const double ca = std::cos(Ang), sa = std::sin(Ang);
+    auto Place = [&](double u, double v) {
+      AddPoint(Base + 200 + u * ca - v * sa + double(Rng() % 3) * (Kind >= 4 ? 1 : 0), Base + 200 + u * sa + v * ca + double(Rng() % 3) * (Kind >= 4 ? 1 : 0));
     };
-    if (kind == 0 || kind == 1 || kind == 3 || kind == 4 || kind == 5) {
+    if (Kind == 0 || Kind == 1 || Kind == 3 || Kind == 4 || Kind == 5) {
       // Rectangle outline, possibly rotated, with noise.
-      for (double u = 0; u <= w; u += 2) place(u, 0), place(u, h);
-      for (double v = 0; v <= h; v += 2) place(0, v), place(w, v);
-    } else if (kind == 2) {
+      for (double u = 0; u <= w; u += 2) Place(u, 0), Place(u, h);
+      for (double v = 0; v <= h; v += 2) Place(0, v), Place(w, v);
+    } else if (Kind == 2) {
       // Random cloud.
-      for (int i = 0; i < 400; ++i) add(base + 100 + double(rng() % 400), base + 100 + double(rng() % 300));
-    } else if (kind == 6) {
+      for (int i = 0; i < 400; ++i) AddPoint(Base + 100 + double(Rng() % 400), Base + 100 + double(Rng() % 300));
+    } else if (Kind == 6) {
       // Rectangle outline with every point twice and a covered corner.
-      for (double u = 0; u <= w; u += 2) place(u, 0), place(u, 0), place(u, h);
-      for (double v = 0; v <= h; v += 2) place(0, v), place(w, v), place(w, v);
+      for (double u = 0; u <= w; u += 2) Place(u, 0), Place(u, 0), Place(u, h);
+      for (double v = 0; v <= h; v += 2) Place(0, v), Place(w, v), Place(w, v);
     } else {
       // A disc outline: many columns with two points.
-      for (int i = 0; i < 360; ++i) add(base + 300 + w * std::cos(i * kPi / 180), base + 300 + h * std::sin(i * kPi / 180));
+      for (int i = 0; i < 360; ++i) AddPoint(Base + 300 + w * std::cos(i * kPi / 180), Base + 300 + h * std::sin(i * kPi / 180));
     }
     const size_t n = x.size();
-    bool enough = false;
-    const std::vector<IntPoint> got = NewHull(x, y, n, &enough);
-    if (!enough) continue;
-    const std::vector<IntPoint> want = RefHull(x, y, n);
-    CHECK(got == want);
-    if (got != want) std::printf("  hull differs: trial %d kind %d n %zu got %zu want %zu\n", trial, kind, n, got.size(), want.size());
-    ++hulls;
-    if (want.size() < 4) continue;
+    bool Enough = false;
+    const std::vector<IntPoint> Got = NewHull(x, y, n, &Enough);
+    if (!Enough) continue;
+    const std::vector<IntPoint> Want = RefHull(x, y, n);
+    CHECK(Got == Want);
+    if (Got != Want) std::printf("  hull differs: trial %d kind %d n %zu got %zu want %zu\n", Trial, Kind, n, Got.size(), Want.size());
+    ++Hulls;
+    if (Want.size() < 4) continue;
 
     // The far vertex and the simplification against the double routines.
-    const size_t m = want.size();
+    const size_t m = Want.size();
     std::vector<int32_t> hx(m + 1), hy(m + 1);
-    for (size_t i = 0; i < m; ++i) hx[i] = want[i].first, hy[i] = want[i].second;
+    for (size_t i = 0; i < m; ++i) hx[i] = Want[i].first, hy[i] = Want[i].second;
     hx[m] = hx[0], hy[m] = hy[0];
-    size_t far = 0;
-    double far_d = -1;
+    size_t Far = 0;
+    double FarD = -1;
     for (size_t i = 1; i < m; ++i) {
-      const double d = std::hypot(double(want[i].first - want[0].first), double(want[i].second - want[0].second));
-      if (d > far_d) far_d = d, far = i;
+      const double d = std::hypot(double(Want[i].first - Want[0].first), double(Want[i].second - Want[0].second));
+      if (d > FarD) FarD = d, Far = i;
     }
-    CHECK(qf::FarVertex(hx.data(), hy.data(), m) == far);
-    for (const double eps : {2.4, 0.5, 8.0}) {
-      std::vector<char> ref(m, 0), cur(m, 0);
-      ref[0] = ref[far] = 1;
-      cur[0] = cur[far] = 1;
-      RefSimplifyChain(want, 0, far, eps, ref);
-      RefSimplifyChain(want, far, m, eps, ref);
-      qf::SimplifyHull(hx.data(), hy.data(), 0, far, eps, cur.data());
-      qf::SimplifyHull(hx.data(), hy.data(), far, m, eps, cur.data());
-      CHECK(ref == cur);
-      if (ref != cur) std::printf("  simplify differs: trial %d eps %g\n", trial, eps);
-      if (eps != 2.4) continue;
+    CHECK(qf::FarVertex(hx.data(), hy.data(), m) == Far);
+    for (const double Eps : {2.4, 0.5, 8.0}) {
+      std::vector<char> Ref(m, 0), Cur(m, 0);
+      Ref[0] = Ref[Far] = 1;
+      Cur[0] = Cur[Far] = 1;
+      RefSimplifyChain(Want, 0, Far, Eps, Ref);
+      RefSimplifyChain(Want, Far, m, Eps, Ref);
+      qf::SimplifyHull(hx.data(), hy.data(), 0, Far, Eps, Cur.data());
+      qf::SimplifyHull(hx.data(), hy.data(), Far, m, Eps, Cur.data());
+      CHECK(Ref == Cur);
+      if (Ref != Cur) std::printf("  simplify differs: trial %d eps %g\n", Trial, Eps);
+      if (Eps != 2.4) continue;
 
       // The edge choice against the nested-loop form that evaluated every pair again.
       std::array<std::pair<double, double>, 16> v;
       size_t k = 0;
       for (size_t i = 0; i < m && k < 10; ++i) {
-        if (cur[i]) v[k++] = {double(hx[i]), double(hy[i])};
+        if (Cur[i]) v[k++] = {double(hx[i]), double(hy[i])};
       }
-      kept_total += int(k);
+      KeptTotal += int(k);
       if (k < 4) continue;
-      std::array<double, 16> len, ux, uy;
+      std::array<double, 16> Len, ux, uy;
       for (size_t i = 0; i < k; ++i) {
         const auto &a = v[i], &c = v[(i + 1) % k];
-        len[i] = std::hypot(c.first - a.first, c.second - a.second);
-        ux[i] = len[i] > 0 ? (c.first - a.first) / len[i] : 0;
-        uy[i] = len[i] > 0 ? (c.second - a.second) / len[i] : 0;
+        Len[i] = std::hypot(c.first - a.first, c.second - a.second);
+        ux[i] = Len[i] > 0 ? (c.first - a.first) / Len[i] : 0;
+        uy[i] = Len[i] > 0 ? (c.second - a.second) / Len[i] : 0;
       }
-      for (const double reach_unused : {0.0}) {
-        (void)reach_unused;
-        auto corner_ok = [&](size_t a, size_t b) {
+      for (const double ReachUnused : {0.0}) {
+        (void)ReachUnused;
+        auto CornerOk = [&](size_t a, size_t b) {
           if (std::fabs(ux[a] * ux[b] + uy[a] * uy[b]) > 0.8) return false;
           const auto &pa = v[a], &pb = v[b];
           double cx, cy;
           if (!av::geom::IntersectDirected(pa.first, pa.second, ux[a], uy[a], pb.first, pb.second, ux[b], uy[b], &cx, &cy)) return false;
           const auto &ea = v[(a + 1) % k];
-          return std::hypot(cx - ea.first, cy - ea.second) <= 0.4 * len[a] && std::hypot(cx - pb.first, cy - pb.second) <= 0.4 * len[b];
+          return std::hypot(cx - ea.first, cy - ea.second) <= 0.4 * Len[a] && std::hypot(cx - pb.first, cy - pb.second) <= 0.4 * Len[b];
         };
-        double best_len = 0;
-        size_t best[4] = {};
+        double BestLen = 0;
+        size_t Best[4] = {};
         for (size_t a = 0; a < k; ++a)
           for (size_t b = a + 1; b < k; ++b) {
-            if (!corner_ok(a, b)) continue;
+            if (!CornerOk(a, b)) continue;
             for (size_t c = b + 1; c < k; ++c) {
-              if (!corner_ok(b, c)) continue;
+              if (!CornerOk(b, c)) continue;
               for (size_t d = c + 1; d < k; ++d) {
-                if (!corner_ok(c, d) || !corner_ok(d, a)) continue;
-                const double total = len[a] + len[b] + len[c] + len[d];
-                if (total > best_len) best_len = total, best[0] = a, best[1] = b, best[2] = c, best[3] = d;
+                if (!CornerOk(c, d) || !CornerOk(d, a)) continue;
+                const double Total = Len[a] + Len[b] + Len[c] + Len[d];
+                if (Total > BestLen) BestLen = Total, Best[0] = a, Best[1] = b, Best[2] = c, Best[3] = d;
               }
             }
           }
-        size_t got_best[4] = {};
-        const double got_len = qf::ChooseEdges(v.data(), k, len.data(), ux.data(), uy.data(), got_best);
-        CHECK(got_len == best_len && std::memcmp(best, got_best, sizeof best) == 0);
-        compared_edges += best_len > 0;
+        size_t GotBest[4] = {};
+        const double GotLen = qf::ChooseEdges(v.data(), k, Len.data(), ux.data(), uy.data(), GotBest);
+        CHECK(GotLen == BestLen && std::memcmp(Best, GotBest, sizeof Best) == 0);
+        ComparedEdges += BestLen > 0;
       }
     }
   }
-  std::printf("  hull geometry: %d hulls, %d kept vertices, %d edge choices with a result\n", hulls, kept_total, compared_edges);
-  CHECK(hulls > 300 && compared_edges > 50);
+  std::printf("  hull geometry: %d hulls, %d kept vertices, %d edge choices with a result\n", Hulls, KeptTotal, ComparedEdges);
+  CHECK(Hulls > 300 && ComparedEdges > 50);
 }
 
 void TestQuadFitF32() {
   TestHullF32();
   TestHullGeomF32();
-  std::mt19937 rng(7);
+  std::mt19937 Rng(7);
   // Origins: near the corner of the image, and far out where the coordinates approach 16383.
-  for (const int32_t base : {0, 2000, 16000}) {
+  for (const int32_t Base : {0, 2000, 16000}) {
     for (const size_t n : {5u, 8u, 9u, 37u, 200u, 1500u}) {
       std::vector<int32_t> x(n + 8), y(n + 8), w(n + 8);
       for (size_t i = 0; i < n; ++i) {
         const double t = 2 * kPi * double(i) / double(n);
-        x[i] = base + 100 + int32_t(90 * std::cos(t)) + int32_t(rng() % 3);
-        y[i] = base + 120 + int32_t(60 * std::sin(t)) + int32_t(rng() % 3);
-        w[i] = 1 + int32_t(rng() % 1023);
+        x[i] = Base + 100 + int32_t(90 * std::cos(t)) + int32_t(Rng() % 3);
+        y[i] = Base + 120 + int32_t(60 * std::sin(t)) + int32_t(Rng() % 3);
+        w[i] = 1 + int32_t(Rng() % 1023);
       }
       const qf::Points p{x.data(), y.data(), w.data()};
       const int32_t x0 = x[0], y0 = y[0];
-      const size_t ranges[][2] = {{0, n - 1}, {n / 4, n / 2}, {n / 2, n / 4}, {n - 1, 1}, {n / 3, n / 3 + 1}};
-      for (const auto &rg : ranges) {
+      const size_t Ranges[][2] = {{0, n - 1}, {n / 4, n / 2}, {n / 2, n / 4}, {n - 1, 1}, {n / 3, n / 3 + 1}};
+      for (const auto &rg : Ranges) {
         if (rg[0] == rg[1]) continue;
-        std::vector<size_t> idx;
+        std::vector<size_t> Idx;
         if (rg[0] < rg[1]) {
-          for (size_t i = rg[0]; i <= rg[1]; ++i) idx.push_back(i);
+          for (size_t i = rg[0]; i <= rg[1]; ++i) Idx.push_back(i);
         } else {
-          for (size_t i = rg[0]; i < n; ++i) idx.push_back(i);
-          for (size_t i = 0; i <= rg[1]; ++i) idx.push_back(i);
+          for (size_t i = rg[0]; i < n; ++i) Idx.push_back(i);
+          for (size_t i = 0; i <= rg[1]; ++i) Idx.push_back(i);
         }
         const qf::Centred c = qf::RangeMoments(p, n, rg[0], rg[1], x0, y0);
-        CHECK(SameSet(c, RefMoments(x, y, w, idx, x0, y0)));
+        CHECK(SameSet(c, RefMoments(x, y, w, Idx, x0, y0)));
         const qf::Centred sc = rg[0] < rg[1] ? qf::SegmentMomentsScalar(p, rg[0], rg[1] + 1, 0, 0, x0, y0)
                                              : qf::SegmentMomentsScalar(p, rg[0], n, 0, rg[1] + 1, x0, y0);
         CHECK(std::memcmp(&c, &sc, sizeof c) == 0);
@@ -1304,113 +1304,113 @@ void TestQuadFitF32() {
 
       // A merge of two halves equals the whole.
       if (n >= 8) {
-        const size_t cut = n / 2;
-        std::vector<size_t> all(n);
-        for (size_t i = 0; i < n; ++i) all[i] = i;
-        const qf::Centred a = qf::SegmentMoments(p, 0, cut, 0, 0, x0, y0);
-        const qf::Centred b = qf::SegmentMoments(p, cut, n, 0, 0, x0, y0);
-        CHECK(SameSet(qf::Merge(a, b), RefMoments(x, y, w, all, x0, y0)));
-        CHECK(SameSet(qf::SegmentMoments(p, 0, cut / 2, cut, n, x0, y0),
+        const size_t Cut = n / 2;
+        std::vector<size_t> All(n);
+        for (size_t i = 0; i < n; ++i) All[i] = i;
+        const qf::Centred a = qf::SegmentMoments(p, 0, Cut, 0, 0, x0, y0);
+        const qf::Centred b = qf::SegmentMoments(p, Cut, n, 0, 0, x0, y0);
+        CHECK(SameSet(qf::Merge(a, b), RefMoments(x, y, w, All, x0, y0)));
+        CHECK(SameSet(qf::SegmentMoments(p, 0, Cut / 2, Cut, n, x0, y0),
                       [&] {
                         std::vector<size_t> v;
-                        for (size_t i = 0; i < cut / 2; ++i) v.push_back(i);
-                        for (size_t i = cut; i < n; ++i) v.push_back(i);
+                        for (size_t i = 0; i < Cut / 2; ++i) v.push_back(i);
+                        for (size_t i = Cut; i < n; ++i) v.push_back(i);
                         return RefMoments(x, y, w, v, x0, y0);
                       }()));
         // Adding a single point to a set.
-        const size_t last = n - 1;
+        const size_t Last = n - 1;
         std::vector<size_t> v;
-        for (size_t i = 0; i < last; ++i) v.push_back(i);
-        v.push_back(last);
-        const qf::Centred one = qf::SinglePoint(float(x[last] - x0), float(y[last] - y0), float(w[last]));
-        CHECK(SameSet(qf::Merge(qf::SegmentMoments(p, 0, last, 0, 0, x0, y0), one), RefMoments(x, y, w, v, x0, y0)));
+        for (size_t i = 0; i < Last; ++i) v.push_back(i);
+        v.push_back(Last);
+        const qf::Centred One = qf::SinglePoint(float(x[Last] - x0), float(y[Last] - y0), float(w[Last]));
+        CHECK(SameSet(qf::Merge(qf::SegmentMoments(p, 0, Last, 0, 0, x0, y0), One), RefMoments(x, y, w, v, x0, y0)));
       }
 
       // The windowed error against a direct evaluation of every window.
       const size_t k = std::min<size_t>(20, n / 12);
       if (k >= 1 && n > 2 * k + 1) {
-        std::vector<float> err(n);
-        qf::WindowErrors(p, n, k, err.data());
-        double worst = 0;
+        std::vector<float> Err(n);
+        qf::WindowErrors(p, n, k, Err.data());
+        double Worst = 0;
         for (size_t i = 0; i < n; ++i) {
-          std::vector<size_t> idx;
-          for (size_t j = 0; j <= 2 * k; ++j) idx.push_back((i + n - k + j) % n);
-          const double ref = RefLineError(RefMoments(x, y, w, idx, x[idx[0]], y[idx[0]]));
-          worst = std::max(worst, std::fabs(err[i] - ref) / (1.0 + ref));
+          std::vector<size_t> Idx;
+          for (size_t j = 0; j <= 2 * k; ++j) Idx.push_back((i + n - k + j) % n);
+          const double Ref = RefLineError(RefMoments(x, y, w, Idx, x[Idx[0]], y[Idx[0]]));
+          Worst = std::max(Worst, std::fabs(Err[i] - Ref) / (1.0 + Ref));
         }
-        CHECK(worst < 2e-3);
-        if (worst >= 2e-3) std::printf("  window error: base %d n %zu worst relative difference %g\n", base, n, worst);
+        CHECK(Worst < 2e-3);
+        if (Worst >= 2e-3) std::printf("  window error: base %d n %zu worst relative difference %g\n", Base, n, Worst);
       }
     }
   }
 
   // Unpacking equals the accessors.
   for (const size_t n : {1u, 3u, 4u, 7u, 100u}) {
-    std::vector<av::RawLineFitPoint> raw(n);
-    for (auto &r : raw) r.xy2 = uint32_t(rng()) & 0x0FFFFFFFu, r.w_blob = uint32_t(rng());
+    std::vector<av::RawLineFitPoint> Raw(n);
+    for (auto &r : Raw) r.xy2 = uint32_t(Rng()) & 0x0FFFFFFFu, r.WBlob = uint32_t(Rng());
     std::vector<int32_t> ux(n), uy(n), uw(n);
-    qf::Unpack(raw.data(), n, ux.data(), uy.data(), uw.data());
-    for (size_t i = 0; i < n; ++i) CHECK(ux[i] == raw[i].x2() && uy[i] == raw[i].y2() && uw[i] == raw[i].W());
+    qf::Unpack(Raw.data(), n, ux.data(), uy.data(), uw.data());
+    for (size_t i = 0; i < n; ++i) CHECK(ux[i] == Raw[i].X2() && uy[i] == Raw[i].Y2() && uw[i] == Raw[i].W());
   }
 
   // The batch line fit equals the single fit, and finds the line of a straight run of points.
-  std::vector<float> W(37), N(37), sxx(37), sxy(37), syy(37), e(37), m(37), nx(37), ny(37);
+  std::vector<float> W(37), N(37), Sxx(37), Sxy(37), Syy(37), e(37), m(37), nx(37), ny(37);
   for (size_t i = 0; i < 37; ++i) {
     W[i] = 100.0f + float(i);
     N[i] = 10.0f + float(i);
-    sxx[i] = 1e4f * float(1 + i % 5);
-    sxy[i] = 300.0f * float(int(i % 7) - 3);
-    syy[i] = 20.0f + float(i);
+    Sxx[i] = 1e4f * float(1 + i % 5);
+    Sxy[i] = 300.0f * float(int(i % 7) - 3);
+    Syy[i] = 20.0f + float(i);
   }
-  qf::FitLines(W.data(), N.data(), sxx.data(), sxy.data(), syy.data(), 37, e.data(), m.data(), nx.data(), ny.data());
+  qf::FitLines(W.data(), N.data(), Sxx.data(), Sxy.data(), Syy.data(), 37, e.data(), m.data(), nx.data(), ny.data());
   for (size_t i = 0; i < 37; ++i) {
     qf::Centred c;
-    c.W = W[i], c.N = N[i], c.sxx = sxx[i], c.sxy = sxy[i], c.syy = syy[i];
+    c.W = W[i], c.N = N[i], c.sxx = Sxx[i], c.sxy = Sxy[i], c.syy = Syy[i];
     const qf::LineFit f = qf::FitLine(c);
-    CHECK(f.err == e[i] && f.mse == m[i] && f.nx == nx[i] && f.ny == ny[i]);
+    CHECK(f.Err == e[i] && f.Mse == m[i] && f.nx == nx[i] && f.ny == ny[i]);
     CHECK(std::fabs(std::hypot(f.nx, f.ny) - 1.0) < 1e-5);
   }
   {
     std::vector<int32_t> x, y, w;
     for (int i = 0; i < 60; ++i) x.push_back(16000 + 2 * i), y.push_back(16000 + i), w.push_back(500);
-    const size_t run = x.size();
-    x.resize(run + 8), y.resize(run + 8), w.resize(run + 8);
+    const size_t Run = x.size();
+    x.resize(Run + 8), y.resize(Run + 8), w.resize(Run + 8);
     const qf::Points p{x.data(), y.data(), w.data()};
-    const qf::LineFit f = qf::FitLine(qf::RangeMoments(p, run, 0, run - 1, x[0], y[0]));
-    CHECK(f.mse < 1e-3f);
+    const qf::LineFit f = qf::FitLine(qf::RangeMoments(p, Run, 0, Run - 1, x[0], y[0]));
+    CHECK(f.Mse < 1e-3f);
     CHECK(std::fabs(f.nx * 2 + f.ny) < 1e-3);
   }
 }
 
 // ---------------------------------------------------------------- options registry
 
-void SetEnv(const char *name, const char *value) {
+void SetEnv(const char *pName, const char *pValue) {
 #ifdef _WIN32
-  _putenv_s(name, value != nullptr ? value : "");
+  _putenv_s(pName, pValue != nullptr ? pValue : "");
 #else
-  if (value != nullptr) setenv(name, value, 1); else unsetenv(name);
+  if (pValue != nullptr) setenv(pName, pValue, 1); else unsetenv(pName);
 #endif
 }
 
 void TestOptions() {
-  std::set<std::string> names;
-  int environment = 0, internal = 0;
+  std::set<std::string> Names;
+  int Environment = 0, Internal = 0;
   for (const av::OptionDescriptor &d : av::OptionTable()) {
-    CHECK(names.insert(d.name).second);
-    CHECK(d.doc != nullptr && d.doc[0] != '\0');
-    CHECK(d.default_text != nullptr && d.default_text[0] != '\0');
-    CHECK(d.config != nullptr);
-    if (d.precedence == av::OptionPrecedence::kWins) CHECK(d.config[0] != '\0');
-    if (d.category == av::OptionCategory::kEnvironment) {
-      ++environment;
-      CHECK(std::strncmp(d.name, "APRILTAG_VK_", 12) == 0);
-    } else if (d.category == av::OptionCategory::kInternal) {
-      ++internal;
-      for (const char *p = d.name; *p != '\0'; ++p) CHECK((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_');
+    CHECK(Names.insert(d.pName).second);
+    CHECK(d.pDoc != nullptr && d.pDoc[0] != '\0');
+    CHECK(d.pDefaultText != nullptr && d.pDefaultText[0] != '\0');
+    CHECK(d.pConfig != nullptr);
+    if (d.Precedence == av::OptionPrecedence::kWins) CHECK(d.pConfig[0] != '\0');
+    if (d.Category == av::OptionCategory::kEnvironment) {
+      ++Environment;
+      CHECK(std::strncmp(d.pName, "APRILTAG_VK_", 12) == 0);
+    } else if (d.Category == av::OptionCategory::kInternal) {
+      ++Internal;
+      for (const char *p = d.pName; *p != '\0'; ++p) CHECK((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_');
     }
   }
-  CHECK(environment == 7);
-  CHECK(internal == 32);
+  CHECK(Environment == 7);
+  CHECK(Internal == 32);
 
   // An environment variable is read, an override wins over it and null removes the override.
   SetEnv("APRILTAG_VK_DEVICE", "1");
@@ -1433,240 +1433,240 @@ void TestOptions() {
   av::Options::Override("quadfit", "peaks");
   av::Options::Override("uf_verify", "0");
   av::Options::Override("adaptive_floor", "1.5");
-  const av::Options env = av::Options::Current();
-  CHECK(env.ULong("merge_band").value_or(0) == 12);
-  CHECK(env.WxH("wg2d").value() == std::make_pair(32u, 8u));
-  CHECK(env.Choice("quadfit", {"dp", "peaks"}) == 1);
-  CHECK(!env.Flag("uf_verify"));
-  CHECK(env.Has("uf_verify"));
-  CHECK_NEAR(env.Float("adaptive_floor", 2.0), 1.5, 1e-12);
-  CHECK_NEAR(env.Float("keepalive_ms", 0.05), 0.05, 1e-12);
-  bool threw = false;
+  const av::Options Env = av::Options::Current();
+  CHECK(Env.ULong("merge_band").value_or(0) == 12);
+  CHECK(Env.WxH("wg2d").value() == std::make_pair(32u, 8u));
+  CHECK(Env.Choice("quadfit", {"dp", "peaks"}) == 1);
+  CHECK(!Env.Flag("uf_verify"));
+  CHECK(Env.Has("uf_verify"));
+  CHECK_NEAR(Env.Float("adaptive_floor", 2.0), 1.5, 1e-12);
+  CHECK_NEAR(Env.Float("keepalive_ms", 0.05), 0.05, 1e-12);
+  bool Threw = false;
   try {
-    env.StrictInt("max_invocations");
+    Env.StrictInt("max_invocations");
   } catch (const std::runtime_error &) {
-    threw = true;
+    Threw = true;
   }
-  CHECK(threw);
+  CHECK(Threw);
   for (const char *n : {"merge_band", "wg2d", "max_invocations", "quadfit", "uf_verify", "adaptive_floor"}) {
     av::Options::Override(n, nullptr);
     CHECK(!av::Options::Current().Has(n));
   }
 
   // Unknown names throw.
-  threw = false;
+  Threw = false;
   try {
-    env.Has("no_such_setting");
+    Env.Has("no_such_setting");
   } catch (const std::logic_error &) {
-    threw = true;
+    Threw = true;
   }
-  CHECK(threw);
-  threw = false;
+  CHECK(Threw);
+  Threw = false;
   try {
     av::Options::Override("no_such_setting", "1");
   } catch (const std::logic_error &) {
-    threw = true;
+    Threw = true;
   }
-  CHECK(threw);
+  CHECK(Threw);
 
   // Variables with the library's prefix that it does not read are reported.
-  const std::string unknown = std::string("APRILTAG_VK_") + "NO_SUCH_SWITCH";
-  SetEnv(unknown.c_str(), "1");
+  const std::string Unknown = std::string("APRILTAG_VK_") + "NO_SUCH_SWITCH";
+  SetEnv(Unknown.c_str(), "1");
   SetEnv("APRILTAG_VK_DEVICE", "0");
-  const std::vector<std::string> ignored = av::IgnoredEnvironmentVariables();
-  CHECK(std::count(ignored.begin(), ignored.end(), unknown) == 1);
-  CHECK(std::count(ignored.begin(), ignored.end(), std::string("APRILTAG_VK_DEVICE")) == 0);
-  SetEnv(unknown.c_str(), nullptr);
+  const std::vector<std::string> Ignored = av::IgnoredEnvironmentVariables();
+  CHECK(std::count(Ignored.begin(), Ignored.end(), Unknown) == 1);
+  CHECK(std::count(Ignored.begin(), Ignored.end(), std::string("APRILTAG_VK_DEVICE")) == 0);
+  SetEnv(Unknown.c_str(), nullptr);
   SetEnv("APRILTAG_VK_DEVICE", nullptr);
 }
 
 // ---------------------------------------------------------------- decode steps on one quad
 
 struct Detector {
-  av::TagDecoderConfig cfg;
+  av::TagDecoderConfig Config;
   explicit Detector(const av::Family *f) {
-    cfg.families = {f};
-    cfg.refine_edges = true;
+    Config.pFamilies = {f};
+    Config.RefineQuadEdges = true;
   }
 };
 
 // A tag drawn on a white canvas, kCell pixels per cell. The family image has a one-cell quiet ring
-// that is white by default; `ring_grey` replaces it, and `flips` inverts the listed payload cells.
+// that is white by default; `RingGrey` replaces it, and `Flips` inverts the listed payload cells.
 class TagScene {
  public:
   static constexpr int kCell = 8, kSize = 160, kOrigin = 40;
 
-  TagScene(const av::Family *f, int id, int ring_grey = 255, const std::vector<int> &flips = {})
-      : f_(f), pix_(size_t(kSize) * kSize, 255) {
-    const int tw = f->total_width, start = (tw - int(f->width_at_border)) / 2;
-    std::vector<uint8_t> cells = RenderTag(f, id);
+  TagScene(const av::Family *f, int Id, int RingGrey = 255, const std::vector<int> &Flips = {})
+      : m_F(f), m_Pix(size_t(kSize) * kSize, 255) {
+    const int tw = f->TotalWidth, Start = (tw - int(f->WidthAtBorder)) / 2;
+    std::vector<uint8_t> Cells = RenderTag(f, Id);
     for (int y = 0; y < tw; ++y) {
       for (int x = 0; x < tw; ++x) {
-        if (x == 0 || y == 0 || x == tw - 1 || y == tw - 1) cells[size_t(y) * tw + x] = uint8_t(ring_grey);
+        if (x == 0 || y == 0 || x == tw - 1 || y == tw - 1) Cells[size_t(y) * tw + x] = uint8_t(RingGrey);
       }
     }
-    for (int k : flips) {
-      uint8_t &c = cells[size_t(f->bit_y[k] + start) * tw + f->bit_x[k] + start];
+    for (int k : Flips) {
+      uint8_t &c = Cells[size_t(f->pBitY[k] + Start) * tw + f->pBitX[k] + Start];
       c = c ? 0 : 255;
     }
     for (int y = 0; y < tw * kCell; ++y) {
-      for (int x = 0; x < tw * kCell; ++x) pix_[size_t(kOrigin + y) * kSize + kOrigin + x] = cells[size_t(y / kCell) * tw + x / kCell];
+      for (int x = 0; x < tw * kCell; ++x) m_Pix[size_t(kOrigin + y) * kSize + kOrigin + x] = Cells[size_t(y / kCell) * tw + x / kCell];
     }
-    im_.reset(new av::Image{pix_.data(), kSize, kSize, kSize});
+    m_pImage.reset(new av::Image{m_Pix.data(), kSize, kSize, kSize});
   }
 
-  const av::Image *image() { return im_.get(); }
+  const av::Image *GetImage() { return m_pImage.get(); }
   void Fill(int x0, int y0, int x1, int y1, uint8_t v) {
-    for (int y = y0; y < y1; ++y) std::fill_n(pix_.begin() + size_t(y) * kSize + x0, x1 - x0, v);
+    for (int y = y0; y < y1; ++y) std::fill_n(m_Pix.begin() + size_t(y) * kSize + x0, x1 - x0, v);
   }
   // The corners of the square spanning cells [first, last) on both axes.
-  static void Square(int first, int last, double corners[4][2]) {
-    const double lo = kOrigin + first * kCell, hi = kOrigin + last * kCell;
+  static void Square(int First, int Last, double Corners[4][2]) {
+    const double lo = kOrigin + First * kCell, hi = kOrigin + Last * kCell;
     const double c[4][2] = {{lo, lo}, {hi, lo}, {hi, hi}, {lo, hi}};
-    std::memcpy(corners, c, sizeof(c));
+    std::memcpy(Corners, c, sizeof(c));
   }
   // The black border square: all but the quiet ring.
-  void Border(double corners[4][2]) const {
-    const int start = (f_->total_width - int(f_->width_at_border)) / 2;
-    Square(start, f_->total_width - start, corners);
+  void Border(double Corners[4][2]) const {
+    const int Start = (m_F->TotalWidth - int(m_F->WidthAtBorder)) / 2;
+    Square(Start, m_F->TotalWidth - Start, Corners);
   }
 
  private:
-  const av::Family *f_;
-  std::vector<uint8_t> pix_;
-  std::unique_ptr<av::Image> im_;
+  const av::Family *m_F;
+  std::vector<uint8_t> m_Pix;
+  std::unique_ptr<av::Image> m_pImage;
 };
 
 // Payload cells that touch cell `a`, nearest first.
 std::vector<int> Neighbours(const av::Family *f, int a) {
-  std::vector<int> out;
-  for (int b = 0; b < int(f->nbits); ++b) {
-    if (Adjacent(f, a, b)) out.push_back(b);
+  std::vector<int> Out;
+  for (int b = 0; b < int(f->NumBits); ++b) {
+    if (Adjacent(f, a, b)) Out.push_back(b);
   }
-  return out;
+  return Out;
 }
 
 void TestPreRefineChecks() {
-  Family fam("tag36h11");
-  Detector det(fam.f);
+  Family Fam("tag36h11");
+  Detector Det(Fam.f);
   const av::DecodeSwitches on;
 
-  TagScene tag(fam.f, 7);
-  double border[4][2];
-  tag.Border(border);
-  CHECK(!tst::PreRefineRejects(det.cfg, 1, tag.image(), border, false, on));
+  TagScene Tag(Fam.f, 7);
+  double Border[4][2];
+  Tag.Border(Border);
+  CHECK(!tst::PreRefineRejects(Det.Config, 1, Tag.GetImage(), Border, false, on));
 
   // A solid black square has the border of a tag but fewer white payload cells than any code.
-  std::vector<uint8_t> black(size_t(TagScene::kSize) * TagScene::kSize, 255);
-  for (int y = 48; y < 112; ++y) std::fill_n(black.begin() + y * TagScene::kSize + 48, 64, uint8_t{0});
-  av::Image black_im = {black.data(), TagScene::kSize, TagScene::kSize, TagScene::kSize};
-  const double square[4][2] = {{48, 48}, {112, 48}, {112, 112}, {48, 112}};
-  CHECK(tst::PreRefineRejects(det.cfg, 1, &black_im, square, false, on));
+  std::vector<uint8_t> Black(size_t(TagScene::kSize) * TagScene::kSize, 255);
+  for (int y = 48; y < 112; ++y) std::fill_n(Black.begin() + y * TagScene::kSize + 48, 64, uint8_t{0});
+  av::Image BlackImage = {Black.data(), TagScene::kSize, TagScene::kSize, TagScene::kSize};
+  const double Square[4][2] = {{48, 48}, {112, 48}, {112, 112}, {48, 112}};
+  CHECK(tst::PreRefineRejects(Det.Config, 1, &BlackImage, Square, false, on));
 
   // Quads over uniform noise: almost all fail the border or the payload check.
-  std::mt19937 rng(7);
-  std::vector<uint8_t> noise(size_t(TagScene::kSize) * TagScene::kSize);
-  for (uint8_t &v : noise) v = uint8_t(rng() & 255);
-  av::Image noise_im = {noise.data(), TagScene::kSize, TagScene::kSize, TagScene::kSize};
-  int rejected = 0;
+  std::mt19937 Rng(7);
+  std::vector<uint8_t> Noise(size_t(TagScene::kSize) * TagScene::kSize);
+  for (uint8_t &v : Noise) v = uint8_t(Rng() & 255);
+  av::Image NoiseImage = {Noise.data(), TagScene::kSize, TagScene::kSize, TagScene::kSize};
+  int Rejected = 0;
   for (int i = 0; i < 40; ++i) {
     const double x = 20 + (i % 8) * 8.0, y = 20 + (i / 8) * 8.0;
-    const double quad[4][2] = {{x, y}, {x + 70, y}, {x + 70, y + 70}, {x, y + 70}};
-    rejected += tst::PreRefineRejects(det.cfg, 1, &noise_im, quad, false, on);
+    const double CornerPoints[4][2] = {{x, y}, {x + 70, y}, {x + 70, y + 70}, {x, y + 70}};
+    Rejected += tst::PreRefineRejects(Det.Config, 1, &NoiseImage, CornerPoints, false, on);
   }
-  std::printf("  noise quads rejected before refining: %d of 40\n", rejected);
-  CHECK(rejected >= 20);
+  std::printf("  noise quads rejected before refining: %d of 40\n", Rejected);
+  CHECK(Rejected >= 20);
 
   // A grey ring around the tag makes its outline one cell too big; the grey margin retry covers it.
-  TagScene grey(fam.f, 7, 128);
-  double outline[4][2];
-  TagScene::Square(0, fam.f->total_width, outline);
-  CHECK(!tst::PreRefineRejects(det.cfg, 1, grey.image(), outline, false, on));
+  TagScene Grey(Fam.f, 7, 128);
+  double Outline[4][2];
+  TagScene::Square(0, Fam.f->TotalWidth, Outline);
+  CHECK(!tst::PreRefineRejects(Det.Config, 1, Grey.GetImage(), Outline, false, on));
 }
 
 void TestRecoverySteps() {
-  Family fam("tag36h11");
-  Detector det(fam.f);
+  Family Fam("tag36h11");
+  Detector Det(Fam.f);
   const av::DecodeSwitches on;
-  const int id = 7;
+  const int Id = 7;
 
   // A decodable tag runs to the end and finds itself.
-  TagScene tag(fam.f, id);
-  double border[4][2];
-  tag.Border(border);
-  tst::StepResult r = tst::RunCandidateSteps(det.cfg, 1, tag.image(), border, false, on);
-  CHECK(r.outcome == 3 && r.count == 1 && r.id == id && r.hamming == 0);
+  TagScene Tag(Fam.f, Id);
+  double Border[4][2];
+  Tag.Border(Border);
+  tst::StepResult r = tst::RunCandidateSteps(Det.Config, 1, Tag.GetImage(), Border, false, on);
+  CHECK(r.Outcome == 3 && r.Count == 1 && r.Id == Id && r.Hamming == 0);
 
   // Grey quiet ring: the quad is the ring's outline; only the inner retry decodes it.
-  TagScene grey(fam.f, id, 128);
-  double outline[4][2];
-  TagScene::Square(0, fam.f->total_width, outline);
-  r = tst::RunCandidateSteps(det.cfg, 1, grey.image(), outline, false, on);
-  CHECK(r.count == 1 && r.id == id);
+  TagScene Grey(Fam.f, Id, 128);
+  double Outline[4][2];
+  TagScene::Square(0, Fam.f->TotalWidth, Outline);
+  r = tst::RunCandidateSteps(Det.Config, 1, Grey.GetImage(), Outline, false, on);
+  CHECK(r.Count == 1 && r.Id == Id);
 
   // Three touching payload cells wrong: only the third-bit match recovers the tag.
-  std::vector<int> flips;
-  for (int a = 0; a < int(fam.f->nbits) && flips.empty(); ++a) {
-    const std::vector<int> n = Neighbours(fam.f, a);
-    if (n.size() >= 2) flips = {a, n[0], n[1]};
+  std::vector<int> Flips;
+  for (int a = 0; a < int(Fam.f->NumBits) && Flips.empty(); ++a) {
+    const std::vector<int> n = Neighbours(Fam.f, a);
+    if (n.size() >= 2) Flips = {a, n[0], n[1]};
   }
-  TagScene damaged(fam.f, id, 255, flips);
-  damaged.Border(border);
-  r = tst::RunCandidateSteps(det.cfg, 1, damaged.image(), border, false, on);
-  std::printf("  three touching bits wrong: count %d id %d hamming %d\n", r.count, r.id, r.hamming);
-  CHECK(r.count == 1 && r.id == id && r.hamming == 3);
+  TagScene Damaged(Fam.f, Id, 255, Flips);
+  Damaged.Border(Border);
+  r = tst::RunCandidateSteps(Det.Config, 1, Damaged.GetImage(), Border, false, on);
+  std::printf("  three touching bits wrong: count %d id %d hamming %d\n", r.Count, r.Id, r.Hamming);
+  CHECK(r.Count == 1 && r.Id == Id && r.Hamming == 3);
 
   // A dark line one cell above the tag puts the top side out; the side-one-out step moves it back.
-  TagScene lined(fam.f, id);
-  lined.Fill(48, 41, 112, 43, 0);
-  const double out[4][2] = {{48, 41}, {112, 41}, {112, 112}, {48, 112}};
-  r = tst::RunCandidateSteps(det.cfg, 1, lined.image(), out, false, on);
-  CHECK(r.count == 1 && r.id == id && r.hamming == 0);
-  CHECK_NEAR(r.corners[2][1], 48.0, 0.5);
+  TagScene Lined(Fam.f, Id);
+  Lined.Fill(48, 41, 112, 43, 0);
+  const double Out[4][2] = {{48, 41}, {112, 41}, {112, 112}, {48, 112}};
+  r = tst::RunCandidateSteps(Det.Config, 1, Lined.GetImage(), Out, false, on);
+  CHECK(r.Count == 1 && r.Id == Id && r.Hamming == 0);
+  CHECK_NEAR(r.Corners[2][1], 48.0, 0.5);
 
   // Three scattered wrong cells are not recovered.
-  TagScene scattered(fam.f, id, 255, {0, 17, 33});
-  scattered.Border(border);
-  r = tst::RunCandidateSteps(det.cfg, 1, scattered.image(), border, false, on);
-  CHECK(r.count == 0);
+  TagScene Scattered(Fam.f, Id, 255, {0, 17, 33});
+  Scattered.Border(Border);
+  r = tst::RunCandidateSteps(Det.Config, 1, Scattered.GetImage(), Border, false, on);
+  CHECK(r.Count == 0);
 }
 
 void TestFamilyLimits() {
-  Family fam("tag16h5");
-  Detector det(fam.f);
+  Family Fam("tag16h5");
+  Detector Det(Fam.f);
   const av::DecodeSwitches on;
-  TagScene one_wrong(fam.f, 3, 255, {5});
-  double border[4][2];
-  one_wrong.Border(border);
+  TagScene OneWrong(Fam.f, 3, 255, {5});
+  double Border[4][2];
+  OneWrong.Border(Border);
   // One corrected bit is more than tag16h5's codes can bear.
-  tst::StepResult r = tst::RunCandidateSteps(det.cfg, 1, one_wrong.image(), border, false, on);
-  CHECK(r.count == 0);
-  TagScene exact(fam.f, 3);
-  exact.Border(border);
-  r = tst::RunCandidateSteps(det.cfg, 1, exact.image(), border, false, on);
-  CHECK(r.count == 1 && r.id == 3 && r.hamming == 0);
+  tst::StepResult r = tst::RunCandidateSteps(Det.Config, 1, OneWrong.GetImage(), Border, false, on);
+  CHECK(r.Count == 0);
+  TagScene Exact(Fam.f, 3);
+  Exact.Border(Border);
+  r = tst::RunCandidateSteps(Det.Config, 1, Exact.GetImage(), Border, false, on);
+  CHECK(r.Count == 1 && r.Id == 3 && r.Hamming == 0);
 }
 
 // An image with row padding gives the same steps and corners as the packed one.
 void TestStridedImage() {
-  Family fam("tag36h11");
-  Detector det(fam.f);
+  Family Fam("tag36h11");
+  Detector Det(Fam.f);
   const av::DecodeSwitches on;
-  TagScene tag(fam.f, 7);
-  double border[4][2];
-  tag.Border(border);
-  const av::Image *packed = tag.image();
-  const int stride = packed->width + 40;
-  std::vector<uint8_t> padded(size_t(stride) * packed->height, 77);
-  for (int y = 0; y < packed->height; ++y) {
-    std::memcpy(padded.data() + size_t(y) * stride, packed->data + size_t(y) * packed->stride, size_t(packed->width));
+  TagScene Tag(Fam.f, 7);
+  double Border[4][2];
+  Tag.Border(Border);
+  const av::Image *pPacked = Tag.GetImage();
+  const int Stride = pPacked->Width + 40;
+  std::vector<uint8_t> Padded(size_t(Stride) * pPacked->Height, 77);
+  for (int y = 0; y < pPacked->Height; ++y) {
+    std::memcpy(Padded.data() + size_t(y) * Stride, pPacked->pData + size_t(y) * pPacked->Stride, size_t(pPacked->Width));
   }
-  const av::Image strided = {padded.data(), packed->width, packed->height, stride};
-  const tst::StepResult a = tst::RunCandidateSteps(det.cfg, 1, packed, border, false, on);
-  const tst::StepResult b = tst::RunCandidateSteps(det.cfg, 1, &strided, border, false, on);
-  CHECK(a.count == 1 && a.id == 7);
-  CHECK(a.count == b.count && a.id == b.id && a.hamming == b.hamming);
-  CHECK(std::memcmp(a.corners, b.corners, sizeof(a.corners)) == 0);
+  const av::Image Strided = {Padded.data(), pPacked->Width, pPacked->Height, Stride};
+  const tst::StepResult a = tst::RunCandidateSteps(Det.Config, 1, pPacked, Border, false, on);
+  const tst::StepResult b = tst::RunCandidateSteps(Det.Config, 1, &Strided, Border, false, on);
+  CHECK(a.Count == 1 && a.Id == 7);
+  CHECK(a.Count == b.Count && a.Id == b.Id && a.Hamming == b.Hamming);
+  CHECK(std::memcmp(a.Corners, b.Corners, sizeof(a.Corners)) == 0);
 }
 
 void TestSteps() {
@@ -1677,71 +1677,71 @@ void TestSteps() {
 }
 
 void TestPool() {
-  av::WorkerPool pool(4);
-  std::atomic<int> sum{0};
-  pool.ParallelFor(100, [&](size_t i, unsigned) { sum += static_cast<int>(i); });
-  CHECK(sum == 4950);
+  av::WorkerPool Pool(4);
+  std::atomic<int> Sum{0};
+  Pool.ParallelFor(100, [&](size_t i, unsigned) { Sum += static_cast<int>(i); });
+  CHECK(Sum == 4950);
 
-  bool threw = false;
+  bool Threw = false;
   try {
-    pool.ParallelFor(8, [&](size_t, unsigned) { pool.ParallelFor(2, [](size_t, unsigned) {}); });
+    Pool.ParallelFor(8, [&](size_t, unsigned) { Pool.ParallelFor(2, [](size_t, unsigned) {}); });
   } catch (const std::logic_error &) {
-    threw = true;
+    Threw = true;
   }
-  CHECK(threw);
-  pool.ParallelFor(8, [&](size_t, unsigned) {});
+  CHECK(Threw);
+  Pool.ParallelFor(8, [&](size_t, unsigned) {});
 
   // Batches smaller than the pool: every item runs once, whichever workers wake.
-  bool complete = true;
+  bool Complete = true;
   for (size_t r = 0; r < 20000; ++r) {
-    const size_t items = 2 + r % 3;
-    std::atomic<size_t> seen{0};
-    pool.ParallelFor(items, [&](size_t i, unsigned) { seen += i + 1; });
-    complete = complete && seen == items * (items + 1) / 2;
+    const size_t Items = 2 + r % 3;
+    std::atomic<size_t> Seen{0};
+    Pool.ParallelFor(Items, [&](size_t i, unsigned) { Seen += i + 1; });
+    Complete = Complete && Seen == Items * (Items + 1) / 2;
   }
-  CHECK(complete);
+  CHECK(Complete);
 
   // Two threads on one pool take turns and both finish.
-  std::atomic<int> total{0};
-  const auto work = [&] {
-    for (int r = 0; r < 200; ++r) pool.ParallelFor(16, [&](size_t, unsigned) { ++total; });
+  std::atomic<int> Total{0};
+  const auto Work = [&] {
+    for (int r = 0; r < 200; ++r) Pool.ParallelFor(16, [&](size_t, unsigned) { ++Total; });
   };
-  std::thread a(work), b(work);
+  std::thread a(Work), b(Work);
   a.join();
   b.join();
-  CHECK(total == 2 * 200 * 16);
+  CHECK(Total == 2 * 200 * 16);
 }
 
 av::vk::DeviceCaps DiscreteCaps() {
   av::vk::DeviceCaps c;
-  c.name = "discrete";
-  c.type = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
-  c.max_workgroup_invocations = 1024;
-  c.max_shared_memory_bytes = 32768;
-  c.has_8bit_storage = c.has_int64_atomics = c.has_conditional_rendering = c.has_device_coherent_memory = true;
-  c.has_integer_dot_product = c.has_subgroup_ballot = c.has_subgroup_arithmetic = c.has_subgroup_shuffle = true;
-  c.has_host_cached = true;
-  c.subgroup_size = 64;
-  c.wg1d = 256;
-  c.wg2d_x = c.wg2d_y = 16;
-  c.scan_wg = 1024;
+  c.Name = "discrete";
+  c.Type = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+  c.MaxWorkgroupInvocations = 1024;
+  c.MaxSharedMemoryBytes = 32768;
+  c.Has8bitStorage = c.HasInt64Atomics = c.HasConditionalRendering = c.HasDeviceCoherentMemory = true;
+  c.HasIntegerDotProduct = c.HasSubgroupBallot = c.HasSubgroupArithmetic = c.HasSubgroupShuffle = true;
+  c.HasHostCached = true;
+  c.SubgroupSize = 64;
+  c.Wg1d = 256;
+  c.Wg2dX = c.Wg2dY = 16;
+  c.ScanWg = 1024;
   return c;
 }
 
 av::vk::DeviceCaps IntegratedCaps() {
   av::vk::DeviceCaps c = DiscreteCaps();
-  c.name = "integrated";
-  c.type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
-  c.has_conditional_rendering = c.has_device_coherent_memory = false;
-  c.unified_memory = true;
-  c.subgroup_size = 16;
-  c.wg1d = 128;
-  c.wg2d_x = c.wg2d_y = 8;
+  c.Name = "integrated";
+  c.Type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+  c.HasConditionalRendering = c.HasDeviceCoherentMemory = false;
+  c.UnifiedMemory = true;
+  c.SubgroupSize = 16;
+  c.Wg1d = 128;
+  c.Wg2dX = c.Wg2dY = 8;
   return c;
 }
 
-std::string ReadWholeFile(const std::string &path) {
-  std::ifstream in(path, std::ios::binary);
+std::string ReadWholeFile(const std::string &Path) {
+  std::ifstream in(Path, std::ios::binary);
   std::stringstream ss;
   ss << in.rdbuf();
   return ss.str();
@@ -1749,24 +1749,24 @@ std::string ReadWholeFile(const std::string &path) {
 
 // The resolved plan of each device class and variation, compared with tests/plan/<class>.txt
 // (GPU_TRACE_UPDATE=1 rewrites the files).
-void TestPlan(const char *golden_dir) {
+void TestPlan(const char *pGoldenDir) {
   struct Case {
-    const char *name;
-    int decimation;
-    void (*tweak)(av::vk::DeviceCaps &);
-    std::vector<std::pair<const char *, const char *>> settings;
-    bool readback_direct = true;
-    bool cpu_threshold = false;
+    const char *pName;
+    int Decimation;
+    void (*Tweak)(av::vk::DeviceCaps &);
+    std::vector<std::pair<const char *, const char *>> Settings;
+    bool ReadbackDirect = true;
+    bool Thresholder = false;
   };
-  const std::vector<Case> cases = {
+  const std::vector<Case> Cases = {
       {"default_d2", 2, nullptr, {}},
       {"default_d1", 1, nullptr, {}},
       {"default_d4", 4, nullptr, {}},
-      {"no_subgroup", 2, [](av::vk::DeviceCaps &c) { c.has_subgroup_ballot = c.has_subgroup_arithmetic = c.has_subgroup_shuffle = false; }, {}},
-      {"no_int64_atomic", 2, [](av::vk::DeviceCaps &c) { c.has_int64_atomics = false; }, {}},
-      {"no_subgroup_no_int64", 2, [](av::vk::DeviceCaps &c) { c.has_subgroup_ballot = c.has_subgroup_arithmetic = c.has_subgroup_shuffle = c.has_int64_atomics = false; }, {}},
-      {"no_8bit", 2, [](av::vk::DeviceCaps &c) { c.has_8bit_storage = false; }, {}},
-      {"no_conditional_rendering", 2, [](av::vk::DeviceCaps &c) { c.has_conditional_rendering = false; }, {}},
+      {"no_subgroup", 2, [](av::vk::DeviceCaps &c) { c.HasSubgroupBallot = c.HasSubgroupArithmetic = c.HasSubgroupShuffle = false; }, {}},
+      {"no_int64_atomic", 2, [](av::vk::DeviceCaps &c) { c.HasInt64Atomics = false; }, {}},
+      {"no_subgroup_no_int64", 2, [](av::vk::DeviceCaps &c) { c.HasSubgroupBallot = c.HasSubgroupArithmetic = c.HasSubgroupShuffle = c.HasInt64Atomics = false; }, {}},
+      {"no_8bit", 2, [](av::vk::DeviceCaps &c) { c.Has8bitStorage = false; }, {}},
+      {"no_conditional_rendering", 2, [](av::vk::DeviceCaps &c) { c.HasConditionalRendering = false; }, {}},
       {"box_decimate_off", 2, nullptr, {{"box_decimate", "0"}}},
       {"cpu_decimate_off", 2, nullptr, {{"cpu_decimate", "0"}}},
       {"cpu_threshold_on", 2, nullptr, {}, true, true},
@@ -1786,41 +1786,41 @@ void TestPlan(const char *golden_dir) {
       {"sort_counting_off", 2, nullptr, {{"sort_counting", "0"}}},
       {"sort_counting_on", 2, nullptr, {{"sort_counting", "1"}}},
       {"sort_wg_128", 2, nullptr, {{"sort_wg", "128"}, {"sort_split", "512"}}},
-      {"small_shared_memory", 2, [](av::vk::DeviceCaps &c) { c.max_shared_memory_bytes = 16384; }, {}},
+      {"small_shared_memory", 2, [](av::vk::DeviceCaps &c) { c.MaxSharedMemoryBytes = 16384; }, {}},
   };
   for (size_t i = 0; i < av::kNumStages; ++i) {
     const av::StageDesc &d = av::StageInfo(static_cast<av::Stage>(i));
-    CHECK(static_cast<size_t>(d.id) == i);
-    CHECK(!d.bindings.empty());
+    CHECK(static_cast<size_t>(d.Id) == i);
+    CHECK(!d.Bindings.empty());
   }
-  const av::vk::DeviceCaps classes[2] = {DiscreteCaps(), IntegratedCaps()};
-  const char *const names[2] = {"discrete", "integrated"};
+  const av::vk::DeviceCaps Classes[2] = {DiscreteCaps(), IntegratedCaps()};
+  const char *const pNames[2] = {"discrete", "integrated"};
   for (int k = 0; k < 2; ++k) {
-    std::string text;
-    for (const Case &cs : cases) {
-      av::vk::DeviceCaps caps = classes[k];
-      if (cs.tweak != nullptr) cs.tweak(caps);
-      for (const auto &e : cs.settings) av::Options::Override(e.first, e.second);
-      const av::Options env = av::Options::Current();
-      av::DetectorConfig config;
-      config.width = 640;
-      config.height = 480;
-      config.decimation = static_cast<uint32_t>(cs.decimation);
-      config.cpu_threshold = cs.cpu_threshold;
-      av::PipelinePlan plan = av::ResolvePlan(caps, config, env);
-      av::FinalisePlan(plan, caps, env, false, av::BufferOutcome{true, cs.readback_direct, cs.readback_direct, true, true});
-      for (const auto &e : cs.settings) av::Options::Override(e.first, nullptr);
-      text += std::string("# ") + cs.name + "\n" + plan.Describe();
+    std::string Text;
+    for (const Case &cs : Cases) {
+      av::vk::DeviceCaps Caps = Classes[k];
+      if (cs.Tweak != nullptr) cs.Tweak(Caps);
+      for (const auto &e : cs.Settings) av::Options::Override(e.first, e.second);
+      const av::Options Env = av::Options::Current();
+      av::DetectorConfig Config;
+      Config.Width = 640;
+      Config.Height = 480;
+      Config.Decimation = static_cast<uint32_t>(cs.Decimation);
+      Config.CpuThreshold = cs.Thresholder;
+      av::PipelinePlan Plan = av::ResolvePlan(Caps, Config, Env);
+      av::FinalisePlan(Plan, Caps, Env, false, av::BufferOutcome{true, cs.ReadbackDirect, cs.ReadbackDirect, true, true});
+      for (const auto &e : cs.Settings) av::Options::Override(e.first, nullptr);
+      Text += std::string("# ") + cs.pName + "\n" + Plan.Describe();
     }
-    const std::string path = std::string(golden_dir) + "/" + names[k] + ".txt";
+    const std::string Path = std::string(pGoldenDir) + "/" + pNames[k] + ".txt";
     if (std::getenv("GPU_TRACE_UPDATE") != nullptr) {
-      std::ofstream(path, std::ios::binary) << text;
+      std::ofstream(Path, std::ios::binary) << Text;
       continue;
     }
-    const std::string want = ReadWholeFile(path);
-    if (want != text) {
-      std::printf("plan of the %s class differs from %s\n", names[k], path.c_str());
-      std::istringstream a(want), b(text);
+    const std::string Want = ReadWholeFile(Path);
+    if (Want != Text) {
+      std::printf("plan of the %s class differs from %s\n", pNames[k], Path.c_str());
+      std::istringstream a(Want), b(Text);
       std::string la, lb;
       for (int n = 1; std::getline(a, la) && std::getline(b, lb); ++n) {
         if (la != lb) {
@@ -1829,39 +1829,39 @@ void TestPlan(const char *golden_dir) {
         }
       }
     }
-    CHECK(want == text);
+    CHECK(Want == Text);
   }
 }
 
 void TestDecimate() {
-  std::mt19937 rng(7);
-  const uint32_t sizes[][3] = {{96, 48, 2}, {64, 32, 4}, {60, 30, 3}, {200, 100, 2}, {200, 100, 4}, {100, 50, 5},
+  std::mt19937 Rng(7);
+  const uint32_t Sizes[][3] = {{96, 48, 2}, {64, 32, 4}, {60, 30, 3}, {200, 100, 2}, {200, 100, 4}, {100, 50, 5},
                                {46, 22, 2}, {52, 20, 4}, {8, 8, 8}, {640, 480, 2}, {640, 480, 4}, {1280, 720, 2}};
-  for (const auto &s : sizes) {
+  for (const auto &s : Sizes) {
     const uint32_t w = s[0], h = s[1], d = s[2];
-    for (int pattern = 0; pattern < 3; ++pattern) {
-      std::vector<uint8_t> src(size_t(w) * h);
-      for (auto &v : src) v = pattern == 0 ? uint8_t(rng()) : pattern == 1 ? 255 : 0;
+    for (int Pattern = 0; Pattern < 3; ++Pattern) {
+      std::vector<uint8_t> Src(size_t(w) * h);
+      for (auto &v : Src) v = Pattern == 0 ? uint8_t(Rng()) : Pattern == 1 ? 255 : 0;
       const uint32_t dw = w / d, dh = h / d;
-      for (int box = 0; box < 2; ++box) {
-        std::vector<uint8_t> want(size_t(dw) * dh);
+      for (int Box = 0; Box < 2; ++Box) {
+        std::vector<uint8_t> Want(size_t(dw) * dh);
         for (uint32_t y = 0; y < dh; ++y) {
           for (uint32_t x = 0; x < dw; ++x) {
-            uint32_t sum = 0;
+            uint32_t Sum = 0;
             for (uint32_t j = 0; j < d; ++j) {
-              for (uint32_t i = 0; i < d; ++i) sum += src[size_t(y * d + j) * w + x * d + i];
+              for (uint32_t i = 0; i < d; ++i) Sum += Src[size_t(y * d + j) * w + x * d + i];
             }
-            want[size_t(y) * dw + x] = box ? uint8_t((sum + d * d / 2) / (d * d)) : src[size_t(y * d) * w + x * d];
+            Want[size_t(y) * dw + x] = Box ? uint8_t((Sum + d * d / 2) / (d * d)) : Src[size_t(y * d) * w + x * d];
           }
         }
-        std::vector<uint8_t> got(want.size(), 0xAA);
-        av::CpuDecimate(src.data(), w, h, d, box != 0, false, got.data());
-        CHECK(got == want);
-        std::vector<uint32_t> wide(want.size(), 0xAAAAAAAAu);
-        av::CpuDecimate(src.data(), w, h, d, box != 0, true, wide.data());
-        bool same = true;
-        for (size_t i = 0; i < want.size(); ++i) same = same && wide[i] == want[i];
-        CHECK(same);
+        std::vector<uint8_t> Got(Want.size(), 0xAA);
+        av::CpuDecimate(Src.data(), w, h, d, Box != 0, false, Got.data());
+        CHECK(Got == Want);
+        std::vector<uint32_t> Wide(Want.size(), 0xAAAAAAAAu);
+        av::CpuDecimate(Src.data(), w, h, d, Box != 0, true, Wide.data());
+        bool Same = true;
+        for (size_t i = 0; i < Want.size(); ++i) Same = Same && Wide[i] == Want[i];
+        CHECK(Same);
       }
     }
   }
@@ -1869,37 +1869,37 @@ void TestDecimate() {
 
 // CpuThreshold against the shaders' steps written out pixel by pixel.
 void TestThreshold() {
-  std::mt19937 rng(11);
-  av::WorkerPool pool(3);
-  const uint32_t sizes[][3] = {{640, 480, 2}, {642, 474, 2}, {1280, 720, 2}, {132, 70, 2}, {1300, 508, 4}, {40, 24, 2}, {518, 262, 2}};
-  for (const auto &s : sizes) {
+  std::mt19937 Rng(11);
+  av::WorkerPool Pool(3);
+  const uint32_t Sizes[][3] = {{640, 480, 2}, {642, 474, 2}, {1280, 720, 2}, {132, 70, 2}, {1300, 508, 4}, {40, 24, 2}, {518, 262, 2}};
+  for (const auto &s : Sizes) {
     const uint32_t w = s[0], h = s[1], d = s[2], dw = w / d, dh = h / d, bw = (dw + 3) / 4, bh = (dh + 3) / 4;
-    for (int round = 0; round < 12; ++round) {
-      std::vector<uint8_t> src(size_t(w) * h);
+    for (int Round = 0; Round < 12; ++Round) {
+      std::vector<uint8_t> Src(size_t(w) * h);
       for (uint32_t y = 0; y < h; ++y) {
         for (uint32_t x = 0; x < w; ++x) {
-          const int noise = int(rng() % 7), edge = (x / 37 + y / 23) % 5 == 0 ? 90 : 0;
-          src[size_t(y) * w + x] = round % 4 == 0 ? uint8_t(rng()) : round % 4 == 1 ? uint8_t(100 + noise + edge) : round % 4 == 2 ? uint8_t(x > w / 2 ? 40 + edge + noise / 3 : 40) : 77;
+          const int Noise = int(Rng() % 7), Edge = (x / 37 + y / 23) % 5 == 0 ? 90 : 0;
+          Src[size_t(y) * w + x] = Round % 4 == 0 ? uint8_t(Rng()) : Round % 4 == 1 ? uint8_t(100 + Noise + Edge) : Round % 4 == 2 ? uint8_t(x > w / 2 ? 40 + Edge + Noise / 3 : 40) : 77;
         }
       }
-      const uint32_t scale = round % 3 == 0 ? 0 : round % 3 == 1 ? 20 : 35, diff = round % 2 ? 5 : 20;
-      std::vector<uint8_t> dec(size_t(dw) * dh), masks(size_t(dw + 15) / 16 * 4 * dh);
-      av::CpuDecimate(src.data(), w, h, d, true, false, dec.data());
-      std::vector<int> lo(size_t(bw) * bh, 255), hi(size_t(bw) * bh, 0), ranges;
+      const uint32_t Scale = Round % 3 == 0 ? 0 : Round % 3 == 1 ? 20 : 35, Diff = Round % 2 ? 5 : 20;
+      std::vector<uint8_t> Dec(size_t(dw) * dh), Masks(size_t(dw + 15) / 16 * 4 * dh);
+      av::CpuDecimate(Src.data(), w, h, d, true, false, Dec.data());
+      std::vector<int> lo(size_t(bw) * bh, 255), hi(size_t(bw) * bh, 0), Ranges;
       for (uint32_t y = 0; y < bh * 4; ++y) {
         for (uint32_t x = 0; x < bw * 4; ++x) {
-          const int v = dec[size_t(std::min(y, dh - 1)) * dw + std::min(x, dw - 1)];
+          const int v = Dec[size_t(std::min(y, dh - 1)) * dw + std::min(x, dw - 1)];
           const size_t b = size_t(y / 4) * bw + x / 4;
           lo[b] = std::min(lo[b], v);
           hi[b] = std::max(hi[b], v);
         }
       }
-      const uint32_t step = std::max(1u, bw * bh / 2048u);
-      for (size_t b = 0; b < lo.size(); b += step) ranges.push_back(hi[b] - lo[b]);
-      std::sort(ranges.begin(), ranges.end());
-      uint32_t floor = diff;
-      if (scale != 0) floor = std::min(255u, std::max(diff, (uint32_t(ranges[(ranges.size() + 1) / 2 - 1]) * scale + 9) / 10));
-      std::vector<uint32_t> cells;
+      const uint32_t Step = std::max(1u, bw * bh / 2048u);
+      for (size_t b = 0; b < lo.size(); b += Step) Ranges.push_back(hi[b] - lo[b]);
+      std::sort(Ranges.begin(), Ranges.end());
+      uint32_t Floor = Diff;
+      if (Scale != 0) Floor = std::min(255u, std::max(Diff, (uint32_t(Ranges[(Ranges.size() + 1) / 2 - 1]) * Scale + 9) / 10));
+      std::vector<uint32_t> Cells;
       for (uint32_t by = 0; by < bh; ++by) {
         for (uint32_t bx = 0; bx < bw; ++bx) {
           int mn = 255, mx = 0;
@@ -1909,26 +1909,26 @@ void TestThreshold() {
               mx = std::max(mx, hi[size_t(j) * bw + i]);
             }
           }
-          if (uint32_t(mx - mn) < floor) continue;
-          const uint32_t cell = by * ((bw + 15) / 16) + bx / 16;
-          if (cells.empty() || cells.back() != cell) cells.push_back(cell);
+          if (uint32_t(mx - mn) < Floor) continue;
+          const uint32_t CellSize = by * ((bw + 15) / 16) + bx / 16;
+          if (Cells.empty() || Cells.back() != CellSize) Cells.push_back(CellSize);
           for (uint32_t y = by * 4; y < std::min(by * 4 + 4, dh); ++y) {
             for (uint32_t x = bx * 4; x < std::min(bx * 4 + 4, dw); ++x) {
-              masks[size_t(y) * ((dw + 15) / 16 * 4) + bx] |= uint8_t((dec[size_t(y) * dw + x] > mn + (mx - mn) / 2 ? 1 : 16) << (x & 3));
+              Masks[size_t(y) * ((dw + 15) / 16 * 4) + bx] |= uint8_t((Dec[size_t(y) * dw + x] > mn + (mx - mn) / 2 ? 1 : 16) << (x & 3));
             }
           }
         }
       }
-      av::CpuThreshold threshold({w, h, d, true, diff, scale});
-      for (uint32_t bands : {1u, 6u}) {
-        std::vector<uint8_t> got_dec(dec.size(), 0xAA), got_masks(masks.size(), 0xAA);
-        std::vector<uint32_t> list(size_t(bw + 15) / 16 * bh, 0), args(3, 9);
-        threshold.Run(src.data(), {got_dec.data(), got_masks.data(), list.data(), args.data()}, bands > 1 ? &pool : nullptr, bands);
-        CHECK(got_dec == dec);
-        CHECK(got_masks == masks);
-        CHECK(args[0] == cells.size() && args[1] == (cells.empty() ? 0u : 1u) && args[2] == args[1]);
-        list.resize(std::min<size_t>(args[0], list.size()));
-        CHECK(list == cells);
+      av::CpuThreshold Threshold({w, h, d, true, Diff, Scale});
+      for (uint32_t Bands : {1u, 6u}) {
+        std::vector<uint8_t> GotDec(Dec.size(), 0xAA), GotMasks(Masks.size(), 0xAA);
+        std::vector<uint32_t> List(size_t(bw + 15) / 16 * bh, 0), Args(3, 9);
+        Threshold.Run(Src.data(), {GotDec.data(), GotMasks.data(), List.data(), Args.data()}, Bands > 1 ? &Pool : nullptr, Bands);
+        CHECK(GotDec == Dec);
+        CHECK(GotMasks == Masks);
+        CHECK(Args[0] == Cells.size() && Args[1] == (Cells.empty() ? 0u : 1u) && Args[2] == Args[1]);
+        List.resize(std::min<size_t>(Args[0], List.size()));
+        CHECK(List == Cells);
       }
     }
   }
@@ -1936,63 +1936,63 @@ void TestThreshold() {
 
 // The vector kernels of the refinement against their scalar forms.
 void TestKernels() {
-  std::mt19937 rng(20261223);
+  std::mt19937 Rng(20261223);
   constexpr int kW = 64, kH = 48, kStride = 70;
-  std::vector<uint8_t> pixels(size_t(kStride) * kH);
-  const av::Image im{pixels.data(), kW, kH, kStride};
-  for (int round = 0; round < 400; ++round) {
+  std::vector<uint8_t> Pixels(size_t(kStride) * kH);
+  const av::Image Im{Pixels.data(), kW, kH, kStride};
+  for (int Round = 0; Round < 400; ++Round) {
     // Noise, few levels (ties) and steps of black and white.
-    for (size_t i = 0; i < pixels.size(); ++i) {
-      pixels[i] = round % 3 == 0 ? uint8_t(rng()) : round % 3 == 1 ? uint8_t(rng() % 3) : uint8_t(rng() % 5 ? 255 : 0);
+    for (size_t i = 0; i < Pixels.size(); ++i) {
+      Pixels[i] = Round % 3 == 0 ? uint8_t(Rng()) : Round % 3 == 1 ? uint8_t(Rng() % 3) : uint8_t(Rng() % 5 ? 255 : 0);
     }
-    const int n = 1 + int(rng() % 60);
-    const double angle = double(rng() % 6283) / 1000.0, step = 0.01 * double(rng() % 100);
-    const double nx = std::cos(angle), ny = std::sin(angle), x0 = double(rng() % 6400) / 100.0, y0 = double(rng() % 4800) / 100.0;
-    const double u0 = -0.5 * step * n;
-    std::vector<float> line(n);
-    double value = 0;
-    const auto at = [&](int m, double *out) {
-      const double u = u0 + step * m;
-      return av::geom::SampleEdge<double>(&im, x0 + u * nx, y0 + u * ny, out);
+    const int n = 1 + int(Rng() % 60);
+    const double Angle = double(Rng() % 6283) / 1000.0, Step = 0.01 * double(Rng() % 100);
+    const double nx = std::cos(Angle), ny = std::sin(Angle), x0 = double(Rng() % 6400) / 100.0, y0 = double(Rng() % 4800) / 100.0;
+    const double u0 = -0.5 * Step * n;
+    std::vector<float> Line(n);
+    double Value = 0;
+    const auto at = [&](int m, double *pOut) {
+      const double u = u0 + Step * m;
+      return av::geom::SampleEdge<double>(&Im, x0 + u * nx, y0 + u * ny, pOut);
     };
-    const double clear = 0.01;  // ends this close to the image's edge may round either way
-    const auto within = [&](int m, double by) {
-      const double u = u0 + step * m, x = x0 + u * nx, y = y0 + u * ny;
+    const double Clear = 0.01;  // ends this close to the image's edge may round either way
+    const auto Within = [&](int m, double by) {
+      const double u = u0 + Step * m, x = x0 + u * nx, y = y0 + u * ny;
       return x >= 0.5 + by && x < kW - 0.5 - by && y >= 0.5 + by && y < kH - 0.5 - by;
     };
-    const bool ok = av::geom::SampleLine(&im, float(x0), float(y0), float(u0), float(step), float(nx), float(ny), n, line.data());
-    CHECK(!ok || (within(0, -clear) && within(n - 1, -clear)));
-    CHECK(ok || !(within(0, clear) && within(n - 1, clear)));
+    const bool ok = av::geom::SampleLine(&Im, float(x0), float(y0), float(u0), float(Step), float(nx), float(ny), n, Line.data());
+    CHECK(!ok || (Within(0, -Clear) && Within(n - 1, -Clear)));
+    CHECK(ok || !(Within(0, Clear) && Within(n - 1, Clear)));
     if (ok) {
       for (int m = 0; m < n; ++m) {
-        if (at(m, &value)) CHECK(std::fabs(value - double(line[m])) < 0.05);
+        if (at(m, &Value)) CHECK(std::fabs(Value - double(Line[m])) < 0.05);
       }
     }
 #if defined(VKAPRILTAG_LOBE_SIMD)
-    for (int count = 2; count <= av::lobe::kMaxSimdDifferences; ++count) {
-      const bool smooth = rng() % 2 != 0;
-      const int sign = rng() % 2 ? 1 : -1, minimum = smooth ? 12 : 3;
-      const int x = 1 + int(rng() % (kW - 17)), y = 1 + int(rng() % (kH - 26));
-      const auto same = [&](bool a, const av::lobe::Lobe &p, bool b, const av::lobe::Lobe &q) {
-        return a == b && (!a || (p.best == q.best && p.first == q.first && p.last == q.last && p.sum == q.sum && p.moment == q.moment));
+    for (int Count = 2; Count <= av::lobe::kMaxSimdDifferences; ++Count) {
+      const bool Smooth = Rng() % 2 != 0;
+      const int Sign = Rng() % 2 ? 1 : -1, Minimum = Smooth ? 12 : 3;
+      const int x = 1 + int(Rng() % (kW - 17)), y = 1 + int(Rng() % (kH - 26));
+      const auto Same = [&](bool a, const av::lobe::Lobe &p, bool b, const av::lobe::Lobe &q) {
+        return a == b && (!a || (p.Best == q.Best && p.First == q.First && p.Last == q.Last && p.Sum == q.Sum && p.Moment == q.Moment));
       };
-      const uint8_t *p = pixels.data() + y * kStride + x;
+      const uint8_t *p = Pixels.data() + y * kStride + x;
       av::lobe::V16 a, b;
-      av::lobe::RowValues(p, kStride, smooth, &a, &b);
-      av::lobe::Lobe want, got;
-      const auto row = [&](int j) { return smooth ? 2 * p[j] + p[j - kStride] + p[j + kStride] : int(p[j]); };
-      const bool row_want = av::lobe::FindScalar(row, count, sign, minimum, &want);
-      CHECK(same(row_want, want, av::lobe::Find(a, b, count, sign, minimum, &got), got));
-      int16_t columns[8][40] = {};
-      const int rows = count + 1 + int(rng() % 8);
-      av::lobe::ColumnValues(p, kStride, rows, smooth, columns);
+      av::lobe::RowValues(p, kStride, Smooth, &a, &b);
+      av::lobe::Lobe Want, Got;
+      const auto Row = [&](int j) { return Smooth ? 2 * p[j] + p[j - kStride] + p[j + kStride] : int(p[j]); };
+      const bool RowWant = av::lobe::FindScalar(Row, Count, Sign, Minimum, &Want);
+      CHECK(Same(RowWant, Want, av::lobe::Find(a, b, Count, Sign, Minimum, &Got), Got));
+      int16_t Columns[8][40] = {};
+      const int Rows = Count + 1 + int(Rng() % 8);
+      av::lobe::ColumnValues(p, kStride, Rows, Smooth, Columns);
       for (int k = 0; k < 8; ++k) {
-        const int skip = rows - count - 1;
-        const uint8_t *q = p + skip * kStride + k;
-        const auto column = [&](int j) { const uint8_t *c = q + j * kStride; return smooth ? 2 * c[0] + c[-1] + c[1] : int(c[0]); };
-        const bool column_want = av::lobe::FindScalar(column, count, sign, minimum, &want);
-        const bool column_got = av::lobe::Find(av::lobe::Load(columns[k] + skip), av::lobe::Load(columns[k] + skip + 8), count, sign, minimum, &got);
-        CHECK(same(column_want, want, column_got, got));
+        const int Skip = Rows - Count - 1;
+        const uint8_t *q = p + Skip * kStride + k;
+        const auto Column = [&](int j) { const uint8_t *c = q + j * kStride; return Smooth ? 2 * c[0] + c[-1] + c[1] : int(c[0]); };
+        const bool ColumnWant = av::lobe::FindScalar(Column, Count, Sign, Minimum, &Want);
+        const bool ColumnGot = av::lobe::Find(av::lobe::Load(Columns[k] + Skip), av::lobe::Load(Columns[k] + Skip + 8), Count, Sign, Minimum, &Got);
+        CHECK(Same(ColumnWant, Want, ColumnGot, Got));
       }
     }
 #endif
@@ -2001,26 +2001,26 @@ void TestKernels() {
 
 }  // namespace
 
-int main(int argc, char **argv) {
-  const char *which = argc > 1 ? argv[1] : "all";
-  const bool all = !std::strcmp(which, "all");
-  bool ran = false;
-  if (all || !std::strcmp(which, "decode")) TestDecode(), ran = true;
-  if (all || !std::strcmp(which, "geometry")) TestGeometry(), ran = true;
-  if (all || !std::strcmp(which, "geom")) TestGeom(), ran = true;
-  if (all || !std::strcmp(which, "edges")) TestEdges(), ran = true;
-  if (all || !std::strcmp(which, "polish")) TestPolish(), ran = true;
-  if (all || !std::strcmp(which, "quadfit")) TestQuadFit(), ran = true;
-  if (all || !std::strcmp(which, "quadfit32")) TestQuadFitF32(), ran = true;
-  if (all || !std::strcmp(which, "options")) TestOptions(), ran = true;
-  if (all || !std::strcmp(which, "steps")) TestSteps(), ran = true;
-  if (all || !std::strcmp(which, "pool")) TestPool(), ran = true;
-  if (all || !std::strcmp(which, "decimate")) TestDecimate(), ran = true;
-  if (all || !std::strcmp(which, "threshold")) TestThreshold(), ran = true;
-  if (all || !std::strcmp(which, "kernels")) TestKernels(), ran = true;
-  if (!std::strcmp(which, "plan")) TestPlan(argc > 2 ? argv[2] : "tests/plan"), ran = true;
-  if (!ran) {
-    std::printf("unknown test group %s\n", which);
+int main(int Argc, char **pArgv) {
+  const char *pWhich = Argc > 1 ? pArgv[1] : "all";
+  const bool All = !std::strcmp(pWhich, "all");
+  bool Ran = false;
+  if (All || !std::strcmp(pWhich, "decode")) TestDecode(), Ran = true;
+  if (All || !std::strcmp(pWhich, "geometry")) TestGeometry(), Ran = true;
+  if (All || !std::strcmp(pWhich, "geom")) TestGeom(), Ran = true;
+  if (All || !std::strcmp(pWhich, "edges")) TestEdges(), Ran = true;
+  if (All || !std::strcmp(pWhich, "polish")) TestPolish(), Ran = true;
+  if (All || !std::strcmp(pWhich, "quadfit")) TestQuadFit(), Ran = true;
+  if (All || !std::strcmp(pWhich, "quadfit32")) TestQuadFitF32(), Ran = true;
+  if (All || !std::strcmp(pWhich, "options")) TestOptions(), Ran = true;
+  if (All || !std::strcmp(pWhich, "steps")) TestSteps(), Ran = true;
+  if (All || !std::strcmp(pWhich, "pool")) TestPool(), Ran = true;
+  if (All || !std::strcmp(pWhich, "decimate")) TestDecimate(), Ran = true;
+  if (All || !std::strcmp(pWhich, "threshold")) TestThreshold(), Ran = true;
+  if (All || !std::strcmp(pWhich, "kernels")) TestKernels(), Ran = true;
+  if (!std::strcmp(pWhich, "plan")) TestPlan(Argc > 2 ? pArgv[2] : "tests/plan"), Ran = true;
+  if (!Ran) {
+    std::printf("unknown test group %s\n", pWhich);
     return 2;
   }
   if (testcheck::Failures() != 0) {

@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace apriltag_vulkan::vk {
+namespace vkat::vk {
 
 // Timestamp query pool for per-dispatch GPU profiling; a pool with count == 0 is inert. Reset()
 // once per frame, WriteTimestamp() at each point of interest, ReadResults() after the last
@@ -13,38 +13,38 @@ namespace apriltag_vulkan::vk {
 class QueryPool {
  public:
   QueryPool() = default;
-  QueryPool(VkDevice device, uint32_t count);
+  QueryPool(VkDevice Device, uint32_t Count);
   ~QueryPool();
 
   QueryPool(const QueryPool &) = delete;
   QueryPool &operator=(const QueryPool &) = delete;
-  QueryPool(QueryPool &&other) noexcept;
-  QueryPool &operator=(QueryPool &&other) noexcept;
+  QueryPool(QueryPool &&Other) noexcept;
+  QueryPool &operator=(QueryPool &&Other) noexcept;
 
-  bool valid() const { return pool_ != VK_NULL_HANDLE; }
-  uint32_t count() const { return count_; }
+  bool IsValid() const { return m_Pool != VK_NULL_HANDLE; }
+  uint32_t GetCount() const { return m_Count; }
 
   // Resets every query to "unavailable"; no-op if !valid().
-  void Reset(VkCommandBuffer cmd) const;
+  void Reset(VkCommandBuffer Cmd) const;
 
-  // Records a timestamp at `index` once prior commands complete `stage`; no-op if !valid() or
+  // Records a timestamp at `Index` once prior commands complete `Stage`; no-op if !valid() or
   // index >= count().
-  void WriteTimestamp(VkCommandBuffer cmd, uint32_t index,
-                      VkPipelineStageFlagBits stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT) const;
+  void WriteTimestamp(VkCommandBuffer Cmd, uint32_t Index,
+                      VkPipelineStageFlagBits Stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT) const;
 
-  // One entry per query; `available` is false (and `ticks` 0) for queries not written this frame.
+  // One entry per query; `Available` is false (and `Ticks` 0) for queries not written this frame.
   struct Result {
-    uint64_t ticks = 0;
-    bool available = false;
+    uint64_t Ticks = 0;
+    bool Available = false;
   };
   std::vector<Result> ReadResults() const;
 
  private:
   void Destroy();
 
-  VkDevice device_ = VK_NULL_HANDLE;
-  VkQueryPool pool_ = VK_NULL_HANDLE;
-  uint32_t count_ = 0;
+  VkDevice m_Device = VK_NULL_HANDLE;
+  VkQueryPool m_Pool = VK_NULL_HANDLE;
+  uint32_t m_Count = 0;
 };
 
-}  // namespace apriltag_vulkan::vk
+}  // namespace vkat::vk

@@ -6,8 +6,8 @@
 // Minimal assertion helpers: a failed check prints its location and the run exits non-zero.
 namespace testcheck {
 inline int &Failures() {
-  static int failures = 0;
-  return failures;
+  static int s_Failures = 0;
+  return s_Failures;
 }
 }  // namespace testcheck
 

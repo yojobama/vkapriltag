@@ -2,13 +2,13 @@
 
 #include <cstdint>
 
-namespace apriltag_vulkan {
+namespace vkat {
 
-// Decimates a tightly packed 8-bit frame by `decimation` into `dst` (width / decimation by
+// Decimates a tightly packed 8-bit frame by `Decimation` into `pDst` (width / decimation by
 // height / decimation), bit-identical to decimate_box_u8.comp (box) or decimate_u8.comp (top-left).
-// `wide` writes one uint32 per pixel (the layout without 8-bit storage), else one byte. Rows of `dst` are `dst_stride`
+// `Wide` writes one uint32 per pixel (the layout without 8-bit storage), else one byte. Rows of `pDst` are `DstStride`
 // pixels apart, packed if 0.
-void CpuDecimate(const uint8_t *src, uint32_t width, uint32_t height, uint32_t decimation, bool box, bool wide,
-                 void *dst, uint32_t dst_stride = 0);
+void CpuDecimate(const uint8_t *pSrc, uint32_t Width, uint32_t Height, uint32_t Decimation, bool Box, bool Wide,
+                 void *pDst, uint32_t DstStride = 0);
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

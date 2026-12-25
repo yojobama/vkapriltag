@@ -17,37 +17,37 @@
 namespace eval {
 
 struct Image {
-  std::string path;
-  int width = 0, height = 0;
-  std::vector<uint8_t> grey;
+  std::string Path;
+  int Width = 0, Height = 0;
+  std::vector<uint8_t> Grey;
 };
 
-inline Image LoadGrey(const std::string &path) {
-  Image im;
-  im.path = path;
-  int comp = 0;
-  stbi_uc *data = stbi_load(path.c_str(), &im.width, &im.height, &comp, STBI_grey);
-  if (!data) throw std::runtime_error("cannot load " + path);
+inline Image LoadGrey(const std::string &Path) {
+  Image Im;
+  Im.Path = Path;
+  int Comp = 0;
+  stbi_uc *pData = stbi_load(Path.c_str(), &Im.Width, &Im.Height, &Comp, STBI_grey);
+  if (!pData) throw std::runtime_error("cannot load " + Path);
   // Cropped from the top-left to multiples of 4, which vulkan-apriltag's threshold requires.
-  const int w = im.width & ~3, h = im.height & ~3;
-  im.grey.resize(size_t(w) * h);
-  for (int y = 0; y < h; ++y) std::copy(data + size_t(y) * im.width, data + size_t(y) * im.width + w, im.grey.begin() + size_t(y) * w);
-  im.width = w;
-  im.height = h;
-  stbi_image_free(data);
-  return im;
+  const int w = Im.Width & ~3, h = Im.Height & ~3;
+  Im.Grey.resize(size_t(w) * h);
+  for (int y = 0; y < h; ++y) std::copy(pData + size_t(y) * Im.Width, pData + size_t(y) * Im.Width + w, Im.Grey.begin() + size_t(y) * w);
+  Im.Width = w;
+  Im.Height = h;
+  stbi_image_free(pData);
+  return Im;
 }
 
 // One path per line; a directory argument is not supported, so lists are explicit and ordered.
-inline std::vector<std::string> ReadList(const std::string &list) {
-  std::ifstream in(list);
-  if (!in) throw std::runtime_error("cannot open list " + list);
-  std::vector<std::string> paths;
-  for (std::string line; std::getline(in, line);) {
-    while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-    if (!line.empty()) paths.push_back(line);
+inline std::vector<std::string> ReadList(const std::string &List) {
+  std::ifstream in(List);
+  if (!in) throw std::runtime_error("cannot open list " + List);
+  std::vector<std::string> Paths;
+  for (std::string Line; std::getline(in, Line);) {
+    while (!Line.empty() && (Line.back() == '\r' || Line.back() == ' ')) Line.pop_back();
+    if (!Line.empty()) Paths.push_back(Line);
   }
-  return paths;
+  return Paths;
 }
 
 inline double Median(std::vector<double> v) {
@@ -58,24 +58,24 @@ inline double Median(std::vector<double> v) {
 }
 
 struct Det {
-  int id, hamming;
-  float margin;
+  int Id, Hamming;
+  float Margin;
   double c[2];
   double p[4][2];
 };
 
-inline void WriteDets(std::ostream &out, int index, std::vector<Det> dets) {
-  std::sort(dets.begin(), dets.end(), [](const Det &a, const Det &b) {
-    if (a.id != b.id) return a.id < b.id;
+inline void WriteDets(std::ostream &Out, int Index, std::vector<Det> Detections) {
+  std::sort(Detections.begin(), Detections.end(), [](const Det &a, const Det &b) {
+    if (a.Id != b.Id) return a.Id < b.Id;
     return a.c[0] != b.c[0] ? a.c[0] < b.c[0] : a.c[1] < b.c[1];
   });
-  out << "F " << index << ' ' << dets.size() << '\n';
-  char line[512];
-  for (const Det &d : dets) {
-    std::snprintf(line, sizeof line, "%d %d %.6g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n",
-                  d.id, d.hamming, d.margin, d.c[0], d.c[1], d.p[0][0], d.p[0][1], d.p[1][0],
+  Out << "F " << Index << ' ' << Detections.size() << '\n';
+  char Line[512];
+  for (const Det &d : Detections) {
+    std::snprintf(Line, sizeof Line, "%d %d %.6g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n",
+                  d.Id, d.Hamming, d.Margin, d.c[0], d.c[1], d.p[0][0], d.p[0][1], d.p[1][0],
                   d.p[1][1], d.p[2][0], d.p[2][1], d.p[3][0], d.p[3][1]);
-    out << line;
+    Out << Line;
   }
 }
 
@@ -86,17 +86,17 @@ inline double Ms(Clock::time_point a, Clock::time_point b) {
 
 // Per-image timings: GPU part (upload, dispatch, wait, readback) and CPU part (decode), and the sum.
 struct Timings {
-  std::vector<double> gpu, cpu, total;
+  std::vector<double> Gpu, Cpu, Total;
   void Add(double g, double c) {
-    gpu.push_back(g);
-    cpu.push_back(c);
-    total.push_back(g + c);
+    Gpu.push_back(g);
+    Cpu.push_back(c);
+    Total.push_back(g + c);
   }
 };
 
-inline void PrintTimings(const std::string &path, const Timings &t, size_t candidates, size_t dets) {
-  std::printf("TIME %s gpu=%.4f cpu=%.4f total=%.4f candidates=%zu detections=%zu\n", path.c_str(),
-              Median(t.gpu), Median(t.cpu), Median(t.total), candidates, dets);
+inline void PrintTimings(const std::string &Path, const Timings &t, size_t Candidates, size_t Detections) {
+  std::printf("TIME %s gpu=%.4f cpu=%.4f total=%.4f candidates=%zu detections=%zu\n", Path.c_str(),
+              Median(t.Gpu), Median(t.Cpu), Median(t.Total), Candidates, Detections);
 }
 
 }  // namespace eval

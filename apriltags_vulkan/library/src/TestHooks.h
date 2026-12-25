@@ -6,33 +6,33 @@
 #include "vkapriltag/TagDecoder.h"
 
 // Entry points to helpers that are otherwise private to a source file, for the unit tests only.
-namespace apriltag_vulkan::testing {
+namespace vkat::testing {
 
-uint64_t Rotate90(uint64_t w, int nbits);
-bool ErrorsConnected(const Family *f, uint64_t diff);
-void BuildThirdBitIndex(const Family *f, ThirdBitIndex *index);
-bool MatchThreeTouchingBits(const ThirdBitIndex &index, uint64_t rcode, int *id, int *rotation);
+uint64_t Rotate90(uint64_t w, int NumBits);
+bool ErrorsConnected(const Family *f, uint64_t Diff);
+void BuildThirdBitIndex(const Family *f, ThirdBitIndex *pIndex);
+bool MatchThreeTouchingBits(const ThirdBitIndex &Index, uint64_t Rcode, int *pId, int *pRotation);
 int MaxCorrectedBits(const Family *f);
 
 // The decode steps on one quad (corners in pixel coordinates, top left first, clockwise on screen).
-// `outcome` is 0 dropped, 1 stopped by the margin gate, 2 rejected before refining, 3 ran to the end.
+// `Outcome` is 0 dropped, 1 stopped by the margin gate, 2 rejected before refining, 3 ran to the end.
 struct StepResult {
-  int outcome = 0;
-  int count = 0;
-  int id = -1;
-  int hamming = -1;
-  double corners[4][2] = {};  // the first detection's corners
+  int Outcome = 0;
+  int Count = 0;
+  int Id = -1;
+  int Hamming = -1;
+  double Corners[4][2] = {};  // the first detection's corners
 };
-bool PreRefineRejects(const TagDecoderConfig &config, int decimation, const Image *im, const double corners[4][2],
-                      bool reversed_border, const DecodeSwitches &switches);
-StepResult RunCandidateSteps(const TagDecoderConfig &config, int decimation, const Image *im,
-                             const double corners[4][2], bool reversed_border, const DecodeSwitches &switches);
+bool PreRefineRejects(const TagDecoderConfig &Config, int Decimation, const Image *pImage, const double Corners[4][2],
+                      bool ReversedBorder, const DecodeSwitches &Switches);
+StepResult RunCandidateSteps(const TagDecoderConfig &Config, int Decimation, const Image *pImage,
+                             const double Corners[4][2], bool ReversedBorder, const DecodeSwitches &Switches);
 
 // Upstream's gradient refinement in double, which RefineEdges falls back to.
-void RefineEdgesExact(int decimation, const Image *im, Quad *quad);
+void RefineEdgesExact(int Decimation, const Image *pImage, Quad *pQuad);
 
-void IntersectLines(const double lines[4][4], Quad *quad);
-void FitSide(double *bxs, double *bys, double *ws, int used, double range, double *mx, double *my,
-             double *normal_theta);
+void IntersectLines(const double Lines[4][4], Quad *pQuad);
+void FitSide(double *pBxs, double *pBys, double *ws, int Used, double Range, double *mx, double *my,
+             double *pNormalTheta);
 
-}  // namespace apriltag_vulkan::testing
+}  // namespace vkat::testing

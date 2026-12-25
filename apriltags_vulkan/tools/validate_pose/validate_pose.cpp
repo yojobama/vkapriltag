@@ -1,4 +1,4 @@
-// Verifies apriltag_vulkan::PoseEstimator against libapriltag's apriltag_pose.c stage by stage:
+// Verifies vkat::PoseEstimator against libapriltag's apriltag_pose.c stage by stage:
 // L1 seed, L2/L3 orthogonal-iteration solutions 1/2 with errors, L4 final pick.
 // Inputs: a synthetic sweep (with absolute error vs ground truth), degenerate geometry, and optionally real detections (--data <.pgm>).
 // The Vulkan headers pull in windows.h on MSVC, whose min/max macros would
@@ -33,10 +33,10 @@ extern "C" {
 
 namespace {
 
-using apriltag_vulkan::CameraIntrinsics;
-using apriltag_vulkan::PoseEstimator;
-using apriltag_vulkan::TagPose;
-using apriltag_vulkan::TagPosePair;
+using vkat::CameraIntrinsics;
+using vkat::PoseEstimator;
+using vkat::TagPose;
+using vkat::TagPosePair;
 
 // kPi is not in the C++ standard and MSVC omits it by default.
 constexpr double kPi = 3.14159265358979323846;
@@ -47,14 +47,14 @@ constexpr double kErrFloor = 1e-12;
 // --- comparison metrics ---------------------------------------------------
 
 struct Delta {
-  double dt_abs = 0.0;      // metres
-  double dt_rel = 0.0;      // relative to |t_ref|
-  double rot_deg = 0.0;     // geodesic angle between the two rotations
-  double err_abs = 0.0;     // absolute difference of the object-space error
-  double err_rel = 0.0;     // ...and relative, meaningful only above kErrFloor
-  double err_ref = 0.0;     // the reference error itself, for scale
-  bool both_valid = false;
-  bool validity_mismatch = false;
+  double dt_abs = 0.0;  // metres
+  double dt_rel = 0.0;  // relative to |t_ref|
+  double RotDeg = 0.0;  // geodesic angle between the two rotations
+  double ErrAbs = 0.0;  // absolute difference of the object-space error
+  double ErrRel = 0.0;  // ...and relative, meaningful only above kErrFloor
+  double ErrRef = 0.0;  // the reference error itself, for scale
+  bool BothValid = false;
+  bool ValidityMismatch = false;
 };
 
 double Norm3(const double v[3]) {
@@ -77,84 +77,84 @@ double RotationAngleDeg(const double A[3][3], const double B[3][3]) {
   const double ax = D[2][1] - D[1][2];
   const double ay = D[0][2] - D[2][0];
   const double az = D[1][0] - D[0][1];
-  const double sin_scaled = std::sqrt(ax * ax + ay * ay + az * az) * 0.5;
-  const double cos_scaled = (D[0][0] + D[1][1] + D[2][2] - 1.0) * 0.5;
-  return std::atan2(sin_scaled, cos_scaled) * 180.0 / kPi;
+  const double SinScaled = std::sqrt(ax * ax + ay * ay + az * az) * 0.5;
+  const double CosScaled = (D[0][0] + D[1][1] + D[2][2] - 1.0) * 0.5;
+  return std::atan2(SinScaled, CosScaled) * 180.0 / kPi;
 }
 
-Delta Compare(const TagPose &ours, const matd_t *ref_R, const matd_t *ref_t, double ref_err,
-              bool ref_valid) {
+Delta Compare(const TagPose &Ours, const matd_t *pRefR, const matd_t *pRefT, double RefErr,
+              bool RefValid) {
   Delta d;
-  if (ours.valid != ref_valid) {
-    d.validity_mismatch = true;
+  if (Ours.Valid != RefValid) {
+    d.ValidityMismatch = true;
     return d;
   }
-  if (!ours.valid) return d;
-  d.both_valid = true;
+  if (!Ours.Valid) return d;
+  d.BothValid = true;
 
-  double ref_Rm[3][3], ref_tv[3];
+  double RefRm[3][3], RefTv[3];
   for (int a = 0; a < 3; ++a) {
-    ref_tv[a] = MATD_EL(ref_t, a, 0);
-    for (int b = 0; b < 3; ++b) ref_Rm[a][b] = MATD_EL(ref_R, a, b);
+    RefTv[a] = MATD_EL(pRefT, a, 0);
+    for (int b = 0; b < 3; ++b) RefRm[a][b] = MATD_EL(pRefR, a, b);
   }
 
-  double diff[3];
-  for (int a = 0; a < 3; ++a) diff[a] = ours.t[a] - ref_tv[a];
-  d.dt_abs = Norm3(diff);
-  const double ref_norm = Norm3(ref_tv);
-  d.dt_rel = (ref_norm > 0.0) ? d.dt_abs / ref_norm : d.dt_abs;
-  d.rot_deg = RotationAngleDeg(ours.R, ref_Rm);
-  d.err_ref = ref_err;
-  d.err_abs = std::fabs(ours.error - ref_err);
-  const double err_scale = std::max(std::fabs(ref_err), 1e-300);
-  d.err_rel = d.err_abs / err_scale;
+  double Diff[3];
+  for (int a = 0; a < 3; ++a) Diff[a] = Ours.t[a] - RefTv[a];
+  d.dt_abs = Norm3(Diff);
+  const double RefNorm = Norm3(RefTv);
+  d.dt_rel = (RefNorm > 0.0) ? d.dt_abs / RefNorm : d.dt_abs;
+  d.RotDeg = RotationAngleDeg(Ours.R, RefRm);
+  d.ErrRef = RefErr;
+  d.ErrAbs = std::fabs(Ours.Error - RefErr);
+  const double ErrScale = std::max(std::fabs(RefErr), 1e-300);
+  d.ErrRel = d.ErrAbs / ErrScale;
   return d;
 }
 
 // Worst-case accumulator, so a single bad case cannot be averaged away.
 struct Worst {
   // Explicit constructor: avoids -Wmissing-field-initializers under GCC.
-  explicit Worst(const char *n) : name(n) {}
+  explicit Worst(const char *n) : pName(n) {}
 
-  const char *name = "";
-  double rot_deg = 0.0;
+  const char *pName = "";
+  double RotDeg = 0.0;
   double dt_rel = 0.0;
-  double err_rel = 0.0;      // only over cases whose reference error clears kErrFloor
-  double err_abs = 0.0;
-  double max_err_ref = 0.0;
-  int cases = 0;
-  int err_rel_cases = 0;     // cases the relative error metric applies to
-  int validity_mismatches = 0;
-  std::string worst_label;
+  double ErrRel = 0.0;  // only over cases whose reference error clears kErrFloor
+  double ErrAbs = 0.0;
+  double MaxErrRef = 0.0;
+  int Cases = 0;
+  int ErrRelCases = 0;  // cases the relative error metric applies to
+  int ValidityMismatches = 0;
+  std::string WorstLabel;
 
-  void Add(const Delta &d, const std::string &label) {
-    ++cases;
-    if (d.validity_mismatch) {
-      ++validity_mismatches;
+  void Add(const Delta &d, const std::string &Label) {
+    ++Cases;
+    if (d.ValidityMismatch) {
+      ++ValidityMismatches;
       return;
     }
-    if (!d.both_valid) return;
-    if (d.rot_deg > rot_deg || d.dt_rel > dt_rel) {
-      if (d.rot_deg > rot_deg) rot_deg = d.rot_deg;
+    if (!d.BothValid) return;
+    if (d.RotDeg > RotDeg || d.dt_rel > dt_rel) {
+      if (d.RotDeg > RotDeg) RotDeg = d.RotDeg;
       if (d.dt_rel > dt_rel) dt_rel = d.dt_rel;
-      worst_label = label;
+      WorstLabel = Label;
     }
     // Synthetic cases fit exactly, so compare relatively only when the reference error clears kErrFloor.
-    err_abs = std::max(err_abs, d.err_abs);
-    max_err_ref = std::max(max_err_ref, std::fabs(d.err_ref));
-    if (std::fabs(d.err_ref) > kErrFloor) {
-      ++err_rel_cases;
-      err_rel = std::max(err_rel, d.err_rel);
+    ErrAbs = std::max(ErrAbs, d.ErrAbs);
+    MaxErrRef = std::max(MaxErrRef, std::fabs(d.ErrRef));
+    if (std::fabs(d.ErrRef) > kErrFloor) {
+      ++ErrRelCases;
+      ErrRel = std::max(ErrRel, d.ErrRel);
     }
   }
 
   void Print() const {
     std::printf("  %-22s cases=%-5d worst_rot=%.3e deg  worst_dt_rel=%.3e  "
                 "worst_err_abs=%.3e (rel=%.3e over %d/%d cases, max|err_ref|=%.3e)",
-                name, cases, rot_deg, dt_rel, err_abs, err_rel, err_rel_cases, cases,
-                max_err_ref);
-    if (validity_mismatches > 0) std::printf("  VALIDITY_MISMATCH=%d", validity_mismatches);
-    if (!worst_label.empty()) std::printf("   [worst: %s]", worst_label.c_str());
+                pName, Cases, RotDeg, dt_rel, ErrAbs, ErrRel, ErrRelCases, Cases,
+                MaxErrRef);
+    if (ValidityMismatches > 0) std::printf("  VALIDITY_MISMATCH=%d", ValidityMismatches);
+    if (!WorstLabel.empty()) std::printf("   [worst: %s]", WorstLabel.c_str());
     std::printf("\n");
   }
 };
@@ -163,110 +163,110 @@ struct Worst {
 
 // Builds the apriltag_detection_t libapriltag's pose entry points consume.
 struct RefDetection {
-  apriltag_detection_t det{};
+  apriltag_detection_t Det{};
   ~RefDetection() {
-    if (det.H) matd_destroy(det.H);
+    if (Det.H) matd_destroy(Det.H);
   }
 };
 
-void FillRefDetection(RefDetection *rd, const double corners[4][2], const double H[3][3]) {
-  rd->det.id = 0;
-  rd->det.hamming = 0;
-  rd->det.decision_margin = 50.0f;
+void FillRefDetection(RefDetection *rd, const double Corners[4][2], const double H[3][3]) {
+  rd->Det.id = 0;
+  rd->Det.hamming = 0;
+  rd->Det.decision_margin = 50.0f;
   for (int i = 0; i < 4; ++i) {
-    rd->det.p[i][0] = corners[i][0];
-    rd->det.p[i][1] = corners[i][1];
+    rd->Det.p[i][0] = Corners[i][0];
+    rd->Det.p[i][1] = Corners[i][1];
   }
-  rd->det.c[0] = 0.0;
-  rd->det.c[1] = 0.0;
-  rd->det.H = matd_create(3, 3);
+  rd->Det.c[0] = 0.0;
+  rd->Det.c[1] = 0.0;
+  rd->Det.H = matd_create(3, 3);
   for (int a = 0; a < 3; ++a)
-    for (int b = 0; b < 3; ++b) MATD_EL(rd->det.H, a, b) = H[a][b];
+    for (int b = 0; b < 3; ++b) MATD_EL(rd->Det.H, a, b) = H[a][b];
 }
 
-apriltag_detection_info_t MakeInfo(RefDetection *rd, const CameraIntrinsics &intr,
-                                   double tagsize) {
-  apriltag_detection_info_t info;
-  info.det = &rd->det;
-  info.tagsize = tagsize;
-  info.fx = intr.fx;
-  info.fy = intr.fy;
-  info.cx = intr.cx;
-  info.cy = intr.cy;
-  return info;
+apriltag_detection_info_t MakeInfo(RefDetection *rd, const CameraIntrinsics &Intr,
+                                   double TagSize) {
+  apriltag_detection_info_t Info;
+  Info.det = &rd->Det;
+  Info.tagsize = TagSize;
+  Info.fx = Intr.fx;
+  Info.fy = Intr.fy;
+  Info.cx = Intr.cx;
+  Info.cy = Intr.cy;
+  return Info;
 }
 
 // --- synthetic case generation --------------------------------------------
 
 struct SynthCase {
-  double corners[4][2];
+  double Corners[4][2];
   double H[3][3];
-  double truth_R[3][3];
-  double truth_t[3];
-  std::string label;
+  double TruthR[3][3];
+  double TruthT[3];
+  std::string Label;
   bool ok = false;
 };
 
-void RotZ(double a, double out[3][3]) {
+void RotZ(double a, double Out[3][3]) {
   const double c = std::cos(a), s = std::sin(a);
   const double m[3][3] = {{c, -s, 0}, {s, c, 0}, {0, 0, 1}};
-  std::memcpy(out, m, sizeof(m));
+  std::memcpy(Out, m, sizeof(m));
 }
-void RotY(double a, double out[3][3]) {
+void RotY(double a, double Out[3][3]) {
   const double c = std::cos(a), s = std::sin(a);
   const double m[3][3] = {{c, 0, s}, {0, 1, 0}, {-s, 0, c}};
-  std::memcpy(out, m, sizeof(m));
+  std::memcpy(Out, m, sizeof(m));
 }
-void Mul33(const double a[3][3], const double b[3][3], double out[3][3]) {
-  double tmp[3][3];
+void Mul33(const double a[3][3], const double b[3][3], double Out[3][3]) {
+  double Tmp[3][3];
   for (int i = 0; i < 3; ++i)
     for (int j = 0; j < 3; ++j) {
       double s = 0;
       for (int k = 0; k < 3; ++k) s += a[i][k] * b[k][j];
-      tmp[i][j] = s;
+      Tmp[i][j] = s;
     }
-  std::memcpy(out, tmp, sizeof(tmp));
+  std::memcpy(Out, Tmp, sizeof(Tmp));
 }
 
 // Projects the four tag corners for a known pose and derives H via homography_compute, as the real pipeline does.
-SynthCase MakeSynthCase(const CameraIntrinsics &intr, double tagsize, double dist, double tilt,
-                        double spin, double off_x, double off_y, const std::string &label) {
+SynthCase MakeSynthCase(const CameraIntrinsics &Intr, double TagSize, double Dist, double Tilt,
+                        double Spin, double OffX, double OffY, const std::string &Label) {
   SynthCase c;
-  c.label = label;
+  c.Label = Label;
 
   double Ry[3][3], Rz[3][3], R[3][3];
-  RotY(tilt, Ry);
-  RotZ(spin, Rz);
+  RotY(Tilt, Ry);
+  RotZ(Spin, Rz);
   Mul33(Ry, Rz, R);
-  std::memcpy(c.truth_R, R, sizeof(R));
-  c.truth_t[0] = off_x;
-  c.truth_t[1] = off_y;
-  c.truth_t[2] = dist;
+  std::memcpy(c.TruthR, R, sizeof(R));
+  c.TruthT[0] = OffX;
+  c.TruthT[1] = OffY;
+  c.TruthT[2] = Dist;
 
-  const double s = tagsize / 2.0;
+  const double s = TagSize / 2.0;
   // Same corner order and object-space layout libapriltag's pose code uses.
-  const double obj[4][3] = {{-s, s, 0}, {s, s, 0}, {s, -s, 0}, {-s, -s, 0}};
+  const double Obj[4][3] = {{-s, s, 0}, {s, s, 0}, {s, -s, 0}, {-s, -s, 0}};
 
   for (int i = 0; i < 4; ++i) {
-    double cam[3];
+    double Cam[3];
     for (int a = 0; a < 3; ++a) {
-      cam[a] = R[a][0] * obj[i][0] + R[a][1] * obj[i][1] + R[a][2] * obj[i][2] + c.truth_t[a];
+      Cam[a] = R[a][0] * Obj[i][0] + R[a][1] * Obj[i][1] + R[a][2] * Obj[i][2] + c.TruthT[a];
     }
-    if (!(cam[2] > 1e-6)) return c;  // behind or on the camera plane
-    c.corners[i][0] = intr.fx * cam[0] / cam[2] + intr.cx;
-    c.corners[i][1] = intr.fy * cam[1] / cam[2] + intr.cy;
+    if (!(Cam[2] > 1e-6)) return c;  // behind or on the camera plane
+    c.Corners[i][0] = Intr.fx * Cam[0] / Cam[2] + Intr.cx;
+    c.Corners[i][1] = Intr.fy * Cam[1] / Cam[2] + Intr.cy;
   }
 
   // H from normalised tag coordinates to pixels, as the detector produces it.
-  zarray_t *corr = zarray_create(sizeof(float[4]));
-  const float norm[4][2] = {{-1, 1}, {1, 1}, {1, -1}, {-1, -1}};
+  zarray_t *pCorr = zarray_create(sizeof(float[4]));
+  const float Norm[4][2] = {{-1, 1}, {1, 1}, {1, -1}, {-1, -1}};
   for (int i = 0; i < 4; ++i) {
-    float row[4] = {norm[i][0], norm[i][1], static_cast<float>(c.corners[i][0]),
-                    static_cast<float>(c.corners[i][1])};
-    zarray_add(corr, &row);
+    float Row[4] = {Norm[i][0], Norm[i][1], static_cast<float>(c.Corners[i][0]),
+                    static_cast<float>(c.Corners[i][1])};
+    zarray_add(pCorr, &Row);
   }
-  matd_t *H = homography_compute(corr, HOMOGRAPHY_COMPUTE_FLAG_SVD);
-  zarray_destroy(corr);
+  matd_t *H = homography_compute(pCorr, HOMOGRAPHY_COMPUTE_FLAG_SVD);
+  zarray_destroy(pCorr);
   if (H == nullptr) return c;
   for (int a = 0; a < 3; ++a)
     for (int b = 0; b < 3; ++b) c.H[a][b] = MATD_EL(H, a, b);
@@ -282,106 +282,106 @@ struct LadderStats {
   Worst l2{"L2 solution1"};
   Worst l3{"L3 solution2"};
   Worst l4{"L4 final pick"};
-  int branch_disagreements = 0;
-  int branch_disagreements_tied = 0;
-  double worst_truth_rot_ours = 0.0;
-  double worst_truth_rot_ref = 0.0;
-  double worst_truth_dt_rel_ours = 0.0;
-  double worst_truth_dt_rel_ref = 0.0;
+  int BranchDisagreements = 0;
+  int BranchDisagreementsTied = 0;
+  double WorstTruthRotOurs = 0.0;
+  double WorstTruthRotRef = 0.0;
+  double WorstTruthDtRelOurs = 0.0;
+  double WorstTruthDtRelRef = 0.0;
 };
 
-void RunCase(const PoseEstimator &est, const CameraIntrinsics &intr, double tagsize,
-             const double corners[4][2], const double H[3][3], const std::string &label,
-             LadderStats *st, const double truth_R[3][3], const double truth_t[3]) {
+void RunCase(const PoseEstimator &Est, const CameraIntrinsics &Intr, double TagSize,
+             const double Corners[4][2], const double H[3][3], const std::string &Label,
+             LadderStats *st, const double TruthR[3][3], const double TruthT[3]) {
   RefDetection rd;
-  FillRefDetection(&rd, corners, H);
-  apriltag_detection_info_t info = MakeInfo(&rd, intr, tagsize);
+  FillRefDetection(&rd, Corners, H);
+  apriltag_detection_info_t Info = MakeInfo(&rd, Intr, TagSize);
 
   // L1: seed
   {
-    apriltag_pose_t ref{};
-    estimate_pose_for_tag_homography(&info, &ref);
-    const TagPose ours = est.EstimateSeed(H);
-    st->l1.Add(Compare(ours, ref.R, ref.t, 0.0, ref.R != nullptr), label);
-    if (ref.R) matd_destroy(ref.R);
-    if (ref.t) matd_destroy(ref.t);
+    apriltag_pose_t Ref{};
+    estimate_pose_for_tag_homography(&Info, &Ref);
+    const TagPose Ours = Est.EstimateSeed(H);
+    st->l1.Add(Compare(Ours, Ref.R, Ref.t, 0.0, Ref.R != nullptr), Label);
+    if (Ref.R) matd_destroy(Ref.R);
+    if (Ref.t) matd_destroy(Ref.t);
   }
 
   // L2/L3: both solutions, unranked
-  apriltag_pose_t ref1{}, ref2{};
-  double ref_err1 = HUGE_VAL, ref_err2 = HUGE_VAL;
-  estimate_tag_pose_orthogonal_iteration(&info, &ref_err1, &ref1, &ref_err2, &ref2,
+  apriltag_pose_t Ref1{}, Ref2{};
+  double RefErr1 = HUGE_VAL, RefErr2 = HUGE_VAL;
+  estimate_tag_pose_orthogonal_iteration(&Info, &RefErr1, &Ref1, &RefErr2, &Ref2,
                                          PoseEstimator::kDefaultIterations);
-  const TagPosePair ours_both = est.EstimateBoth(corners, H);
+  const TagPosePair OursBoth = Est.EstimateBoth(Corners, H);
 
-  st->l2.Add(Compare(ours_both.solution1, ref1.R, ref1.t, ref_err1, ref1.R != nullptr), label);
-  const bool ref2_valid = (ref2.R != nullptr) && std::isfinite(ref_err2);
-  if (ours_both.solution2.valid == ref2_valid && ref2_valid) {
-    st->l3.Add(Compare(ours_both.solution2, ref2.R, ref2.t, ref_err2, true), label);
-  } else if (ours_both.solution2.valid != ref2_valid) {
+  st->l2.Add(Compare(OursBoth.Solution1, Ref1.R, Ref1.t, RefErr1, Ref1.R != nullptr), Label);
+  const bool Ref2Valid = (Ref2.R != nullptr) && std::isfinite(RefErr2);
+  if (OursBoth.Solution2.Valid == Ref2Valid && Ref2Valid) {
+    st->l3.Add(Compare(OursBoth.Solution2, Ref2.R, Ref2.t, RefErr2, true), Label);
+  } else if (OursBoth.Solution2.Valid != Ref2Valid) {
     // A differing count of ambiguity minima is counted, not treated as a failure.
     Delta d;
-    d.validity_mismatch = true;
-    st->l3.Add(d, label);
+    d.ValidityMismatch = true;
+    st->l3.Add(d, Label);
   } else {
-    ++st->l3.cases;
+    ++st->l3.Cases;
   }
 
   // L4: final pick, and whether both sides chose the same branch
   {
-    apriltag_pose_t ref_final{};
-    const double ref_final_err = estimate_tag_pose(&info, &ref_final);
-    const TagPose ours = est.Estimate(corners, H);
-    st->l4.Add(Compare(ours, ref_final.R, ref_final.t, ref_final_err, ref_final.R != nullptr),
-               label);
+    apriltag_pose_t RefFinal{};
+    const double RefFinalErr = estimate_tag_pose(&Info, &RefFinal);
+    const TagPose Ours = Est.Estimate(Corners, H);
+    st->l4.Add(Compare(Ours, RefFinal.R, RefFinal.t, RefFinalErr, RefFinal.R != nullptr),
+               Label);
 
-    const bool ref_took_2 = (ref_err2 < ref_err1);
-    const bool ours_took_2 =
-        ours_both.solution2.valid && (ours_both.solution2.error < ours_both.solution1.error);
-    if (ref_took_2 != ours_took_2) {
-      ++st->branch_disagreements;
+    const bool RefTook2 = (RefErr2 < RefErr1);
+    const bool OursTook2 =
+        OursBoth.Solution2.Valid && (OursBoth.Solution2.Error < OursBoth.Solution1.Error);
+    if (RefTook2 != OursTook2) {
+      ++st->BranchDisagreements;
       // A disagreement is benign when the two errors are effectively tied.
-      const double e1 = ours_both.solution1.valid ? ours_both.solution1.error : HUGE_VAL;
-      const double e2 = ours_both.solution2.valid ? ours_both.solution2.error : HUGE_VAL;
-      const double scale = std::max(std::min(std::fabs(e1), std::fabs(e2)), 1e-300);
-      if (std::isfinite(e1) && std::isfinite(e2) && std::fabs(e1 - e2) / scale < 1e-6) {
-        ++st->branch_disagreements_tied;
+      const double e1 = OursBoth.Solution1.Valid ? OursBoth.Solution1.Error : HUGE_VAL;
+      const double e2 = OursBoth.Solution2.Valid ? OursBoth.Solution2.Error : HUGE_VAL;
+      const double Scale = std::max(std::min(std::fabs(e1), std::fabs(e2)), 1e-300);
+      if (std::isfinite(e1) && std::isfinite(e2) && std::fabs(e1 - e2) / Scale < 1e-6) {
+        ++st->BranchDisagreementsTied;
       } else {
         std::printf("    branch disagreement (NOT a tie) on %s: ours e1=%.9g e2=%.9g | "
                     "ref e1=%.9g e2=%.9g\n",
-                    label.c_str(), e1, e2, ref_err1, ref_err2);
+                    Label.c_str(), e1, e2, RefErr1, RefErr2);
       }
     }
 
     // Absolute accuracy against ground truth, when we have it.
-    if (truth_R != nullptr && ours.valid && ref_final.R != nullptr) {
-      double ref_Rm[3][3], ref_tv[3];
+    if (TruthR != nullptr && Ours.Valid && RefFinal.R != nullptr) {
+      double RefRm[3][3], RefTv[3];
       for (int a = 0; a < 3; ++a) {
-        ref_tv[a] = MATD_EL(ref_final.t, a, 0);
-        for (int b = 0; b < 3; ++b) ref_Rm[a][b] = MATD_EL(ref_final.R, a, b);
+        RefTv[a] = MATD_EL(RefFinal.t, a, 0);
+        for (int b = 0; b < 3; ++b) RefRm[a][b] = MATD_EL(RefFinal.R, a, b);
       }
-      double d_ours[3], d_ref[3];
+      double DOurs[3], d_ref[3];
       for (int a = 0; a < 3; ++a) {
-        d_ours[a] = ours.t[a] - truth_t[a];
-        d_ref[a] = ref_tv[a] - truth_t[a];
+        DOurs[a] = Ours.t[a] - TruthT[a];
+        d_ref[a] = RefTv[a] - TruthT[a];
       }
-      const double tn = std::max(Norm3(truth_t), 1e-300);
-      st->worst_truth_rot_ours = std::max(st->worst_truth_rot_ours,
-                                          RotationAngleDeg(ours.R, truth_R));
-      st->worst_truth_rot_ref = std::max(st->worst_truth_rot_ref,
-                                         RotationAngleDeg(ref_Rm, truth_R));
-      st->worst_truth_dt_rel_ours = std::max(st->worst_truth_dt_rel_ours, Norm3(d_ours) / tn);
-      st->worst_truth_dt_rel_ref = std::max(st->worst_truth_dt_rel_ref, Norm3(d_ref) / tn);
+      const double tn = std::max(Norm3(TruthT), 1e-300);
+      st->WorstTruthRotOurs = std::max(st->WorstTruthRotOurs,
+                                       RotationAngleDeg(Ours.R, TruthR));
+      st->WorstTruthRotRef = std::max(st->WorstTruthRotRef,
+                                      RotationAngleDeg(RefRm, TruthR));
+      st->WorstTruthDtRelOurs = std::max(st->WorstTruthDtRelOurs, Norm3(DOurs) / tn);
+      st->WorstTruthDtRelRef = std::max(st->WorstTruthDtRelRef, Norm3(d_ref) / tn);
     }
 
-    if (ref_final.R) matd_destroy(ref_final.R);
-    if (ref_final.t) matd_destroy(ref_final.t);
+    if (RefFinal.R) matd_destroy(RefFinal.R);
+    if (RefFinal.t) matd_destroy(RefFinal.t);
   }
 
-  if (ref1.R) matd_destroy(ref1.R);
-  if (ref1.t) matd_destroy(ref1.t);
-  if (ref2.R) matd_destroy(ref2.R);
-  if (ref2.t) matd_destroy(ref2.t);
+  if (Ref1.R) matd_destroy(Ref1.R);
+  if (Ref1.t) matd_destroy(Ref1.t);
+  if (Ref2.R) matd_destroy(Ref2.R);
+  if (Ref2.t) matd_destroy(Ref2.t);
 }
 
 double NowMs() {
@@ -391,90 +391,90 @@ double NowMs() {
 
 }  // namespace
 
-int Run(int argc, char **argv) {
-  CameraIntrinsics intr{1400.0, 1400.0, 960.0, 540.0};
-  double tagsize = 0.1651;
-  std::string data_path;
-  uint32_t decimation = 2;
-  int timing_iters = 2000;
+int Run(int Argc, char **pArgv) {
+  CameraIntrinsics Intr{1400.0, 1400.0, 960.0, 540.0};
+  double TagSize = 0.1651;
+  std::string DataPath;
+  uint32_t Decimation = 2;
+  int TimingIters = 2000;
 
-  for (int i = 1; i < argc; ++i) {
-    const std::string a = argv[i];
-    auto next = [&](const char *what) -> std::string {
-      if (i + 1 >= argc) {
-        std::fprintf(stderr, "%s needs a value\n", what);
+  for (int i = 1; i < Argc; ++i) {
+    const std::string a = pArgv[i];
+    auto Next = [&](const char *pWhat) -> std::string {
+      if (i + 1 >= Argc) {
+        std::fprintf(stderr, "%s needs a value\n", pWhat);
         std::exit(1);
       }
-      return argv[++i];
+      return pArgv[++i];
     };
-    if (a == "--tagsize") tagsize = std::stod(next("--tagsize"));
-    else if (a == "--fx") intr.fx = std::stod(next("--fx"));
-    else if (a == "--fy") intr.fy = std::stod(next("--fy"));
-    else if (a == "--cx") intr.cx = std::stod(next("--cx"));
-    else if (a == "--cy") intr.cy = std::stod(next("--cy"));
-    else if (a == "--data") data_path = next("--data");
-    else if (a == "--decimation") decimation = static_cast<uint32_t>(std::stoul(next("--decimation")));
-    else if (a == "--timing-iters") timing_iters = std::stoi(next("--timing-iters"));
+    if (a == "--tagsize") TagSize = std::stod(Next("--tagsize"));
+    else if (a == "--fx") Intr.fx = std::stod(Next("--fx"));
+    else if (a == "--fy") Intr.fy = std::stod(Next("--fy"));
+    else if (a == "--cx") Intr.cx = std::stod(Next("--cx"));
+    else if (a == "--cy") Intr.cy = std::stod(Next("--cy"));
+    else if (a == "--data") DataPath = Next("--data");
+    else if (a == "--decimation") Decimation = static_cast<uint32_t>(std::stoul(Next("--decimation")));
+    else if (a == "--timing-iters") TimingIters = std::stoi(Next("--timing-iters"));
     else {
       std::fprintf(stderr, "unknown argument: %s\n", a.c_str());
       return 1;
     }
   }
 
-  // convergence_tol = 0: full iteration count, as libapriltag runs; the early exit is measured separately below.
-  const PoseEstimator est(intr, tagsize, 0, 0.0);
+  // GetConvergenceTol = 0: full iteration count, as libapriltag runs; the early exit is measured separately below.
+  const PoseEstimator Est(Intr, TagSize, 0, 0.0);
   std::printf("PoseEstimator vs libapriltag apriltag_pose.c\n");
   std::printf("  intrinsics fx=%.1f fy=%.1f cx=%.1f cy=%.1f, tagsize=%.4f m, threads=%u\n\n",
-              intr.fx, intr.fy, intr.cx, intr.cy, tagsize, est.threads());
+              Intr.fx, Intr.fy, Intr.cx, Intr.cy, TagSize, Est.GetThreads());
 
   // ---------------- synthetic sweep ----------------
-  LadderStats synth;
-  int synth_cases = 0, synth_skipped = 0;
-  const double dists[] = {0.3, 0.6, 1.0, 2.0, 3.5, 5.0};
-  const double tilts_deg[] = {0.0, 5.0, 15.0, 30.0, 45.0, 60.0, 75.0};
-  const double spins_deg[] = {0.0, 17.0, 45.0, 73.0, 90.0};
-  const double offsets[] = {0.0, 0.25};
-  for (double d : dists) {
-    for (double tilt : tilts_deg) {
-      for (double spin : spins_deg) {
-        for (double off : offsets) {
-          char label[160];
-          std::snprintf(label, sizeof(label), "d=%.2f tilt=%.0f spin=%.0f off=%.2f", d, tilt,
-                        spin, off);
+  LadderStats Synth;
+  int SynthCases = 0, SynthSkipped = 0;
+  const double Dists[] = {0.3, 0.6, 1.0, 2.0, 3.5, 5.0};
+  const double TiltsDeg[] = {0.0, 5.0, 15.0, 30.0, 45.0, 60.0, 75.0};
+  const double SpinsDeg[] = {0.0, 17.0, 45.0, 73.0, 90.0};
+  const double Offsets[] = {0.0, 0.25};
+  for (double d : Dists) {
+    for (double Tilt : TiltsDeg) {
+      for (double Spin : SpinsDeg) {
+        for (double Off : Offsets) {
+          char Label[160];
+          std::snprintf(Label, sizeof(Label), "d=%.2f tilt=%.0f spin=%.0f off=%.2f", d, Tilt,
+                        Spin, Off);
           const SynthCase c =
-              MakeSynthCase(intr, tagsize, d, tilt * kPi / 180.0, spin * kPi / 180.0,
-                            off * d, -off * d * 0.5, label);
+              MakeSynthCase(Intr, TagSize, d, Tilt * kPi / 180.0, Spin * kPi / 180.0,
+                            Off * d, -Off * d * 0.5, Label);
           if (!c.ok) {
-            ++synth_skipped;
+            ++SynthSkipped;
             continue;
           }
-          RunCase(est, intr, tagsize, c.corners, c.H, label, &synth, c.truth_R, c.truth_t);
-          ++synth_cases;
+          RunCase(Est, Intr, TagSize, c.Corners, c.H, Label, &Synth, c.TruthR, c.TruthT);
+          ++SynthCases;
         }
       }
     }
   }
-  std::printf("Synthetic sweep: %d cases (%d skipped as unprojectable)\n", synth_cases,
-              synth_skipped);
-  synth.l1.Print();
-  synth.l2.Print();
-  synth.l3.Print();
-  synth.l4.Print();
+  std::printf("Synthetic sweep: %d cases (%d skipped as unprojectable)\n", SynthCases,
+              SynthSkipped);
+  Synth.l1.Print();
+  Synth.l2.Print();
+  Synth.l3.Print();
+  Synth.l4.Print();
   std::printf("  branch disagreements: %d (%d of them numerical ties)\n",
-              synth.branch_disagreements, synth.branch_disagreements_tied);
+              Synth.BranchDisagreements, Synth.BranchDisagreementsTied);
   std::printf("  absolute error vs ground truth  ours: rot<=%.4f deg, |dt|/|t|<=%.3e\n",
-              synth.worst_truth_rot_ours, synth.worst_truth_dt_rel_ours);
+              Synth.WorstTruthRotOurs, Synth.WorstTruthDtRelOurs);
   std::printf("                                   ref: rot<=%.4f deg, |dt|/|t|<=%.3e\n\n",
-              synth.worst_truth_rot_ref, synth.worst_truth_dt_rel_ref);
+              Synth.WorstTruthRotRef, Synth.WorstTruthDtRelRef);
 
   // ---------------- degenerate geometry ----------------
-  LadderStats degen;
-  int degen_cases = 0;
+  LadderStats Degen;
+  int DegenCases = 0;
   struct DegenSpec {
-    const char *name;
-    double dist, tilt_deg, spin_deg, off_x_frac, off_y_frac;
+    const char *pName;
+    double Dist, TiltDeg, SpinDeg, OffXFrac, OffYFrac;
   };
-  const DegenSpec degens[] = {
+  const DegenSpec Degens[] = {
       // t nearly along +x, the Gram-Schmidt degeneracy in fix_pose_ambiguities
       {"t_parallel_to_ex", 0.02, 10.0, 0.0, 40.0, 0.0},
       {"fronto_parallel", 1.0, 0.0, 0.0, 0.0, 0.0},
@@ -485,375 +485,375 @@ int Run(int argc, char **argv) {
       {"extreme_tilt_2", 1.5, 88.0, 0.0, 0.1, 0.0},
       {"far_off_axis", 2.0, 30.0, 15.0, 0.9, 0.9},
   };
-  for (const DegenSpec &s : degens) {
+  for (const DegenSpec &s : Degens) {
     const SynthCase c =
-        MakeSynthCase(intr, tagsize, s.dist, s.tilt_deg * kPi / 180.0,
-                      s.spin_deg * kPi / 180.0, s.off_x_frac * s.dist, s.off_y_frac * s.dist,
-                      s.name);
+        MakeSynthCase(Intr, TagSize, s.Dist, s.TiltDeg * kPi / 180.0,
+                      s.SpinDeg * kPi / 180.0, s.OffXFrac * s.Dist, s.OffYFrac * s.Dist,
+                      s.pName);
     if (!c.ok) {
-      std::printf("  %-22s unprojectable, skipped\n", s.name);
+      std::printf("  %-22s unprojectable, skipped\n", s.pName);
       continue;
     }
-    RunCase(est, intr, tagsize, c.corners, c.H, s.name, &degen, c.truth_R, c.truth_t);
-    ++degen_cases;
+    RunCase(Est, Intr, TagSize, c.Corners, c.H, s.pName, &Degen, c.TruthR, c.TruthT);
+    ++DegenCases;
   }
-  std::printf("Degenerate geometry: %d cases\n", degen_cases);
-  degen.l1.Print();
-  degen.l2.Print();
-  degen.l3.Print();
-  degen.l4.Print();
+  std::printf("Degenerate geometry: %d cases\n", DegenCases);
+  Degen.l1.Print();
+  Degen.l2.Print();
+  Degen.l3.Print();
+  Degen.l4.Print();
   std::printf("  branch disagreements: %d (%d of them numerical ties)\n\n",
-              degen.branch_disagreements, degen.branch_disagreements_tied);
+              Degen.BranchDisagreements, Degen.BranchDisagreementsTied);
 
   // ---------------- real detections ----------------
-  if (!data_path.empty()) {
-    std::vector<uint8_t> grey;
-    uint32_t width = 0, height = 0;
-    if (!apriltag_vulkan::LoadGreyPgm(data_path, &grey, &width, &height)) {
-      std::fprintf(stderr, "could not load %s as a P5 PGM\n", data_path.c_str());
+  if (!DataPath.empty()) {
+    std::vector<uint8_t> Grey;
+    uint32_t Width = 0, Height = 0;
+    if (!vkat::LoadGreyPgm(DataPath, &Grey, &Width, &Height)) {
+      std::fprintf(stderr, "could not load %s as a P5 PGM\n", DataPath.c_str());
       return 1;
     }
-    const apriltag_vulkan::Family *tf = nullptr;
-    if (!setup_tag_family(&tf, "tag36h11")) return 1;
-    apriltag_vulkan::TagDecoderConfig decoder_config;
-    decoder_config.families = {tf};
-    decoder_config.refine_edges = false;
+    const vkat::Family *tf = nullptr;
+    if (!SetupTagFamily(&tf, "tag36h11")) return 1;
+    vkat::TagDecoderConfig DecoderConfig;
+    DecoderConfig.pFamilies = {tf};
+    DecoderConfig.RefineQuadEdges = false;
 
-    apriltag_vulkan::vk::Context ctx;
-    apriltag_vulkan::DetectorConfig cfg;
-    cfg.width = width;
-    cfg.height = height;
-    cfg.decimation = decimation;
-    cfg.tag_width = static_cast<uint32_t>(tf->width_at_border);
-    cfg.reversed_border = tf->reversed_border;
-    cfg.normal_border = !tf->reversed_border;
+    vkat::vk::Context Ctx;
+    vkat::DetectorConfig Config;
+    Config.Width = Width;
+    Config.Height = Height;
+    Config.Decimation = Decimation;
+    Config.TagWidth = static_cast<uint32_t>(tf->WidthAtBorder);
+    Config.ReversedBorder = tf->ReversedBorder;
+    Config.NormalBorder = !tf->ReversedBorder;
 
-    apriltag_vulkan::GpuDetector detector(ctx, cfg);
-    apriltag_vulkan::QuadDecode quad_decode(cfg);
-    apriltag_vulkan::TagDecoder tag_decoder(decoder_config, decimation);
+    vkat::GpuDetector Detector(Ctx, Config);
+    vkat::QuadDecode QuadDecoder(Config);
+    vkat::TagDecoder DecodeStage(DecoderConfig, Decimation);
 
-    detector.Detect(grey.data());
-    const std::vector<apriltag_vulkan::DetectedQuad> quads =
-        quad_decode.Decode(detector.last_line_fit_points);
-    const apriltag_vulkan::DetectionList &dets =
-        tag_decoder.Decode(quads, grey.data(), width, height, cfg.reversed_border);
+    Detector.Detect(Grey.data());
+    const std::vector<vkat::DetectedQuad> Quads =
+        QuadDecoder.Decode(Detector.LastLineFitPoints);
+    const vkat::DetectionList &Detections =
+        DecodeStage.Decode(Quads, Grey.data(), Width, Height, Config.ReversedBorder);
 
-    LadderStats real;
-    int real_cases = 0;
-    for (const apriltag_vulkan::Detection &det : dets) {
-      double H[3][3], corners[4][2];
+    LadderStats Real;
+    int RealCases = 0;
+    for (const vkat::Detection &Det : Detections) {
+      double H[3][3], Corners[4][2];
       for (int a = 0; a < 3; ++a)
-        for (int b = 0; b < 3; ++b) H[a][b] = det.H[a * 3 + b];
+        for (int b = 0; b < 3; ++b) H[a][b] = Det.H[a * 3 + b];
       for (int c = 0; c < 4; ++c) {
-        corners[c][0] = det.p[c][0];
-        corners[c][1] = det.p[c][1];
+        Corners[c][0] = Det.p[c][0];
+        Corners[c][1] = Det.p[c][1];
       }
-      char label[64];
-      std::snprintf(label, sizeof(label), "real tag id=%d", det.id);
-      RunCase(est, intr, tagsize, corners, H, label, &real, nullptr, nullptr);
-      ++real_cases;
+      char Label[64];
+      std::snprintf(Label, sizeof(Label), "real tag id=%d", Det.Id);
+      RunCase(Est, Intr, TagSize, Corners, H, Label, &Real, nullptr, nullptr);
+      ++RealCases;
     }
-    std::printf("Real detections from %s (decimation %u): %d tag(s)\n", data_path.c_str(),
-                decimation, real_cases);
-    real.l1.Print();
-    real.l2.Print();
-    real.l3.Print();
-    real.l4.Print();
+    std::printf("Real detections from %s (decimation %u): %d tag(s)\n", DataPath.c_str(),
+                Decimation, RealCases);
+    Real.l1.Print();
+    Real.l2.Print();
+    Real.l3.Print();
+    Real.l4.Print();
     std::printf("  branch disagreements: %d (%d of them numerical ties)\n\n",
-                real.branch_disagreements, real.branch_disagreements_tied);
+                Real.BranchDisagreements, Real.BranchDisagreementsTied);
 
     // ---------------- timing, on a real detection ----------------
-    if (real_cases > 0 && timing_iters > 0) {
-      const apriltag_vulkan::Detection &det = dets[0];
-      double H[3][3], corners[4][2];
+    if (RealCases > 0 && TimingIters > 0) {
+      const vkat::Detection &Det = Detections[0];
+      double H[3][3], Corners[4][2];
       for (int a = 0; a < 3; ++a)
-        for (int b = 0; b < 3; ++b) H[a][b] = det.H[a * 3 + b];
+        for (int b = 0; b < 3; ++b) H[a][b] = Det.H[a * 3 + b];
       for (int c = 0; c < 4; ++c) {
-        corners[c][0] = det.p[c][0];
-        corners[c][1] = det.p[c][1];
+        Corners[c][0] = Det.p[c][0];
+        Corners[c][1] = Det.p[c][1];
       }
       RefDetection rd;
-      FillRefDetection(&rd, corners, H);
-      apriltag_detection_info_t info = MakeInfo(&rd, intr, tagsize);
+      FillRefDetection(&rd, Corners, H);
+      apriltag_detection_info_t Info = MakeInfo(&rd, Intr, TagSize);
 
       for (int i = 0; i < 100; ++i) {
         apriltag_pose_t p{};
-        estimate_tag_pose(&info, &p);
+        estimate_tag_pose(&Info, &p);
         matd_destroy(p.R);
         matd_destroy(p.t);
-        est.Estimate(corners, H);
+        Est.Estimate(Corners, H);
       }
 
-      double ref_best = 1e30, ref_total = 0.0;
-      for (int i = 0; i < timing_iters; ++i) {
+      double RefBest = 1e30, RefTotal = 0.0;
+      for (int i = 0; i < TimingIters; ++i) {
         const double s = NowMs();
         apriltag_pose_t p{};
-        estimate_tag_pose(&info, &p);
+        estimate_tag_pose(&Info, &p);
         const double dt = NowMs() - s;
         matd_destroy(p.R);
         matd_destroy(p.t);
-        ref_best = std::min(ref_best, dt);
-        ref_total += dt;
+        RefBest = std::min(RefBest, dt);
+        RefTotal += dt;
       }
-      // `est` runs the full iteration count, `early_est` uses the default convergence tolerance.
-      const PoseEstimator early_est(intr, tagsize, 1);
-      double our_best = 1e30, our_total = 0.0;
-      double sink = 0.0;  // keeps the calls from being optimised away
-      for (int i = 0; i < timing_iters; ++i) {
+      // `Est` runs the full iteration count, `EarlyEst` uses the default convergence tolerance.
+      const PoseEstimator EarlyEst(Intr, TagSize, 1);
+      double OurBest = 1e30, OurTotal = 0.0;
+      double Sink = 0.0;  // keeps the calls from being optimised away
+      for (int i = 0; i < TimingIters; ++i) {
         const double s = NowMs();
-        const TagPose p = est.Estimate(corners, H);
+        const TagPose p = Est.Estimate(Corners, H);
         const double dt = NowMs() - s;
-        sink += p.t[2] + p.error;
-        our_best = std::min(our_best, dt);
-        our_total += dt;
+        Sink += p.t[2] + p.Error;
+        OurBest = std::min(OurBest, dt);
+        OurTotal += dt;
       }
-      double early_best = 1e30, early_total = 0.0;
-      for (int i = 0; i < timing_iters; ++i) {
+      double EarlyBest = 1e30, EarlyTotal = 0.0;
+      for (int i = 0; i < TimingIters; ++i) {
         const double s = NowMs();
-        const TagPose p = early_est.Estimate(corners, H);
+        const TagPose p = EarlyEst.Estimate(Corners, H);
         const double dt = NowMs() - s;
-        sink += p.t[2] + p.error;
-        early_best = std::min(early_best, dt);
-        early_total += dt;
+        Sink += p.t[2] + p.Error;
+        EarlyBest = std::min(EarlyBest, dt);
+        EarlyTotal += dt;
       }
-      // Consume `sink` so the loop is not discarded, avoiding a zero-length printf (-Wformat-zero-length).
-      if (!std::isfinite(sink)) {
+      // Consume `Sink` so the loop is not discarded, avoiding a zero-length printf (-Wformat-zero-length).
+      if (!std::isfinite(Sink)) {
         std::fprintf(stderr, "non-finite pose accumulated over timing loop\n");
         return 1;
       }
-      const TagPosePair early_pair = early_est.EstimateBoth(corners, H);
-      std::printf("Timing over %d calls (single tag):\n", timing_iters);
+      const TagPosePair EarlyPair = EarlyEst.EstimateBoth(Corners, H);
+      std::printf("Timing over %d calls (single tag):\n", TimingIters);
       std::printf("  libapriltag estimate_tag_pose      : best=%.5f ms  mean=%.5f ms\n",
-                  ref_best, ref_total / timing_iters);
+                  RefBest, RefTotal / TimingIters);
       std::printf("  PoseEstimator, fixed %2d iterations : best=%.5f ms  mean=%.5f ms  (%.1fx)\n",
-                  PoseEstimator::kDefaultIterations, our_best, our_total / timing_iters,
-                  our_total > 0.0 ? ref_total / our_total : 0.0);
+                  PoseEstimator::kDefaultIterations, OurBest, OurTotal / TimingIters,
+                  OurTotal > 0.0 ? RefTotal / OurTotal : 0.0);
       std::printf("  PoseEstimator, early exit %.0e    : best=%.5f ms  mean=%.5f ms  (%.1fx)"
                   "   [%d + %d iterations used]\n",
-                  early_est.convergence_tol(), early_best, early_total / timing_iters,
-                  early_total > 0.0 ? ref_total / early_total : 0.0,
-                  early_pair.solution1.iterations, early_pair.solution2.iterations);
+                  EarlyEst.GetConvergenceTol(), EarlyBest, EarlyTotal / TimingIters,
+                  EarlyTotal > 0.0 ? RefTotal / EarlyTotal : 0.0,
+                  EarlyPair.Solution1.Iterations, EarlyPair.Solution2.Iterations);
     }
 
-    teardown_tag_family(&tf, "tag36h11");
+    TeardownTagFamily(&tf, "tag36h11");
   }
 
   // ---------------- EstimateAll: threaded batch path ----------------
   // EstimateAll output must be bit-identical to serial Estimate() at any thread count.
-  bool batch_ok = true;
+  bool BatchOk = true;
   {
     // Reuse a spread of the synthetic sweep as a multi-tag frame.
-    std::vector<SynthCase> cases;
+    std::vector<SynthCase> Cases;
     for (double d : {0.4, 0.8, 1.5, 3.0}) {
-      for (double tilt : {0.0, 20.0, 50.0}) {
-        for (double spin : {0.0, 30.0, 60.0}) {
-          SynthCase c = MakeSynthCase(intr, tagsize, d, tilt * kPi / 180.0,
-                                      spin * kPi / 180.0, 0.1 * d, -0.05 * d, "batch");
-          if (c.ok) cases.push_back(c);
+      for (double Tilt : {0.0, 20.0, 50.0}) {
+        for (double Spin : {0.0, 30.0, 60.0}) {
+          SynthCase c = MakeSynthCase(Intr, TagSize, d, Tilt * kPi / 180.0,
+                                      Spin * kPi / 180.0, 0.1 * d, -0.05 * d, "batch");
+          if (c.ok) Cases.push_back(c);
         }
       }
     }
 
-    std::vector<apriltag_vulkan::Detection> dets(cases.size());
-    for (size_t i = 0; i < cases.size(); ++i) {
-      dets[i].id = static_cast<int>(i);
+    std::vector<vkat::Detection> Detections(Cases.size());
+    for (size_t i = 0; i < Cases.size(); ++i) {
+      Detections[i].Id = static_cast<int>(i);
       for (int a = 0; a < 3; ++a)
-        for (int b = 0; b < 3; ++b) dets[i].H[a * 3 + b] = cases[i].H[a][b];
+        for (int b = 0; b < 3; ++b) Detections[i].H[a * 3 + b] = Cases[i].H[a][b];
       for (int k = 0; k < 4; ++k) {
-        dets[i].p[k][0] = cases[i].corners[k][0];
-        dets[i].p[k][1] = cases[i].corners[k][1];
+        Detections[i].p[k][0] = Cases[i].Corners[k][0];
+        Detections[i].p[k][1] = Cases[i].Corners[k][1];
       }
     }
 
     // Serial reference: single-detection path, default tolerance, single-threaded.
-    const PoseEstimator serial_est(intr, tagsize, 1);
-    std::vector<TagPose> serial(cases.size());
-    for (size_t i = 0; i < cases.size(); ++i) {
-      serial[i] = serial_est.Estimate(cases[i].corners, cases[i].H);
+    const PoseEstimator SerialEst(Intr, TagSize, 1);
+    std::vector<TagPose> Serial(Cases.size());
+    for (size_t i = 0; i < Cases.size(); ++i) {
+      Serial[i] = SerialEst.Estimate(Cases[i].Corners, Cases[i].H);
     }
 
-    for (uint32_t threads : {1u, 2u, 4u, 8u}) {
-      const PoseEstimator batched(intr, tagsize, threads);
-      std::vector<TagPose> out;
-      batched.EstimateAll(dets, out);
-      if (out.size() != cases.size()) {
-        std::printf("  EstimateAll(threads=%u): size %zu != %zu  FAIL\n", threads, out.size(),
-                    cases.size());
-        batch_ok = false;
+    for (uint32_t Threads : {1u, 2u, 4u, 8u}) {
+      const PoseEstimator Batched(Intr, TagSize, Threads);
+      std::vector<TagPose> Out;
+      Batched.EstimateAll(Detections, Out);
+      if (Out.size() != Cases.size()) {
+        std::printf("  EstimateAll(threads=%u): size %zu != %zu  FAIL\n", Threads, Out.size(),
+                    Cases.size());
+        BatchOk = false;
         continue;
       }
-      int mismatches = 0;
-      for (size_t i = 0; i < cases.size(); ++i) {
-        if (out[i].valid != serial[i].valid) {
-          ++mismatches;
+      int Mismatches = 0;
+      for (size_t i = 0; i < Cases.size(); ++i) {
+        if (Out[i].Valid != Serial[i].Valid) {
+          ++Mismatches;
           continue;
         }
-        if (!out[i].valid) continue;
+        if (!Out[i].Valid) continue;
         // Bit-identical is required: both sides run the same code on the same input.
-        bool same = (out[i].error == serial[i].error);
-        for (int a = 0; a < 3 && same; ++a) {
-          if (out[i].t[a] != serial[i].t[a]) same = false;
-          for (int b = 0; b < 3 && same; ++b) {
-            if (out[i].R[a][b] != serial[i].R[a][b]) same = false;
+        bool Same = (Out[i].Error == Serial[i].Error);
+        for (int a = 0; a < 3 && Same; ++a) {
+          if (Out[i].t[a] != Serial[i].t[a]) Same = false;
+          for (int b = 0; b < 3 && Same; ++b) {
+            if (Out[i].R[a][b] != Serial[i].R[a][b]) Same = false;
           }
         }
-        if (!same) ++mismatches;
+        if (!Same) ++Mismatches;
       }
-      std::printf("  EstimateAll(threads=%u, %zu tags, pool=%u): %s\n", threads, cases.size(),
-                  batched.threads(), mismatches == 0 ? "bit-identical to serial" : "MISMATCH");
-      if (mismatches != 0) batch_ok = false;
+      std::printf("  EstimateAll(threads=%u, %zu tags, pool=%u): %s\n", Threads, Cases.size(),
+                  Batched.GetThreads(), Mismatches == 0 ? "bit-identical to serial" : "MISMATCH");
+      if (Mismatches != 0) BatchOk = false;
     }
   }
   std::printf("\n");
 
   // ---------------- early exit (Phase B) ----------------
   // The early exit is not part of the libapriltag port; it is checked against the fixed-iteration solver and synthetic ground truth.
-  bool early_ok = true;
+  bool EarlyOk = true;
   {
-    const PoseEstimator exact(intr, tagsize, 1, 0.0);  // fixed 50 steps
+    const PoseEstimator Exact(Intr, TagSize, 1, 0.0);  // fixed 50 steps
 
     // Ground-truth accuracy of the fixed-iteration solver, the bar the early exit must not fall below.
-    double base_truth_rot = 0.0, base_truth_dt = 0.0;
+    double BaseTruthRot = 0.0, BaseTruthDt = 0.0;
 
     struct Row {
-      double tol;
-      double rot_vs_fixed, dt_vs_fixed;
-      double truth_rot, truth_dt;
-      long iters;
-      int max_iters, pick_flips, capped;
+      double Tol;
+      double RotVsFixed, DtVsFixed;
+      double TruthRot, TruthDt;
+      long Iters;
+      int MaxIters, PickFlips, Capped;
       double ms;  // wall clock over the whole case set, best of a few passes
     };
-    std::vector<Row> rows;
-    const double tols[] = {0.0, 1e-12, 1e-10, 1e-8, 1e-6, 1e-4};
+    std::vector<Row> Rows;
+    const double Tols[] = {0.0, 1e-12, 1e-10, 1e-8, 1e-6, 1e-4};
 
-    const double dists2[] = {0.3, 0.6, 1.0, 2.0, 3.5, 5.0};
-    const double tilts2[] = {0.0, 5.0, 15.0, 30.0, 45.0, 60.0, 75.0};
-    const double spins2[] = {0.0, 17.0, 45.0, 73.0, 90.0};
+    const double Dists2[] = {0.3, 0.6, 1.0, 2.0, 3.5, 5.0};
+    const double Tilts2[] = {0.0, 5.0, 15.0, 30.0, 45.0, 60.0, 75.0};
+    const double Spins2[] = {0.0, 17.0, 45.0, 73.0, 90.0};
 
-    std::vector<SynthCase> cases;
-    for (double d : dists2)
-      for (double tl : tilts2)
-        for (double sp : spins2) {
-          char label[160];
-          std::snprintf(label, sizeof(label), "d=%.2f tilt=%.0f spin=%.0f", d, tl, sp);
-          SynthCase c = MakeSynthCase(intr, tagsize, d, tl * kPi / 180.0, sp * kPi / 180.0,
-                                      0.1 * d, -0.05 * d, label);
-          if (c.ok) cases.push_back(c);
+    std::vector<SynthCase> Cases;
+    for (double d : Dists2)
+      for (double tl : Tilts2)
+        for (double sp : Spins2) {
+          char Label[160];
+          std::snprintf(Label, sizeof(Label), "d=%.2f tilt=%.0f spin=%.0f", d, tl, sp);
+          SynthCase c = MakeSynthCase(Intr, TagSize, d, tl * kPi / 180.0, sp * kPi / 180.0,
+                                      0.1 * d, -0.05 * d, Label);
+          if (c.ok) Cases.push_back(c);
         }
 
     // Fixed-iteration reference results, computed once.
-    std::vector<TagPose> ref(cases.size());
-    std::vector<bool> ref_pick2(cases.size(), false);
-    for (size_t i = 0; i < cases.size(); ++i) {
-      ref[i] = exact.Estimate(cases[i].corners, cases[i].H);
-      const TagPosePair b = exact.EstimateBoth(cases[i].corners, cases[i].H);
-      ref_pick2[i] = b.solution2.valid && b.solution2.error < b.solution1.error;
-      if (!ref[i].valid) continue;
-      const double tn = std::max(Norm3(cases[i].truth_t), 1e-300);
+    std::vector<TagPose> Ref(Cases.size());
+    std::vector<bool> RefPick2(Cases.size(), false);
+    for (size_t i = 0; i < Cases.size(); ++i) {
+      Ref[i] = Exact.Estimate(Cases[i].Corners, Cases[i].H);
+      const TagPosePair b = Exact.EstimateBoth(Cases[i].Corners, Cases[i].H);
+      RefPick2[i] = b.Solution2.Valid && b.Solution2.Error < b.Solution1.Error;
+      if (!Ref[i].Valid) continue;
+      const double tn = std::max(Norm3(Cases[i].TruthT), 1e-300);
       double d3[3];
-      for (int a = 0; a < 3; ++a) d3[a] = ref[i].t[a] - cases[i].truth_t[a];
-      base_truth_rot = std::max(base_truth_rot, RotationAngleDeg(ref[i].R, cases[i].truth_R));
-      base_truth_dt = std::max(base_truth_dt, Norm3(d3) / tn);
+      for (int a = 0; a < 3; ++a) d3[a] = Ref[i].t[a] - Cases[i].TruthT[a];
+      BaseTruthRot = std::max(BaseTruthRot, RotationAngleDeg(Ref[i].R, Cases[i].TruthR));
+      BaseTruthDt = std::max(BaseTruthDt, Norm3(d3) / tn);
     }
 
-    for (double tol : tols) {
-      const PoseEstimator est_t(intr, tagsize, 1, tol);
-      Row r{tol, 0, 0, 0, 0, 0, 0, 0, 0, 0.0};
+    for (double Tol : Tols) {
+      const PoseEstimator EstT(Intr, TagSize, 1, Tol);
+      Row r{Tol, 0, 0, 0, 0, 0, 0, 0, 0, 0.0};
       // Wall clock over the whole case set (iteration count alone ignores fixed overhead).
       {
-        double best_ms = 1e30, sink = 0.0;
-        for (int pass = 0; pass < 5; ++pass) {
+        double BestMs = 1e30, Sink = 0.0;
+        for (int Pass = 0; Pass < 5; ++Pass) {
           const double t0 = NowMs();
-          for (const SynthCase &c : cases) {
-            const TagPose p = est_t.Estimate(c.corners, c.H);
-            sink += p.t[2] + p.error;
+          for (const SynthCase &c : Cases) {
+            const TagPose p = EstT.Estimate(c.Corners, c.H);
+            Sink += p.t[2] + p.Error;
           }
           const double dt = NowMs() - t0;
-          if (dt < best_ms) best_ms = dt;
+          if (dt < BestMs) BestMs = dt;
         }
-        if (!std::isfinite(sink)) return 1;
-        r.ms = best_ms;
+        if (!std::isfinite(Sink)) return 1;
+        r.ms = BestMs;
       }
-      for (size_t i = 0; i < cases.size(); ++i) {
-        const TagPose p = est_t.Estimate(cases[i].corners, cases[i].H);
-        if (!p.valid || !ref[i].valid) {
-          if (p.valid != ref[i].valid) early_ok = false;
+      for (size_t i = 0; i < Cases.size(); ++i) {
+        const TagPose p = EstT.Estimate(Cases[i].Corners, Cases[i].H);
+        if (!p.Valid || !Ref[i].Valid) {
+          if (p.Valid != Ref[i].Valid) EarlyOk = false;
           continue;
         }
-        r.rot_vs_fixed = std::max(r.rot_vs_fixed, RotationAngleDeg(p.R, ref[i].R));
+        r.RotVsFixed = std::max(r.RotVsFixed, RotationAngleDeg(p.R, Ref[i].R));
         double dd[3];
-        for (int a = 0; a < 3; ++a) dd[a] = p.t[a] - ref[i].t[a];
-        r.dt_vs_fixed = std::max(r.dt_vs_fixed, Norm3(dd) / std::max(Norm3(ref[i].t), 1e-300));
+        for (int a = 0; a < 3; ++a) dd[a] = p.t[a] - Ref[i].t[a];
+        r.DtVsFixed = std::max(r.DtVsFixed, Norm3(dd) / std::max(Norm3(Ref[i].t), 1e-300));
 
-        const double tn = std::max(Norm3(cases[i].truth_t), 1e-300);
+        const double tn = std::max(Norm3(Cases[i].TruthT), 1e-300);
         double d3[3];
-        for (int a = 0; a < 3; ++a) d3[a] = p.t[a] - cases[i].truth_t[a];
-        r.truth_rot = std::max(r.truth_rot, RotationAngleDeg(p.R, cases[i].truth_R));
-        r.truth_dt = std::max(r.truth_dt, Norm3(d3) / tn);
+        for (int a = 0; a < 3; ++a) d3[a] = p.t[a] - Cases[i].TruthT[a];
+        r.TruthRot = std::max(r.TruthRot, RotationAngleDeg(p.R, Cases[i].TruthR));
+        r.TruthDt = std::max(r.TruthDt, Norm3(d3) / tn);
 
-        const TagPosePair b = est_t.EstimateBoth(cases[i].corners, cases[i].H);
-        r.iters += b.solution1.iterations + b.solution2.iterations;
-        r.max_iters = std::max(r.max_iters, b.solution1.iterations);
-        r.max_iters = std::max(r.max_iters, b.solution2.iterations);
-        if (b.solution1.iterations >= PoseEstimator::kDefaultIterations) ++r.capped;
-        const bool pick2 = b.solution2.valid && b.solution2.error < b.solution1.error;
-        if (pick2 != ref_pick2[i]) ++r.pick_flips;
+        const TagPosePair b = EstT.EstimateBoth(Cases[i].Corners, Cases[i].H);
+        r.Iters += b.Solution1.Iterations + b.Solution2.Iterations;
+        r.MaxIters = std::max(r.MaxIters, b.Solution1.Iterations);
+        r.MaxIters = std::max(r.MaxIters, b.Solution2.Iterations);
+        if (b.Solution1.Iterations >= PoseEstimator::kDefaultIterations) ++r.Capped;
+        const bool Pick2 = b.Solution2.Valid && b.Solution2.Error < b.Solution1.Error;
+        if (Pick2 != RefPick2[i]) ++r.PickFlips;
       }
-      rows.push_back(r);
+      Rows.push_back(r);
     }
 
-    std::printf("Early exit tolerance sweep over %zu synthetic cases\n", cases.size());
+    std::printf("Early exit tolerance sweep over %zu synthetic cases\n", Cases.size());
     std::printf("  fixed-iteration accuracy vs ground truth: rot<=%.6f deg, |dt|/|t|<=%.3e\n",
-                base_truth_rot, base_truth_dt);
+                BaseTruthRot, BaseTruthDt);
     std::printf("  %-9s %-12s %-11s %-13s %-11s %-8s %-7s %-7s %s\n", "tol", "rot_vs_fix",
                 "dt_vs_fix", "truth_rot", "truth_dt", "iters", "worst", "capped", "ms/set");
-    const long base_iters = rows.empty() ? 0 : rows[0].iters;
-    for (const Row &r : rows) {
-      char tolbuf[16];
-      if (r.tol == 0.0) {
-        std::snprintf(tolbuf, sizeof(tolbuf), "off");
+    const long BaseIters = Rows.empty() ? 0 : Rows[0].Iters;
+    for (const Row &r : Rows) {
+      char Tolbuf[16];
+      if (r.Tol == 0.0) {
+        std::snprintf(Tolbuf, sizeof(Tolbuf), "off");
       } else {
-        std::snprintf(tolbuf, sizeof(tolbuf), "%.0e", r.tol);
+        std::snprintf(Tolbuf, sizeof(Tolbuf), "%.0e", r.Tol);
       }
-      std::printf("  %-9s %-12.3e %-11.3e %-13.6f %-11.3e %-8ld %-7d %-7d %.3f\n", tolbuf,
-                  r.rot_vs_fixed, r.dt_vs_fixed, r.truth_rot, r.truth_dt, r.iters, r.max_iters,
-                  r.capped, r.ms);
-      (void)base_iters;
+      std::printf("  %-9s %-12.3e %-11.3e %-13.6f %-11.3e %-8ld %-7d %-7d %.3f\n", Tolbuf,
+                  r.RotVsFixed, r.DtVsFixed, r.TruthRot, r.TruthDt, r.Iters, r.MaxIters,
+                  r.Capped, r.ms);
+      (void)BaseIters;
     }
-    if (base_iters > 0) {
+    if (BaseIters > 0) {
       std::printf("  iterations saved vs off:");
-      for (const Row &r : rows) {
-        if (r.tol == 0.0) continue;
-        std::printf("  %.0e:%.0f%%", r.tol, 100.0 * (1.0 - double(r.iters) / double(base_iters)));
+      for (const Row &r : Rows) {
+        if (r.Tol == 0.0) continue;
+        std::printf("  %.0e:%.0f%%", r.Tol, 100.0 * (1.0 - double(r.Iters) / double(BaseIters)));
       }
       std::printf("\n");
     }
-    const double base_ms = rows.empty() ? 0.0 : rows[0].ms;
-    if (base_ms > 0.0) {
+    const double BaseMs = Rows.empty() ? 0.0 : Rows[0].ms;
+    if (BaseMs > 0.0) {
       std::printf("  WALL CLOCK saved vs off:");
-      for (const Row &r : rows) {
-        if (r.tol == 0.0) continue;
-        std::printf("  %.0e:%.0f%%", r.tol, 100.0 * (1.0 - r.ms / base_ms));
+      for (const Row &r : Rows) {
+        if (r.Tol == 0.0) continue;
+        std::printf("  %.0e:%.0f%%", r.Tol, 100.0 * (1.0 - r.ms / BaseMs));
       }
       std::printf("   (iterations are only a proxy; this is the real figure)\n");
     }
 
     // Gate on the DEFAULT tolerance only: accuracy against ground truth must not regress, the deviation from the fixed solver
     // must stay an order of magnitude below the input's accuracy limit, and it must scale with the tolerance.
-    for (const Row &r : rows) {
-      if (r.tol != PoseEstimator::kDefaultConvergenceTol) continue;
-      const bool truth_not_worse = r.truth_rot <= base_truth_rot + 1e-9 &&
-                                   r.truth_dt <= base_truth_dt * (1.0 + 1e-6) + 1e-12;
-      const bool far_below_accuracy_limit =
-          r.rot_vs_fixed < base_truth_rot * 0.1 && r.dt_vs_fixed < base_truth_dt * 0.1;
+    for (const Row &r : Rows) {
+      if (r.Tol != PoseEstimator::kDefaultConvergenceTol) continue;
+      const bool TruthNotWorse = r.TruthRot <= BaseTruthRot + 1e-9 &&
+                                   r.TruthDt <= BaseTruthDt * (1.0 + 1e-6) + 1e-12;
+      const bool FarBelowAccuracyLimit =
+          r.RotVsFixed < BaseTruthRot * 0.1 && r.DtVsFixed < BaseTruthDt * 0.1;
       // Translation deviation is relative, in the tolerance's units: expect a small multiple of it.
-      const bool consistent_with_tol = r.dt_vs_fixed < r.tol * 100.0;
-      early_ok = early_ok && truth_not_worse && far_below_accuracy_limit &&
-                 consistent_with_tol && r.pick_flips == 0;
+      const bool ConsistentWithTol = r.DtVsFixed < r.Tol * 100.0;
+      EarlyOk = EarlyOk && TruthNotWorse && FarBelowAccuracyLimit &&
+                 ConsistentWithTol && r.PickFlips == 0;
       std::printf("  default tol %.0e: truth_not_worse=%d far_below_limit=%d "
                   "consistent_with_tol=%d pick_flips=%d\n",
-                  r.tol, truth_not_worse ? 1 : 0, far_below_accuracy_limit ? 1 : 0,
-                  consistent_with_tol ? 1 : 0, r.pick_flips);
+                  r.Tol, TruthNotWorse ? 1 : 0, FarBelowAccuracyLimit ? 1 : 0,
+                  ConsistentWithTol ? 1 : 0, r.PickFlips);
     }
   }
   std::printf("\n");
@@ -861,44 +861,44 @@ int Run(int argc, char **argv) {
   // ---------------- verdict ----------------
   // L1 has a looser translation bound (single-precision sqrtf upstream, double here); the rotation bound is shared.
   // Object-space error is compared in absolute terms; relative agreement only over cases clearing kErrFloor.
-  auto LevelOk = [](const Worst &w, double max_rot_deg, double max_dt_rel) {
-    return w.validity_mismatches == 0 && w.rot_deg < max_rot_deg && w.dt_rel < max_dt_rel &&
-           w.err_abs < 1e-12 && w.err_rel < 1e-9;
+  auto LevelOk = [](const Worst &w, double MaxRotDeg, double MaxDtRel) {
+    return w.ValidityMismatches == 0 && w.RotDeg < MaxRotDeg && w.dt_rel < MaxDtRel &&
+           w.ErrAbs < 1e-12 && w.ErrRel < 1e-9;
   };
   constexpr double kMaxRotDeg = 1e-4;
-  constexpr double kMaxDtRelSeed = 1e-5;   // the deliberate sqrtf -> sqrt change
+  constexpr double kMaxDtRelSeed = 1e-5;  // the deliberate sqrtf -> sqrt change
   constexpr double kMaxDtRelRefined = 1e-7;
 
-  auto SetOk = [&](const LadderStats &st, const char *what, bool require_l3) {
+  auto SetOk = [&](const LadderStats &st, const char *pWhat, bool RequireL3) {
     bool ok = LevelOk(st.l1, kMaxRotDeg, kMaxDtRelSeed) &&
               LevelOk(st.l2, kMaxRotDeg, kMaxDtRelRefined) &&
               LevelOk(st.l4, kMaxRotDeg, kMaxDtRelRefined);
     // L3 exercises fix_pose_ambiguities; validity mismatches are reported but only gated where asked.
-    if (require_l3) {
-      ok = ok && st.l3.rot_deg < kMaxRotDeg && st.l3.dt_rel < kMaxDtRelRefined &&
-           st.l3.err_abs < 1e-12 && st.l3.err_rel < 1e-9;
+    if (RequireL3) {
+      ok = ok && st.l3.RotDeg < kMaxRotDeg && st.l3.dt_rel < kMaxDtRelRefined &&
+           st.l3.ErrAbs < 1e-12 && st.l3.ErrRel < 1e-9;
     }
     // Every branch disagreement must be a numerical tie.
-    ok = ok && (st.branch_disagreements == st.branch_disagreements_tied);
-    std::printf("  %-22s %s\n", what, ok ? "PASS" : "FAIL");
+    ok = ok && (st.BranchDisagreements == st.BranchDisagreementsTied);
+    std::printf("  %-22s %s\n", pWhat, ok ? "PASS" : "FAIL");
     return ok;
   };
 
   std::printf("VERDICT\n");
-  bool all_ok = SetOk(synth, "synthetic sweep", true);
-  all_ok = SetOk(degen, "degenerate geometry", true) && all_ok;
-  std::printf("  %-22s %s\n", "EstimateAll batch", batch_ok ? "PASS" : "FAIL");
-  std::printf("  %-22s %s\n", "early exit", early_ok ? "PASS" : "FAIL");
-  all_ok = all_ok && batch_ok && early_ok;
+  bool AllOk = SetOk(Synth, "synthetic sweep", true);
+  AllOk = SetOk(Degen, "degenerate geometry", true) && AllOk;
+  std::printf("  %-22s %s\n", "EstimateAll batch", BatchOk ? "PASS" : "FAIL");
+  std::printf("  %-22s %s\n", "early exit", EarlyOk ? "PASS" : "FAIL");
+  AllOk = AllOk && BatchOk && EarlyOk;
   std::printf("  thresholds: rot < %.0e deg, |dt|/|t| < %.0e (seed %.0e), "
               "err_abs < 1e-12, err_rel < 1e-9\n",
               kMaxRotDeg, kMaxDtRelRefined, kMaxDtRelSeed);
-  return all_ok ? 0 : 1;
+  return AllOk ? 0 : 1;
 }
 
-int main(int argc, char **argv) {
+int main(int Argc, char **pArgv) {
   try {
-    return Run(argc, argv);
+    return Run(Argc, pArgv);
   } catch (const std::exception &e) {
     std::fprintf(stderr, "error: %s\n", e.what());
     return 1;

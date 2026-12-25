@@ -8,7 +8,7 @@
 #include "vkapriltag/gpu/PipelinePlan.h"
 #include "vkapriltag/vk/ComputePipeline.h"
 
-namespace apriltag_vulkan {
+namespace vkat {
 
 // Every compute pipeline of the frame, one entry per shader instance.
 enum class Stage : uint8_t {
@@ -91,23 +91,23 @@ constexpr uint32_t kLargeSortCap = 65536;
 constexpr uint32_t kSortCountMin = 256;
 
 struct StageContext {
-  const PipelinePlan &plan;
-  const DetectorConfig &config;
+  const PipelinePlan &Plan;
+  const DetectorConfig &Config;
 };
 
 // What a pipeline is built from: which shader the plan selects, its buffers, push-constant size, workgroup
 // size and specialisation constants.
 struct StageDesc {
-  Stage id;
-  const char *label;
-  bool (*enabled)(const StageContext &);
-  std::string (*shader)(const StageContext &);
-  std::vector<Buf> bindings;
-  uint32_t push_bytes;
-  vk::WorkgroupSize (*workgroup)(const StageContext &);
-  std::vector<uint32_t> (*spec)(const StageContext &);
+  Stage Id;
+  const char *pLabel;
+  bool (*Enabled)(const StageContext &);
+  std::string (*ShaderFor)(const StageContext &);
+  std::vector<Buf> Bindings;
+  uint32_t PushBytes;
+  vk::WorkgroupSize (*Workgroup)(const StageContext &);
+  std::vector<uint32_t> (*Spec)(const StageContext &);
 };
 
-const StageDesc &StageInfo(Stage stage);
+const StageDesc &StageInfo(Stage StageId);
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

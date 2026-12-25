@@ -4,11 +4,11 @@
 #include <string>
 #include <vector>
 
-namespace apriltag_vulkan {
+namespace vkat {
 
 // Loads a binary (P5) 8-bit PGM into a tightly packed buffer. Returns false, leaving the outputs
 // unchanged, if the file cannot be read or is not a P5 PGM with maxval <= 255.
-bool LoadGreyPgm(const std::string &path, std::vector<uint8_t> *out_pixels, uint32_t *out_width,
-                 uint32_t *out_height);
+bool LoadGreyPgm(const std::string &Path, std::vector<uint8_t> *pOutPixels, uint32_t *pOutWidth,
+                 uint32_t *pOutHeight);
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

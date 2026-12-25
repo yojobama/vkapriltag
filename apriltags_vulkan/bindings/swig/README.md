@@ -15,19 +15,19 @@ later and the Python development files.
     import vkapriltag as vk
 
     options = vk.DetectorOptions()
-    options.width, options.height = 1280, 720
-    options.families = vk.StringVector(["tag36h11"])
+    options.Width, options.Height = 1280, 720
+    options.Families = vk.StringVector(["tag36h11"])
     detector = vk.Detector(options)
 
     result = detector.DetectBuffer(frame)          # bytes, bytearray, memoryview or a numpy uint8 array
-    for tag in result.detections:
-        print(tag.id, tag.family_name(), tag.centre_x(), tag.centre_y(), tag.corner_x(0), tag.corner_y(0))
+    for tag in result.Detections:
+        print(tag.Id, tag.GetFamilyName(), tag.GetCentreX(), tag.GetCentreY(), tag.GetCornerX(0), tag.GetCornerY(0))
 
 - `DetectBuffer(frame, stride=0)` reads any contiguous buffer; `DetectBytes(vk.ByteVector(...), stride=0)` takes a
   list of bytes and is the form the other languages use. Both return a copy of the result that stays valid, and the
   frame may be changed or dropped as soon as they return (pipelined mode copies it, the other modes read it in place).
 - Detections, poses and timings are copied out of a result, so they stay valid after the result is dropped. Assign a
-  `DetectorOptions` member such as `options.intrinsics` through the options object (`options.intrinsics.fx = 600`).
+  `DetectorOptions` member such as `options.Intrinsics` through the options object (`options.Intrinsics.fx = 600`).
 - The Python call releases the GIL while it runs.
 - Errors become exceptions: an invalid option is a `ValueError`, a Vulkan failure an `IOError`, anything else a
   `RuntimeError`, each with the library's message.

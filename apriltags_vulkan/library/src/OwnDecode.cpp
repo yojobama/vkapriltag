@@ -8,25 +8,25 @@
 
 // Derived from AprilRobotics apriltag v3.4.5 (apriltag.c, common/g2d.c, apriltag_math.h, common/homography.h),
 // Copyright (C) 2013-2016 The Regents of The University of Michigan, BSD-2-Clause; see NOTICE.
-namespace apriltag_vulkan::own {
+namespace vkat::own {
 
 namespace {
 
 constexpr int kMaxCells = 32;                   // the widest border (cells) a family may have
 constexpr int kMaxBorder = 8 * kMaxCells;       // border samples
-constexpr int kMaxGrid = 1024;                  // total_width squared
+constexpr int kMaxGrid = 1024;                  // TotalWidth squared
 constexpr double kPi = 3.14159265358979323846;  // M_PI
 constexpr double kSingularEps = 1e-8;           // matd.h MATD_EPS
 
-uint64_t Rotate90(uint64_t w, int nbits) {
-  int p = nbits;
+uint64_t Rotate90(uint64_t w, int NumBits) {
+  int p = NumBits;
   uint64_t l = 0;
-  if (nbits % 4 == 1) {
-    p = nbits - 1;
+  if (NumBits % 4 == 1) {
+    p = NumBits - 1;
     l = 1;
   }
   w = ((w >> l) << (p / 4 + l)) | (w >> (3 * p / 4 + l) << l) | (w & l);
-  return w & ((uint64_t{1} << nbits) - 1);
+  return w & ((uint64_t{1} << NumBits) - 1);
 }
 
 // The 3x3 symmetric solve of the grey model: Cholesky, inverse of the lower factor, back substitution.
@@ -52,13 +52,13 @@ void LowerInv3(const double *A, double *R) {
 }
 
 void SolveWithInverse(const double *M, const double *B, double *R) {
-  double tmp[3];
-  tmp[0] = M[0] * B[0];
-  tmp[1] = M[3] * B[0] + M[4] * B[1];
-  tmp[2] = M[6] * B[0] + M[7] * B[1] + M[8] * B[2];
-  R[0] = M[0] * tmp[0] + M[3] * tmp[1] + M[6] * tmp[2];
-  R[1] = M[4] * tmp[1] + M[7] * tmp[2];
-  R[2] = M[8] * tmp[2];
+  double Tmp[3];
+  Tmp[0] = M[0] * B[0];
+  Tmp[1] = M[3] * B[0] + M[4] * B[1];
+  Tmp[2] = M[6] * B[0] + M[7] * B[1] + M[8] * B[2];
+  R[0] = M[0] * Tmp[0] + M[3] * Tmp[1] + M[6] * Tmp[2];
+  R[1] = M[4] * Tmp[1] + M[7] * Tmp[2];
+  R[2] = M[8] * Tmp[2];
 }
 
 // Upper triangle of J'J for the points (x, y), accumulated in order.
@@ -80,13 +80,13 @@ bool Singular3(const double *a) {
   for (int i = 0; i < 3; i++) {
     for (int j = 0; j < 3; j++) lu[i][j] = a[i * 3 + j];
   }
-  bool singular = false;
+  bool Singular = false;
   for (int j = 0; j < 3; j++) {
     for (int i = 0; i < 3; i++) {
-      const int kmax = i < j ? i : j;
-      double acc = 0;
-      for (int k = 0; k < kmax; k++) acc += lu[i][k] * lu[k][j];
-      lu[i][j] -= acc;
+      const int Kmax = i < j ? i : j;
+      double Acc = 0;
+      for (int k = 0; k < Kmax; k++) Acc += lu[i][k] * lu[k][j];
+      lu[i][j] -= Acc;
     }
     int p = j;
     for (int i = j + 1; i < 3; i++) {
@@ -96,17 +96,17 @@ bool Singular3(const double *a) {
       for (int k = 0; k < 3; k++) std::swap(lu[p][k], lu[j][k]);
     }
     double LUjj = lu[j][j];
-    if (std::fabs(LUjj) < kSingularEps) singular = true;
+    if (std::fabs(LUjj) < kSingularEps) Singular = true;
     if (LUjj != 0) {
       LUjj = 1.0 / LUjj;
       for (int i = j + 1; i < 3; i++) lu[i][j] *= LUjj;
     }
   }
-  return singular;
+  return Singular;
 }
 
 // Bilinear grey value at the pixel-edge coordinates (px, py); -1 if the 2x2 neighbourhood leaves the image.
-inline double ValueForPixel(const Image *im, double px, double py) {
+inline double ValueForPixel(const Image *pImage, double px, double py) {
   const double fx = px - 0.5, fy = py - 0.5;
   int x1, x2, y1, y2;
   if (fx > -2147483648.0 && fx < 2147483647.0 && fy > -2147483648.0 && fy < 2147483647.0) {
@@ -123,9 +123,9 @@ inline double ValueForPixel(const Image *im, double px, double py) {
   }
   const double x = fx - x1;
   const double y = fy - y1;
-  if (x1 < 0 || x2 >= im->width || y1 < 0 || y2 >= im->height) return -1;
-  return im->data[y1 * im->stride + x1] * (1 - x) * (1 - y) + im->data[y1 * im->stride + x2] * x * (1 - y) +
-         im->data[y2 * im->stride + x1] * (1 - x) * y + im->data[y2 * im->stride + x2] * x * y;
+  if (x1 < 0 || x2 >= pImage->Width || y1 < 0 || y2 >= pImage->Height) return -1;
+  return pImage->pData[y1 * pImage->Stride + x1] * (1 - x) * (1 - y) + pImage->pData[y1 * pImage->Stride + x2] * x * (1 - y) +
+         pImage->pData[y2 * pImage->Stride + x1] * (1 - x) * y + pImage->pData[y2 * pImage->Stride + x2] * x * y;
 }
 
 // The number of rotations tried by the code lookup.
@@ -136,47 +136,47 @@ constexpr int kRotations = 4;
 class FamilyTables {
  public:
   explicit FamilyTables(const Family *f)
-      : family(f), w(f->width_at_border), tw(f->total_width), nbits(static_cast<int>(f->nbits)),
-        max_hamming(f->max_hamming), reversed(f->reversed_border) {
+      : pFamily(f), w(f->WidthAtBorder), tw(f->TotalWidth), NumBits(static_cast<int>(f->NumBits)),
+        MaxHamming(f->MaxHamming), Reversed(f->ReversedBorder) {
     ok = BuildBorder() && BuildBits() && BuildIndex();
     for (int r = 0; r < kRotations; ++r) {
-      const double theta = r * kPi / 2.0;
-      rot_cos[r] = std::cos(theta);
-      rot_sin[r] = std::sin(theta);
+      const double Theta = r * kPi / 2.0;
+      RotCos[r] = std::cos(Theta);
+      RotSin[r] = std::sin(Theta);
     }
   }
 
-  const Family *family;
-  int w, tw, nbits, max_hamming;
-  bool reversed;
+  const Family *pFamily;
+  int w, tw, NumBits, MaxHamming;
+  bool Reversed;
   bool ok = false;
 
   // The border samples: tag coordinates, in the order the grey models take them.
-  int nborder = 0;
+  int Nborder = 0;
   double bx[kMaxBorder], by[kMaxBorder];
   // The inverse Cholesky factor of each model's J'J when every border sample is read (white, black).
-  double full_inverse[2][9];
+  double FullInverse[2][9];
 
   struct Bit {
     double x, y;
-    int cell;
-    int neighbour[4];  // up, left, right, down: the grid cell of a payload bit there, or -1
+    int Cell;
+    int Neighbour[4];  // up, left, right, down: the grid cell of a payload bit there, or -1
   };
-  std::vector<Bit> bits;
+  std::vector<Bit> Bits;
 
   // The codes bucketed by each of four bit blocks: a code within three bits of a word equals it
   // exactly in at least one block.
-  int shift[4] = {}, block_bits[4] = {};
-  std::vector<uint32_t> start[4];
-  std::vector<uint32_t> ids[4];
+  int Shift[4] = {}, BlockBits[4] = {};
+  std::vector<uint32_t> Start[4];
+  std::vector<uint32_t> Ids[4];
 
-  double rot_cos[kRotations], rot_sin[kRotations];
+  double RotCos[kRotations], RotSin[kRotations];
 
  private:
   bool BuildBorder() {
     if (w < 2 || w > kMaxCells) return false;
     const float wf = static_cast<float>(w);
-    const float patterns[8][5] = {
+    const float Patterns[8][5] = {
         {-0.5f, 0.5f, 0, 1, 1},
         {0.5f, 0.5f, 0, 1, 0},
         {static_cast<float>(w + 0.5), 0.5f, 0, 1, 1},
@@ -186,73 +186,73 @@ class FamilyTables {
         {0.5f, static_cast<float>(w + 0.5), 1, 0, 1},
         {0.5f, static_cast<float>(w - 0.5), 1, 0, 0},
     };
-    NormalMatrix sums[2];
-    nborder = 0;
+    NormalMatrix Sums[2];
+    Nborder = 0;
     for (int p = 0; p < 8; ++p) {
-      const float *pat = patterns[p];
+      const float *pPat = Patterns[p];
       for (int i = 0; i < w; ++i) {
-        const float tx01 = (pat[0] + static_cast<float>(i) * pat[2]) / wf;
-        const float ty01 = (pat[1] + static_cast<float>(i) * pat[3]) / wf;
-        const double tagx = 2 * (static_cast<double>(tx01) - 0.5);
-        const double tagy = 2 * (static_cast<double>(ty01) - 0.5);
-        bx[nborder] = tagx;
-        by[nborder] = tagy;
-        ++nborder;
-        sums[p & 1].Add(tagx, tagy);
+        const float tx01 = (pPat[0] + static_cast<float>(i) * pPat[2]) / wf;
+        const float ty01 = (pPat[1] + static_cast<float>(i) * pPat[3]) / wf;
+        const double Tagx = 2 * (static_cast<double>(tx01) - 0.5);
+        const double Tagy = 2 * (static_cast<double>(ty01) - 0.5);
+        bx[Nborder] = Tagx;
+        by[Nborder] = Tagy;
+        ++Nborder;
+        Sums[p & 1].Add(Tagx, Tagy);
       }
     }
     for (int m = 0; m < 2; ++m) {
-      double chol[9];
-      Chol3(sums[m].A, chol);
-      LowerInv3(chol, full_inverse[m]);
+      double Chol[9];
+      Chol3(Sums[m].A, Chol);
+      LowerInv3(Chol, FullInverse[m]);
     }
     return true;
   }
 
   bool BuildBits() {
-    if (tw < 1 || tw * tw > kMaxGrid || nbits < 1 || nbits > 63) return false;
-    const int min_coord = (w - tw) / 2;
-    std::vector<int> cell_of(static_cast<size_t>(tw) * tw, -1);
-    bits.resize(nbits);
-    for (int i = 0; i < nbits; ++i) {
-      const int bity = static_cast<int>(family->bit_y[i]), bitx = static_cast<int>(family->bit_x[i]);
-      const int gy = bity - min_coord, gx = bitx - min_coord;
+    if (tw < 1 || tw * tw > kMaxGrid || NumBits < 1 || NumBits > 63) return false;
+    const int MinCoord = (w - tw) / 2;
+    std::vector<int> CellOf(static_cast<size_t>(tw) * tw, -1);
+    Bits.resize(NumBits);
+    for (int i = 0; i < NumBits; ++i) {
+      const int Bity = static_cast<int>(pFamily->pBitY[i]), Bitx = static_cast<int>(pFamily->pBitX[i]);
+      const int gy = Bity - MinCoord, gx = Bitx - MinCoord;
       if (gy < 0 || gy >= tw || gx < 0 || gx >= tw) return false;
-      Bit &b = bits[i];
-      const double tagx01 = (bitx + 0.5) / w;
-      const double tagy01 = (bity + 0.5) / w;
-      b.x = 2 * (tagx01 - 0.5);
-      b.y = 2 * (tagy01 - 0.5);
-      b.cell = gy * tw + gx;
-      cell_of[b.cell] = i;
+      Bit &b = Bits[i];
+      const double Tagx01 = (Bitx + 0.5) / w;
+      const double Tagy01 = (Bity + 0.5) / w;
+      b.x = 2 * (Tagx01 - 0.5);
+      b.y = 2 * (Tagy01 - 0.5);
+      b.Cell = gy * tw + gx;
+      CellOf[b.Cell] = i;
     }
-    for (Bit &b : bits) {
-      const int gy = b.cell / tw, gx = b.cell % tw;
+    for (Bit &b : Bits) {
+      const int gy = b.Cell / tw, gx = b.Cell % tw;
       const int dy[4] = {-1, 0, 0, 1}, dx[4] = {0, -1, 1, 0};
       for (int k = 0; k < 4; ++k) {
         const int ny = gy + dy[k], nx = gx + dx[k];
-        const bool inside = ny >= 0 && ny < tw && nx >= 0 && nx < tw;
-        b.neighbour[k] = inside && cell_of[ny * tw + nx] >= 0 ? ny * tw + nx : -1;
+        const bool Inside = ny >= 0 && ny < tw && nx >= 0 && nx < tw;
+        b.Neighbour[k] = Inside && CellOf[ny * tw + nx] >= 0 ? ny * tw + nx : -1;
       }
     }
     return true;
   }
 
   bool BuildIndex() {
-    if (max_hamming < 0 || max_hamming > 3) return false;
+    if (MaxHamming < 0 || MaxHamming > 3) return false;
     int at = 0;
     for (int k = 0; k < 4; ++k) {
-      shift[k] = at;
-      block_bits[k] = (nbits - at) / (4 - k);
-      at += block_bits[k];
-      if (block_bits[k] > 20) return false;
-      const uint64_t mask = (uint64_t{1} << block_bits[k]) - 1;
-      start[k].assign((size_t{1} << block_bits[k]) + 1, 0);
-      for (uint32_t i = 0; i < family->ncodes; ++i) ++start[k][((family->codes[i] >> shift[k]) & mask) + 1];
-      for (size_t b = 1; b < start[k].size(); ++b) start[k][b] += start[k][b - 1];
-      ids[k].assign(family->ncodes, 0);
-      std::vector<uint32_t> fill(start[k].begin(), start[k].end() - 1);
-      for (uint32_t i = 0; i < family->ncodes; ++i) ids[k][fill[(family->codes[i] >> shift[k]) & mask]++] = i;
+      Shift[k] = at;
+      BlockBits[k] = (NumBits - at) / (4 - k);
+      at += BlockBits[k];
+      if (BlockBits[k] > 20) return false;
+      const uint64_t Mask = (uint64_t{1} << BlockBits[k]) - 1;
+      Start[k].assign((size_t{1} << BlockBits[k]) + 1, 0);
+      for (uint32_t i = 0; i < pFamily->NumCodes; ++i) ++Start[k][((pFamily->pCodes[i] >> Shift[k]) & Mask) + 1];
+      for (size_t b = 1; b < Start[k].size(); ++b) Start[k][b] += Start[k][b - 1];
+      Ids[k].assign(pFamily->NumCodes, 0);
+      std::vector<uint32_t> Fill(Start[k].begin(), Start[k].end() - 1);
+      for (uint32_t i = 0; i < pFamily->NumCodes; ++i) Ids[k][Fill[(pFamily->pCodes[i] >> Shift[k]) & Mask]++] = i;
     }
     return true;
   }
@@ -262,30 +262,30 @@ namespace {
 
 // Reads the border and payload cells of a quad with homography h; the code word goes to *rcode.
 // Returns the decision margin, or -1 (with *rcode 0) if the polarity is wrong.
-float SampleFamily(const FamilyTables &f, double sharpening, const Image *im, const double *h,
-                   uint64_t *rcode_out) {
-  *rcode_out = 0;
+float SampleFamily(const FamilyTables &f, double Sharpening, const Image *pImage, const double *h,
+                   uint64_t *pRcodeOut) {
+  *pRcodeOut = 0;
   const int w = f.w;
   // Grey models of the white and black border cells: intensity = C0 x + C1 y + C2.
   double B[2][3] = {{0, 0, 0}, {0, 0, 0}};
-  uint8_t read[kMaxBorder];
-  bool all[2] = {true, true};
+  uint8_t Read[kMaxBorder];
+  bool All[2] = {true, true};
   // The border samples projected in one pass over the table, which vectorises.
-  double border_x[kMaxBorder], border_y[kMaxBorder];
-  for (int k = 0; k < f.nborder; ++k) Project(h, f.bx[k], f.by[k], &border_x[k], &border_y[k]);
-  double value[kMaxBorder];
-  for (int k = 0; k < f.nborder; ++k) {
-    const int ix = border_x[k], iy = border_y[k];
-    read[k] = ix >= 0 && iy >= 0 && ix < im->width && iy < im->height;
-    value[k] = read[k] ? im->data[iy * im->stride + ix] : 0;
-    if (!read[k]) all[(k / w) & 1] = false;
+  double BorderX[kMaxBorder], BorderY[kMaxBorder];
+  for (int k = 0; k < f.Nborder; ++k) Project(h, f.bx[k], f.by[k], &BorderX[k], &BorderY[k]);
+  double Value[kMaxBorder];
+  for (int k = 0; k < f.Nborder; ++k) {
+    const int ix = BorderX[k], iy = BorderY[k];
+    Read[k] = ix >= 0 && iy >= 0 && ix < pImage->Width && iy < pImage->Height;
+    Value[k] = Read[k] ? pImage->pData[iy * pImage->Stride + ix] : 0;
+    if (!Read[k]) All[(k / w) & 1] = false;
   }
-  if (all[0] && all[1]) {
+  if (All[0] && All[1]) {
     // A white and a black run side by side: their sums do not wait for each other.
     for (int p = 0; p < 8; p += 2) {
       for (int i = 0; i < w; ++i) {
         const int k0 = p * w + i, k1 = k0 + w;
-        const double v0 = value[k0], v1 = value[k1];
+        const double v0 = Value[k0], v1 = Value[k1];
         B[0][0] += f.bx[k0] * v0;
         B[1][0] += f.bx[k1] * v1;
         B[0][1] += f.by[k0] * v0;
@@ -296,126 +296,126 @@ float SampleFamily(const FamilyTables &f, double sharpening, const Image *im, co
     }
   } else {
     for (int k = 0; k < 8 * w; ++k) {
-      if (!read[k]) continue;
+      if (!Read[k]) continue;
       double *b = B[(k / w) & 1];
-      b[0] += f.bx[k] * value[k];
-      b[1] += f.by[k] * value[k];
-      b[2] += value[k];
+      b[0] += f.bx[k] * Value[k];
+      b[1] += f.by[k] * Value[k];
+      b[2] += Value[k];
     }
   }
   double C[2][3];
   for (int m = 0; m < 2; ++m) {
-    if (all[m]) {
-      SolveWithInverse(f.full_inverse[m], B[m], C[m]);
+    if (All[m]) {
+      SolveWithInverse(f.FullInverse[m], B[m], C[m]);
       continue;
     }
-    NormalMatrix sums;
+    NormalMatrix Sums;
     for (int p = m; p < 8; p += 2) {
       for (int i = 0; i < w; ++i) {
         const int k = p * w + i;
-        if (read[k]) sums.Add(f.bx[k], f.by[k]);
+        if (Read[k]) Sums.Add(f.bx[k], f.by[k]);
       }
     }
-    double chol[9], inverse[9];
-    Chol3(sums.A, chol);
-    LowerInv3(chol, inverse);
-    SolveWithInverse(inverse, B[m], C[m]);
+    double Chol[9], Inverse[9];
+    Chol3(Sums.A, Chol);
+    LowerInv3(Chol, Inverse);
+    SolveWithInverse(Inverse, B[m], C[m]);
   }
   const double *cw = C[0], *cb = C[1];
-  const double white0 = cw[0] * 0 + cw[1] * 0 + cw[2];
-  const double black0 = cb[0] * 0 + cb[1] * 0 + cb[2];
-  if ((white0 - black0 < 0) != f.reversed) return -1;
+  const double White0 = cw[0] * 0 + cw[1] * 0 + cw[2];
+  const double Black0 = cb[0] * 0 + cb[1] * 0 + cb[2];
+  if ((White0 - Black0 < 0) != f.Reversed) return -1;
 
   const int tw = f.tw;
-  double values[kMaxGrid];
-  std::memset(values, 0, sizeof(double) * tw * tw);
-  bool finite = true;
-  double bit_x[64], bit_y[64];
-  for (size_t k = 0; k < f.bits.size(); ++k) Project(h, f.bits[k].x, f.bits[k].y, &bit_x[k], &bit_y[k]);
-  for (size_t k = 0; k < f.bits.size(); ++k) {
-    const FamilyTables::Bit &bit = f.bits[k];
-    const double v = ValueForPixel(im, bit_x[k], bit_y[k]);
+  double Values[kMaxGrid];
+  std::memset(Values, 0, sizeof(double) * tw * tw);
+  bool Finite = true;
+  double BitX[64], BitY[64];
+  for (size_t k = 0; k < f.Bits.size(); ++k) Project(h, f.Bits[k].x, f.Bits[k].y, &BitX[k], &BitY[k]);
+  for (size_t k = 0; k < f.Bits.size(); ++k) {
+    const FamilyTables::Bit &Bit = f.Bits[k];
+    const double v = ValueForPixel(pImage, BitX[k], BitY[k]);
     if (v == -1) continue;
-    const double thresh = ((cb[0] * bit.x + cb[1] * bit.y + cb[2]) + (cw[0] * bit.x + cw[1] * bit.y + cw[2])) / 2.0;
-    values[bit.cell] = v - thresh;
-    finite = finite && std::isfinite(thresh);
+    const double Thresh = ((cb[0] * Bit.x + cb[1] * Bit.y + cb[2]) + (cw[0] * Bit.x + cw[1] * Bit.y + cw[2])) / 2.0;
+    Values[Bit.Cell] = v - Thresh;
+    Finite = Finite && std::isfinite(Thresh);
   }
 
-  double sharp[64];
-  const int nbits = f.nbits;
-  if (finite) {
-    for (int i = 0; i < nbits; ++i) {
-      const FamilyTables::Bit &bit = f.bits[i];
+  double Sharp[64];
+  const int NumBits = f.NumBits;
+  if (Finite) {
+    for (int i = 0; i < NumBits; ++i) {
+      const FamilyTables::Bit &Bit = f.Bits[i];
       double s = 0;
-      if (bit.neighbour[0] >= 0) s += values[bit.neighbour[0]] * -1;
-      if (bit.neighbour[1] >= 0) s += values[bit.neighbour[1]] * -1;
-      s += values[bit.cell] * 4;
-      if (bit.neighbour[2] >= 0) s += values[bit.neighbour[2]] * -1;
-      if (bit.neighbour[3] >= 0) s += values[bit.neighbour[3]] * -1;
-      sharp[i] = s;
+      if (Bit.Neighbour[0] >= 0) s += Values[Bit.Neighbour[0]] * -1;
+      if (Bit.Neighbour[1] >= 0) s += Values[Bit.Neighbour[1]] * -1;
+      s += Values[Bit.Cell] * 4;
+      if (Bit.Neighbour[2] >= 0) s += Values[Bit.Neighbour[2]] * -1;
+      if (Bit.Neighbour[3] >= 0) s += Values[Bit.Neighbour[3]] * -1;
+      Sharp[i] = s;
     }
   } else {
     // Non-finite values: the sharpening kernel's zero taps matter, so run it over the whole grid.
-    double all_sharp[kMaxGrid];
+    double AllSharp[kMaxGrid];
     for (int y = 0; y < tw; y++) {
       for (int x = 0; x < tw; x++) {
-        all_sharp[y * tw + x] = 0;
+        AllSharp[y * tw + x] = 0;
         for (int i = 0; i < 3; i++) {
           for (int j = 0; j < 3; j++) {
             if ((y + i - 1) < 0 || (y + i - 1) > tw - 1 || (x + j - 1) < 0 || (x + j - 1) > tw - 1) continue;
-            static const double kernel[9] = {0, -1, 0, -1, 4, -1, 0, -1, 0};
-            all_sharp[y * tw + x] += values[(y + i - 1) * tw + (x + j - 1)] * kernel[i * 3 + j];
+            static const double s_Kernel[9] = {0, -1, 0, -1, 4, -1, 0, -1, 0};
+            AllSharp[y * tw + x] += Values[(y + i - 1) * tw + (x + j - 1)] * s_Kernel[i * 3 + j];
           }
         }
       }
     }
-    for (int i = 0; i < nbits; ++i) sharp[i] = all_sharp[f.bits[i].cell];
+    for (int i = 0; i < NumBits; ++i) Sharp[i] = AllSharp[f.Bits[i].Cell];
   }
 
-  float black_score = 0, white_score = 0;
-  float black_score_count = 1, white_score_count = 1;
-  uint64_t rcode = 0;
-  for (int i = 0; i < nbits; ++i) {
-    rcode = (rcode << 1);
-    const double v = values[f.bits[i].cell] + sharpening * sharp[i];
+  float BlackScore = 0, WhiteScore = 0;
+  float BlackScoreCount = 1, WhiteScoreCount = 1;
+  uint64_t Rcode = 0;
+  for (int i = 0; i < NumBits; ++i) {
+    Rcode = (Rcode << 1);
+    const double v = Values[f.Bits[i].Cell] + Sharpening * Sharp[i];
     if (v > 0) {
-      white_score += v;
-      white_score_count++;
-      rcode |= 1;
+      WhiteScore += v;
+      WhiteScoreCount++;
+      Rcode |= 1;
     } else {
-      black_score -= v;
-      black_score_count++;
+      BlackScore -= v;
+      BlackScoreCount++;
     }
   }
-  *rcode_out = rcode;
-  return fmin(white_score / white_score_count, black_score / black_score_count);
+  *pRcodeOut = Rcode;
+  return fmin(WhiteScore / WhiteScoreCount, BlackScore / BlackScoreCount);
 }
 
-// The lowest-numbered code within max_hamming bits of the word over the first rotation that has one.
-bool Lookup(const FamilyTables &f, uint64_t rcode, int *id, int *hamming, int *rotation) {
-  uint64_t r = rcode;
-  const uint64_t *codes = f.family->codes;
-  for (int rot = 0; rot < kRotations; ++rot, r = Rotate90(r, f.nbits)) {
-    uint32_t best = UINT32_MAX;
-    int best_distance = 0;
+// The lowest-numbered code within MaxHamming bits of the word over the first rotation that has one.
+bool Lookup(const FamilyTables &f, uint64_t Rcode, int *pId, int *pHamming, int *pRotation) {
+  uint64_t r = Rcode;
+  const uint64_t *pCodes = f.pFamily->pCodes;
+  for (int Rot = 0; Rot < kRotations; ++Rot, r = Rotate90(r, f.NumBits)) {
+    uint32_t Best = UINT32_MAX;
+    int BestDistance = 0;
     for (int k = 0; k < 4; ++k) {
-      const uint64_t value = (r >> f.shift[k]) & ((uint64_t{1} << f.block_bits[k]) - 1);
-      const uint32_t *ids = f.ids[k].data();
-      for (uint32_t pos = f.start[k][value]; pos < f.start[k][value + 1]; ++pos) {
-        const uint32_t i = ids[pos];
-        if (i >= best) break;
-        const int d = std::popcount(r ^ codes[i]);
-        if (d <= f.max_hamming) {
-          best = i;
-          best_distance = d;
+      const uint64_t Value = (r >> f.Shift[k]) & ((uint64_t{1} << f.BlockBits[k]) - 1);
+      const uint32_t *pIds = f.Ids[k].data();
+      for (uint32_t Pos = f.Start[k][Value]; Pos < f.Start[k][Value + 1]; ++Pos) {
+        const uint32_t i = pIds[Pos];
+        if (i >= Best) break;
+        const int d = std::popcount(r ^ pCodes[i]);
+        if (d <= f.MaxHamming) {
+          Best = i;
+          BestDistance = d;
           break;
         }
       }
     }
-    if (best != UINT32_MAX) {
-      *id = static_cast<int>(best);
-      *hamming = best_distance;
-      *rotation = rot;
+    if (Best != UINT32_MAX) {
+      *pId = static_cast<int>(Best);
+      *pHamming = BestDistance;
+      *pRotation = Rot;
       return true;
     }
   }
@@ -424,7 +424,7 @@ bool Lookup(const FamilyTables &f, uint64_t rcode, int *id, int *hamming, int *r
 
 }  // namespace
 
-bool ComputeHomography(const float p[4][2], Homography *out) {
+bool ComputeHomography(const float p[4][2], Homography *pOut) {
   double c[4][4];
   for (int i = 0; i < 4; i++) {
     c[i][0] = (i == 0 || i == 3) ? -1 : 1;
@@ -442,136 +442,136 @@ bool ComputeHomography(const float p[4][2], Homography *out) {
       c[3][0], c[3][1], 1,       0,       0, 0, -c[3][0] * c[3][2], -c[3][1] * c[3][2], c[3][2],
       0,       0,       0,       c[3][0], c[3][1], 1, -c[3][0] * c[3][3], -c[3][1] * c[3][3], c[3][3],
   };
-  const double epsilon = 1e-10;
-  for (int col = 0; col < 8; col++) {
-    double max_val = 0;
-    int max_val_idx = -1;
-    for (int row = col; row < 8; row++) {
-      const double val = std::fabs(A[row * 9 + col]);
-      if (val > max_val) {
-        max_val = val;
-        max_val_idx = row;
+  const double Epsilon = 1e-10;
+  for (int Col = 0; Col < 8; Col++) {
+    double MaxVal = 0;
+    int MaxValIdx = -1;
+    for (int Row = Col; Row < 8; Row++) {
+      const double Val = std::fabs(A[Row * 9 + Col]);
+      if (Val > MaxVal) {
+        MaxVal = Val;
+        MaxValIdx = Row;
       }
     }
-    if (max_val_idx < 0) return false;
-    if (max_val < epsilon) return false;
-    if (max_val_idx != col) {
-      for (int i = col; i < 9; i++) std::swap(A[col * 9 + i], A[max_val_idx * 9 + i]);
+    if (MaxValIdx < 0) return false;
+    if (MaxVal < Epsilon) return false;
+    if (MaxValIdx != Col) {
+      for (int i = Col; i < 9; i++) std::swap(A[Col * 9 + i], A[MaxValIdx * 9 + i]);
     }
-    for (int i = col + 1; i < 8; i++) {
-      const double f = A[i * 9 + col] / A[col * 9 + col];
-      A[i * 9 + col] = 0;
-      for (int j = col + 1; j < 9; j++) A[i * 9 + j] -= f * A[col * 9 + j];
+    for (int i = Col + 1; i < 8; i++) {
+      const double f = A[i * 9 + Col] / A[Col * 9 + Col];
+      A[i * 9 + Col] = 0;
+      for (int j = Col + 1; j < 9; j++) A[i * 9 + j] -= f * A[Col * 9 + j];
     }
   }
-  for (int col = 7; col >= 0; col--) {
-    double sum = 0;
-    for (int i = col + 1; i < 8; i++) sum += A[col * 9 + i] * A[i * 9 + 8];
-    A[col * 9 + 8] = (A[col * 9 + 8] - sum) / A[col * 9 + col];
+  for (int Col = 7; Col >= 0; Col--) {
+    double Sum = 0;
+    for (int i = Col + 1; i < 8; i++) Sum += A[Col * 9 + i] * A[i * 9 + 8];
+    A[Col * 9 + 8] = (A[Col * 9 + 8] - Sum) / A[Col * 9 + Col];
   }
   const double h[9] = {A[8], A[17], A[26], A[35], A[44], A[53], A[62], A[71], 1};
   if (Singular3(h)) return false;
-  std::memcpy(out->h, h, sizeof(h));
+  std::memcpy(pOut->h, h, sizeof(h));
   return true;
 }
 
 Decoder::Decoder() = default;
 Decoder::~Decoder() = default;
 
-bool Decoder::Refresh(std::span<const Family *const> families, double sharpening) {
-  sharpening_ = sharpening;
-  const int count = static_cast<int>(families.size());
-  if (count > kMaxFamilies) return false;
-  bool same = static_cast<int>(families_.size()) == count;
-  for (int i = 0; same && i < count; ++i) {
-    same = families_[i]->family == families[i] && families_[i]->max_hamming == families[i]->max_hamming;
+bool Decoder::Refresh(std::span<const Family *const> Families, double Sharpening) {
+  m_Sharpening = Sharpening;
+  const int Count = static_cast<int>(Families.size());
+  if (Count > kMaxFamilies) return false;
+  bool Same = static_cast<int>(m_pFamilies.size()) == Count;
+  for (int i = 0; Same && i < Count; ++i) {
+    Same = m_pFamilies[i]->pFamily == Families[i] && m_pFamilies[i]->MaxHamming == Families[i]->MaxHamming;
   }
-  if (!same) {
-    families_.clear();
-    for (int i = 0; i < count; ++i) families_.push_back(std::make_unique<FamilyTables>(families[i]));
+  if (!Same) {
+    m_pFamilies.clear();
+    for (int i = 0; i < Count; ++i) m_pFamilies.push_back(std::make_unique<FamilyTables>(Families[i]));
   }
-  for (const auto &f : families_) {
+  for (const auto &f : m_pFamilies) {
     if (!f->ok) return false;
   }
   return true;
 }
 
-bool Decoder::SampleCode(const float p[4][2], bool reversed_border, const Image *im, Homography *h,
-                         RawSample *raw) const {
+bool Decoder::SampleCode(const float p[4][2], bool ReversedBorder, const Image *pImage, Homography *h,
+                         RawSample *pRaw) const {
   if (!ComputeHomography(p, h)) return false;
-  *raw = RawSample{};
-  for (const auto &f : families_) {
-    if (f->reversed != reversed_border) continue;
-    raw->margin = SampleFamily(*f, sharpening_, im, h->h, &raw->rcode);
-    raw->valid = true;
+  *pRaw = RawSample{};
+  for (const auto &f : m_pFamilies) {
+    if (f->Reversed != ReversedBorder) continue;
+    pRaw->Margin = SampleFamily(*f, m_Sharpening, pImage, h->h, &pRaw->Rcode);
+    pRaw->Valid = true;
     break;
   }
   return true;
 }
 
-void Decoder::FillTag(const Family *family, int id, int hamming, int rotation, float margin,
-                      const double *h, DecodedTag *out) {
-  out->family = family;
-  out->id = id;
-  out->hamming = hamming;
-  out->rotation = rotation;
-  out->margin = margin;
-  const double theta = rotation * kPi / 2.0;
-  const double c = std::cos(theta), s = std::sin(theta);
+void Decoder::FillTag(const Family *pFamily, int Id, int Hamming, int Rotation, float Margin,
+                      const double *h, DecodedTag *pOut) {
+  pOut->pFamily = pFamily;
+  pOut->Id = Id;
+  pOut->Hamming = Hamming;
+  pOut->Rotation = Rotation;
+  pOut->Margin = Margin;
+  const double Theta = Rotation * kPi / 2.0;
+  const double c = std::cos(Theta), s = std::sin(Theta);
   const double R[9] = {c, -s, 0, s, c, 0, 0, 0, 1};
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
-      double acc = 0;
-      for (int k = 0; k < 3; ++k) acc += h[i * 3 + k] * R[k * 3 + j];
-      out->h[i * 3 + j] = acc;
+      double Acc = 0;
+      for (int k = 0; k < 3; ++k) Acc += h[i * 3 + k] * R[k * 3 + j];
+      pOut->h[i * 3 + j] = Acc;
     }
   }
-  Project(out->h, 0, 0, &out->c[0], &out->c[1]);
+  Project(pOut->h, 0, 0, &pOut->c[0], &pOut->c[1]);
   for (int i = 0; i < 4; i++) {
-    const int tcx = (i == 1 || i == 2) ? 1 : -1;
-    const int tcy = (i < 2) ? 1 : -1;
-    Project(out->h, tcx, tcy, &out->p[i][0], &out->p[i][1]);
+    const int Tcx = (i == 1 || i == 2) ? 1 : -1;
+    const int Tcy = (i < 2) ? 1 : -1;
+    Project(pOut->h, Tcx, Tcy, &pOut->p[i][0], &pOut->p[i][1]);
   }
 }
 
-int Decoder::Decode(const float p[4][2], bool reversed_border, const Image *im, Homography *h_out,
-                    RawSample *first, DecodedTag *out) const {
-  Homography local;
-  Homography *h = h_out ? h_out : &local;
+int Decoder::Decode(const float p[4][2], bool ReversedBorder, const Image *pImage, Homography *h_out,
+                    RawSample *pFirst, DecodedTag *pOut) const {
+  Homography Local;
+  Homography *h = h_out ? h_out : &Local;
   if (!ComputeHomography(p, h)) return -1;
-  if (first) *first = RawSample{};
-  int count = 0;
-  for (const auto &f : families_) {
-    if (f->reversed != reversed_border) continue;
-    uint64_t rcode;
-    const float margin = SampleFamily(*f, sharpening_, im, h->h, &rcode);
-    if (first && !first->valid) {
-      first->margin = margin;
-      first->rcode = rcode;
-      first->valid = true;
+  if (pFirst) *pFirst = RawSample{};
+  int Count = 0;
+  for (const auto &f : m_pFamilies) {
+    if (f->Reversed != ReversedBorder) continue;
+    uint64_t Rcode;
+    const float Margin = SampleFamily(*f, m_Sharpening, pImage, h->h, &Rcode);
+    if (pFirst && !pFirst->Valid) {
+      pFirst->Margin = Margin;
+      pFirst->Rcode = Rcode;
+      pFirst->Valid = true;
     }
-    if (!(margin >= 0)) continue;
-    int id, hamming, rotation;
-    if (!Lookup(*f, rcode, &id, &hamming, &rotation)) continue;
-    FillTag(f->family, id, hamming, rotation, margin, h->h, &out[count++]);
+    if (!(Margin >= 0)) continue;
+    int Id, Hamming, Rotation;
+    if (!Lookup(*f, Rcode, &Id, &Hamming, &Rotation)) continue;
+    FillTag(f->pFamily, Id, Hamming, Rotation, Margin, h->h, &pOut[Count++]);
   }
-  return count;
+  return Count;
 }
 
-Detection Decoder::ToDetection(const DecodedTag &tag) {
-  Detection det;
-  det.family = tag.family;
-  det.id = tag.id;
-  det.hamming = tag.hamming;
-  det.decision_margin = tag.margin;
-  std::memcpy(det.H, tag.h, sizeof(tag.h));
-  det.c[0] = tag.c[0];
-  det.c[1] = tag.c[1];
+Detection Decoder::ToDetection(const DecodedTag &Tag) {
+  Detection Det;
+  Det.pFamily = Tag.pFamily;
+  Det.Id = Tag.Id;
+  Det.Hamming = Tag.Hamming;
+  Det.DecisionMargin = Tag.Margin;
+  std::memcpy(Det.H, Tag.h, sizeof(Tag.h));
+  Det.c[0] = Tag.c[0];
+  Det.c[1] = Tag.c[1];
   for (int i = 0; i < 4; ++i) {
-    det.p[i][0] = tag.p[i][0];
-    det.p[i][1] = tag.p[i][1];
+    Det.p[i][0] = Tag.p[i][0];
+    Det.p[i][1] = Tag.p[i][1];
   }
-  return det;
+  return Det;
 }
 
 namespace {
@@ -585,9 +585,9 @@ void InitSegment(Segment *s, const double p0[2], const double p1[2]) {
   s->p[1] = p0[1];
   s->u[0] = p1[0] - p0[0];
   s->u[1] = p1[1] - p0[1];
-  const float mag = sqrtf(static_cast<float>(s->u[0] * s->u[0] + s->u[1] * s->u[1]));
-  s->u[0] /= mag;
-  s->u[1] /= mag;
+  const float Mag = sqrtf(static_cast<float>(s->u[0] * s->u[0] + s->u[1] * s->u[1]));
+  s->u[0] /= Mag;
+  s->u[1] /= Mag;
   s->p1[0] = p1[0];
   s->p1[1] = p1[1];
 }
@@ -598,18 +598,18 @@ double Coordinate(const Segment &s, const double q[2]) {
 
 bool SegmentsIntersect(const Segment &a, const Segment &b) {
   const double m00 = a.u[0], m01 = -b.u[0], m10 = a.u[1], m11 = -b.u[1];
-  const double det = m00 * m11 - m01 * m10;
-  if (std::fabs(det) < 0.00000001) return false;
-  const double i00 = m11 / det, i01 = -m01 / det;
+  const double Det = m00 * m11 - m01 * m10;
+  if (std::fabs(Det) < 0.00000001) return false;
+  const double i00 = m11 / Det, i01 = -m01 / Det;
   const double b00 = b.p[0] - a.p[0], b10 = b.p[1] - a.p[1];
   const double x00 = i00 * b00 + i01 * b10;
-  const double tmp[2] = {a.u[0] * x00 + a.p[0], a.u[1] * x00 + a.p[1]};
+  const double Tmp[2] = {a.u[0] * x00 + a.p[0], a.u[1] * x00 + a.p[1]};
 
-  double lo = Coordinate(a, a.p), hi = Coordinate(a, a.p1), c = Coordinate(a, tmp);
+  double lo = Coordinate(a, a.p), hi = Coordinate(a, a.p1), c = Coordinate(a, Tmp);
   if ((c < lo && c < hi) || (c > lo && c > hi)) return false;
   lo = Coordinate(b, b.p);
   hi = Coordinate(b, b.p1);
-  c = Coordinate(b, tmp);
+  c = Coordinate(b, Tmp);
   if ((c < lo && c < hi) || (c > lo && c > hi)) return false;
   return true;
 }
@@ -627,38 +627,38 @@ bool EdgesIntersect(const double a[4][2], const double b[4][2]) {
   return false;
 }
 
-bool ContainsPoint(const double poly[4][2], const double q[2]) {
-  int last_quadrant = 0;
-  int quad_acc = 0;
+bool ContainsPoint(const double Poly[4][2], const double q[2]) {
+  int LastQuadrant = 0;
+  int QuadAcc = 0;
   for (int i = 0; i <= 4; i++) {
-    const double *p = poly[i % 4];
-    int quadrant;
+    const double *p = Poly[i % 4];
+    int Quadrant;
     if (p[0] < q[0]) {
-      quadrant = (p[1] < q[1]) ? 2 : 1;
+      Quadrant = (p[1] < q[1]) ? 2 : 1;
     } else {
-      quadrant = (p[1] < q[1]) ? 3 : 0;
+      Quadrant = (p[1] < q[1]) ? 3 : 0;
     }
     if (i > 0) {
-      const int dquadrant = quadrant - last_quadrant;
-      switch (dquadrant) {
+      const int Dquadrant = Quadrant - LastQuadrant;
+      switch (Dquadrant) {
         case -3:
         case 1:
-          quad_acc++;
+          QuadAcc++;
           break;
         case -1:
         case 3:
-          quad_acc--;
+          QuadAcc--;
           break;
         case -2:
         case 2: {
-          const double *p0 = poly[i - 1];
+          const double *p0 = Poly[i - 1];
           const double nx = p[1] - q[1];
           const double ny = -p[0] + q[0];
-          const double dot = nx * (p0[0] - q[0]) + ny * (p0[1] - q[1]);
-          if (dot < 0) {
-            quad_acc -= 2;
+          const double Dot = nx * (p0[0] - q[0]) + ny * (p0[1] - q[1]);
+          if (Dot < 0) {
+            QuadAcc -= 2;
           } else {
-            quad_acc += 2;
+            QuadAcc += 2;
           }
           break;
         }
@@ -666,14 +666,14 @@ bool ContainsPoint(const double poly[4][2], const double q[2]) {
           break;
       }
     }
-    last_quadrant = quadrant;
+    LastQuadrant = Quadrant;
   }
-  return (quad_acc >= 2) || (quad_acc <= -2);
+  return (QuadAcc >= 2) || (QuadAcc <= -2);
 }
 
-void InteriorPoint(const double poly[4][2], double *p) {
-  p[0] = (poly[0][0] + poly[1][0] + poly[2][0]) / 3;
-  p[1] = (poly[0][1] + poly[1][1] + poly[2][1]) / 3;
+void InteriorPoint(const double Poly[4][2], double *p) {
+  p[0] = (Poly[0][0] + Poly[1][0] + Poly[2][0]) / 3;
+  p[1] = (Poly[0][1] + Poly[1][1] + Poly[2][1]) / 3;
 }
 
 bool Overlaps(const double a[4][2], const double b[4][2]) {
@@ -685,37 +685,37 @@ bool Overlaps(const double a[4][2], const double b[4][2]) {
   return ContainsPoint(b, p);
 }
 
-int PreferSmaller(int pref, double q0, double q1) {
-  if (pref) return pref;
+int PreferSmaller(int Pref, double q0, double q1) {
+  if (Pref) return Pref;
   if (q0 < q1) return -1;
   if (q1 < q0) return 1;
   return 0;
 }
 
 // Removes entry i by moving the last one into its place.
-void RemoveShuffle(DetectionList *list, size_t i) {
-  if (i + 1 < list->size()) (*list)[i] = list->back();
-  list->pop_back();
+void RemoveShuffle(DetectionList *pList, size_t i) {
+  if (i + 1 < pList->size()) (*pList)[i] = pList->back();
+  pList->pop_back();
 }
 
 }  // namespace
 
-void Reconcile(DetectionList *detections) {
-  DetectionList &d = *detections;
+void Reconcile(DetectionList *pDetections) {
+  DetectionList &d = *pDetections;
   for (int i0 = 0; i0 < static_cast<int>(d.size()); i0++) {
     for (int i1 = i0 + 1; i1 < static_cast<int>(d.size()); i1++) {
-      const Detection &det0 = d[i0], &det1 = d[i1];
-      if (det0.id != det1.id || det0.family != det1.family) continue;
-      if (!Overlaps(det0.p, det1.p)) continue;
+      const Detection &Det0 = d[i0], &Det1 = d[i1];
+      if (Det0.Id != Det1.Id || Det0.pFamily != Det1.pFamily) continue;
+      if (!Overlaps(Det0.p, Det1.p)) continue;
 
-      int pref = 0;
-      pref = PreferSmaller(pref, det0.hamming, det1.hamming);
-      pref = PreferSmaller(pref, -det0.decision_margin, -det1.decision_margin);
+      int Pref = 0;
+      Pref = PreferSmaller(Pref, Det0.Hamming, Det1.Hamming);
+      Pref = PreferSmaller(Pref, -Det0.DecisionMargin, -Det1.DecisionMargin);
       for (int i = 0; i < 4; i++) {
-        pref = PreferSmaller(pref, det0.p[i][0], det1.p[i][0]);
-        pref = PreferSmaller(pref, det0.p[i][1], det1.p[i][1]);
+        Pref = PreferSmaller(Pref, Det0.p[i][0], Det1.p[i][0]);
+        Pref = PreferSmaller(Pref, Det0.p[i][1], Det1.p[i][1]);
       }
-      if (pref < 0) {
+      if (Pref < 0) {
         RemoveShuffle(&d, i1);
         i1--;
       } else {
@@ -727,9 +727,9 @@ void Reconcile(DetectionList *detections) {
   }
 }
 
-void SortById(DetectionList *detections) {
-  std::stable_sort(detections->begin(), detections->end(),
-                   [](const Detection &l, const Detection &r) { return l.id < r.id; });
+void SortById(DetectionList *pDetections) {
+  std::stable_sort(pDetections->begin(), pDetections->end(),
+                   [](const Detection &l, const Detection &r) { return l.Id < r.Id; });
 }
 
-}  // namespace apriltag_vulkan::own
+}  // namespace vkat::own

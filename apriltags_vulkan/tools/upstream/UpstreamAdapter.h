@@ -22,55 +22,55 @@ extern "C" {
 namespace upstream {
 
 // A new upstream family of the given name, or null.
-inline apriltag_family_t *CreateFamily(const char *name) {
-  if (!std::strcmp(name, "tag36h11")) return tag36h11_create();
-  if (!std::strcmp(name, "tag25h9")) return tag25h9_create();
-  if (!std::strcmp(name, "tag16h5")) return tag16h5_create();
-  if (!std::strcmp(name, "tagCircle21h7")) return tagCircle21h7_create();
-  if (!std::strcmp(name, "tagCircle49h12")) return tagCircle49h12_create();
-  if (!std::strcmp(name, "tagStandard41h12")) return tagStandard41h12_create();
-  if (!std::strcmp(name, "tagStandard52h13")) return tagStandard52h13_create();
-  if (!std::strcmp(name, "tagCustom48h12")) return tagCustom48h12_create();
+inline apriltag_family_t *CreateFamily(const char *pName) {
+  if (!std::strcmp(pName, "tag36h11")) return tag36h11_create();
+  if (!std::strcmp(pName, "tag25h9")) return tag25h9_create();
+  if (!std::strcmp(pName, "tag16h5")) return tag16h5_create();
+  if (!std::strcmp(pName, "tagCircle21h7")) return tagCircle21h7_create();
+  if (!std::strcmp(pName, "tagCircle49h12")) return tagCircle49h12_create();
+  if (!std::strcmp(pName, "tagStandard41h12")) return tagStandard41h12_create();
+  if (!std::strcmp(pName, "tagStandard52h13")) return tagStandard52h13_create();
+  if (!std::strcmp(pName, "tagCustom48h12")) return tagCustom48h12_create();
   return nullptr;
 }
 
-inline void DestroyFamily(apriltag_family_t *f, const char *name) {
+inline void DestroyFamily(apriltag_family_t *f, const char *pName) {
   if (f == nullptr) return;
-  if (!std::strcmp(name, "tag36h11")) tag36h11_destroy(f);
-  else if (!std::strcmp(name, "tag25h9")) tag25h9_destroy(f);
-  else if (!std::strcmp(name, "tag16h5")) tag16h5_destroy(f);
-  else if (!std::strcmp(name, "tagCircle21h7")) tagCircle21h7_destroy(f);
-  else if (!std::strcmp(name, "tagCircle49h12")) tagCircle49h12_destroy(f);
-  else if (!std::strcmp(name, "tagStandard41h12")) tagStandard41h12_destroy(f);
-  else if (!std::strcmp(name, "tagStandard52h13")) tagStandard52h13_destroy(f);
-  else if (!std::strcmp(name, "tagCustom48h12")) tagCustom48h12_destroy(f);
+  if (!std::strcmp(pName, "tag36h11")) tag36h11_destroy(f);
+  else if (!std::strcmp(pName, "tag25h9")) tag25h9_destroy(f);
+  else if (!std::strcmp(pName, "tag16h5")) tag16h5_destroy(f);
+  else if (!std::strcmp(pName, "tagCircle21h7")) tagCircle21h7_destroy(f);
+  else if (!std::strcmp(pName, "tagCircle49h12")) tagCircle49h12_destroy(f);
+  else if (!std::strcmp(pName, "tagStandard41h12")) tagStandard41h12_destroy(f);
+  else if (!std::strcmp(pName, "tagStandard52h13")) tagStandard52h13_destroy(f);
+  else if (!std::strcmp(pName, "tagCustom48h12")) tagCustom48h12_destroy(f);
 }
 
 // The family of an upstream detection set.
-inline apriltag_vulkan::Detection ToDetection(const apriltag_detection_t *d, const apriltag_vulkan::Family *family = nullptr) {
-  apriltag_vulkan::Detection out;
-  out.family = family;
-  out.id = d->id;
-  out.hamming = d->hamming;
-  out.decision_margin = d->decision_margin;
-  if (d->H != nullptr) std::memcpy(out.H, d->H->data, sizeof(out.H));
-  out.c[0] = d->c[0];
-  out.c[1] = d->c[1];
+inline vkat::Detection ToDetection(const apriltag_detection_t *d, const vkat::Family *pFamily = nullptr) {
+  vkat::Detection Out;
+  Out.pFamily = pFamily;
+  Out.Id = d->id;
+  Out.Hamming = d->hamming;
+  Out.DecisionMargin = d->decision_margin;
+  if (d->H != nullptr) std::memcpy(Out.H, d->H->data, sizeof(Out.H));
+  Out.c[0] = d->c[0];
+  Out.c[1] = d->c[1];
   for (int k = 0; k < 4; ++k) {
-    out.p[k][0] = d->p[k][0];
-    out.p[k][1] = d->p[k][1];
+    Out.p[k][0] = d->p[k][0];
+    Out.p[k][1] = d->p[k][1];
   }
-  return out;
+  return Out;
 }
 
-inline std::vector<apriltag_vulkan::Detection> ToDetections(const zarray_t *z, const apriltag_vulkan::Family *family = nullptr) {
-  std::vector<apriltag_vulkan::Detection> out;
+inline std::vector<vkat::Detection> ToDetections(const zarray_t *z, const vkat::Family *pFamily = nullptr) {
+  std::vector<vkat::Detection> Out;
   for (int i = 0; i < zarray_size(z); ++i) {
     apriltag_detection_t *d = nullptr;
     zarray_get(const_cast<zarray_t *>(z), i, &d);
-    out.push_back(ToDetection(d, family));
+    Out.push_back(ToDetection(d, pFamily));
   }
-  return out;
+  return Out;
 }
 
 }  // namespace upstream

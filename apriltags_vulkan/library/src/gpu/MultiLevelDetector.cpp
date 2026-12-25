@@ -6,11 +6,11 @@
 #include <cmath>
 #include <utility>
 
-namespace apriltag_vulkan {
+namespace vkat {
 namespace {
 
 struct QuadShape {
-  double cx, cy, side;
+  double cx, cy, Side;
 };
 
 QuadShape ShapeOf(const DetectedQuad &q) {
@@ -21,50 +21,50 @@ QuadShape ShapeOf(const DetectedQuad &q) {
 
 // Whether two quads outline the same tag: centres within a third of a side, sides within a quarter.
 bool SameTag(const QuadShape &a, const QuadShape &b) {
-  const double side = std::max(a.side, b.side);
-  return std::hypot(a.cx - b.cx, a.cy - b.cy) < side / 3.0 && std::fabs(a.side - b.side) < side / 4.0;
+  const double Side = std::max(a.Side, b.Side);
+  return std::hypot(a.cx - b.cx, a.cy - b.cy) < Side / 3.0 && std::fabs(a.Side - b.Side) < Side / 4.0;
 }
 
 }  // namespace
 
-MultiLevelDetector::MultiLevelDetector(vk::Context &ctx, const DetectorConfig &base,
-                                       std::vector<LevelSpec> levels, vk::Lane *lane) {
-  pool_ = MakeWorkerPool(base);
+MultiLevelDetector::MultiLevelDetector(vk::Context &Ctx, const DetectorConfig &Base,
+                                       std::vector<LevelSpec> Levels, vk::Lane *pLane) {
+  m_pPool = MakeWorkerPool(Base);
   // Coarsest first, so a finer level's duplicate of a quad is the one dropped.
-  std::stable_sort(levels.begin(), levels.end(),
-                   [](const LevelSpec &a, const LevelSpec &b) { return a.decimation > b.decimation; });
-  for (const LevelSpec &spec : levels) {
-    DetectorConfig config = base;
-    config.decimation = spec.decimation;
-    config.box_decimate = spec.box;
-    config.min_tag_pixels = spec.min_tag_pixels;
-    config.max_tag_pixels = spec.max_tag_pixels;
-    Level level;
-    level.spec = spec;
-    level.detector = std::make_unique<GpuDetector>(ctx, lane != nullptr ? *lane : ctx.default_lane(), config);
-    level.detector->SetDecimationPool(pool_);
-    level.quad_decode = std::make_unique<QuadDecode>(config, pool_);
-    levels_.push_back(std::move(level));
+  std::stable_sort(Levels.begin(), Levels.end(),
+                   [](const LevelSpec &a, const LevelSpec &b) { return a.Decimation > b.Decimation; });
+  for (const LevelSpec &Spec : Levels) {
+    DetectorConfig Config = Base;
+    Config.Decimation = Spec.Decimation;
+    Config.BoxDecimate = Spec.Box;
+    Config.MinTagPixels = Spec.MinTagPixels;
+    Config.MaxTagPixels = Spec.MaxTagPixels;
+    Level NewLevel;
+    NewLevel.Spec = Spec;
+    NewLevel.pDetector = std::make_unique<GpuDetector>(Ctx, pLane != nullptr ? *pLane : Ctx.GetDefaultLane(), Config);
+    NewLevel.pDetector->SetDecimationPool(m_pPool);
+    NewLevel.pQuadDecode = std::make_unique<QuadDecode>(Config, m_pPool);
+    m_Levels.push_back(std::move(NewLevel));
   }
 }
 
-std::vector<DetectedQuad> MultiLevelDetector::Detect(const uint8_t *grey) {
-  std::vector<DetectedQuad> merged;
-  std::vector<QuadShape> shapes;
-  last_gpu_ms_ = 0.0;
-  for (Level &level : levels_) {
-    level.detector->Detect(grey);
-    last_gpu_ms_ += level.detector->last_profile().gpu_ms;
-    for (const DetectedQuad &q : level.quad_decode->Decode(level.detector->last_line_fit_points)) {
-      const QuadShape shape = ShapeOf(q);
-      const bool seen = std::any_of(shapes.begin(), shapes.end(),
-                                    [&](const QuadShape &s) { return SameTag(s, shape); });
-      if (seen) continue;
-      shapes.push_back(shape);
-      merged.push_back(q);
+std::vector<DetectedQuad> MultiLevelDetector::Detect(const uint8_t *pGrey) {
+  std::vector<DetectedQuad> Merged;
+  std::vector<QuadShape> Shapes;
+  m_LastGpuMs = 0.0;
+  for (Level &NewLevel : m_Levels) {
+    NewLevel.pDetector->Detect(pGrey);
+    m_LastGpuMs += NewLevel.pDetector->GetLastProfile().GpuMs;
+    for (const DetectedQuad &q : NewLevel.pQuadDecode->Decode(NewLevel.pDetector->LastLineFitPoints)) {
+      const QuadShape Shape = ShapeOf(q);
+      const bool Seen = std::any_of(Shapes.begin(), Shapes.end(),
+                                    [&](const QuadShape &s) { return SameTag(s, Shape); });
+      if (Seen) continue;
+      Shapes.push_back(Shape);
+      Merged.push_back(q);
     }
   }
-  return merged;
+  return Merged;
 }
 
-}  // namespace apriltag_vulkan
+}  // namespace vkat

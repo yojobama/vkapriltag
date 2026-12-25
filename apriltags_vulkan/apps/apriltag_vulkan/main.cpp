@@ -13,65 +13,65 @@
 
 namespace {
 
-volatile std::sig_atomic_t g_stop = 0;
-void HandleSignal(int) { g_stop = 1; }
+volatile std::sig_atomic_t g_Stop = 0;
+void HandleSignal(int) { g_Stop = 1; }
 
 // Dumps a greyscale frame as a binary PGM (P5) for visual checking.
-void DumpPgm(const std::string &path, const std::vector<uint8_t> &grey, uint32_t width,
-            uint32_t height) {
-  std::ofstream f(path, std::ios::binary);
-  f << "P5\n" << width << " " << height << "\n255\n";
-  f.write(reinterpret_cast<const char *>(grey.data()), grey.size());
+void DumpPgm(const std::string &Path, const std::vector<uint8_t> &Grey, uint32_t Width,
+            uint32_t Height) {
+  std::ofstream f(Path, std::ios::binary);
+  f << "P5\n" << Width << " " << Height << "\n255\n";
+  f.write(reinterpret_cast<const char *>(Grey.data()), Grey.size());
 }
 
 // A positive integer argument up to 65535; throws std::invalid_argument otherwise.
-uint32_t ParsePositive(const char *name, const std::string &text) {
-  size_t used = 0;
-  unsigned long value = 0;
+uint32_t ParsePositive(const char *pName, const std::string &Text) {
+  size_t Used = 0;
+  unsigned long Value = 0;
   try {
-    value = std::stoul(text, &used);
+    Value = std::stoul(Text, &Used);
   } catch (const std::exception &) {
-    used = 0;
+    Used = 0;
   }
-  if (used == 0 || used != text.size() || text[0] == '-' || value == 0 || value > 65535) {
-    throw std::invalid_argument(std::string(name) + " needs a positive integer, not '" + text +
+  if (Used == 0 || Used != Text.size() || Text[0] == '-' || Value == 0 || Value > 65535) {
+    throw std::invalid_argument(std::string(pName) + " needs a positive integer, not '" + Text +
                                 "'");
   }
-  return static_cast<uint32_t>(value);
+  return static_cast<uint32_t>(Value);
 }
 
 }  // namespace
 
-int main(int argc, char **argv) {
-  std::string device = "/dev/video0";
-  uint32_t width = 1280;
-  uint32_t height = 720;
-  std::string family_name = "tag36h11";
-  std::string dump_path;  // If non-empty, periodically dump the raw frame here.
-  int dump_every_n_frames = 0;
+int main(int Argc, char **pArgv) {
+  std::string GpuDevice = "/dev/video0";
+  uint32_t Width = 1280;
+  uint32_t Height = 720;
+  std::string FamilyName = "tag36h11";
+  std::string DumpPath;  // If non-empty, periodically dump the raw frame here.
+  int DumpEveryNFrames = 0;
 
   try {
-    for (int i = 1; i < argc; ++i) {
-      std::string arg = argv[i];
-      auto next = [&](const char *name) -> std::string {
-        if (i + 1 >= argc) throw std::invalid_argument(std::string("missing value for ") + name);
-        return argv[++i];
+    for (int i = 1; i < Argc; ++i) {
+      std::string Arg = pArgv[i];
+      auto Next = [&](const char *pName) -> std::string {
+        if (i + 1 >= Argc) throw std::invalid_argument(std::string("missing value for ") + pName);
+        return pArgv[++i];
       };
-      if (arg == "--device") {
-        device = next("--device");
-      } else if (arg == "--width") {
-        width = ParsePositive("--width", next("--width"));
-      } else if (arg == "--height") {
-        height = ParsePositive("--height", next("--height"));
-      } else if (arg == "--family") {
-        family_name = next("--family");
-      } else if (arg == "--dump") {
-        dump_path = next("--dump");
-      } else if (arg == "--dump-every") {
-        dump_every_n_frames =
-            static_cast<int>(ParsePositive("--dump-every", next("--dump-every")));
+      if (Arg == "--device") {
+        GpuDevice = Next("--device");
+      } else if (Arg == "--width") {
+        Width = ParsePositive("--width", Next("--width"));
+      } else if (Arg == "--height") {
+        Height = ParsePositive("--height", Next("--height"));
+      } else if (Arg == "--family") {
+        FamilyName = Next("--family");
+      } else if (Arg == "--dump") {
+        DumpPath = Next("--dump");
+      } else if (Arg == "--dump-every") {
+        DumpEveryNFrames =
+            static_cast<int>(ParsePositive("--dump-every", Next("--dump-every")));
       } else {
-        throw std::invalid_argument("unknown argument: " + arg);
+        throw std::invalid_argument("unknown argument: " + Arg);
       }
     }
   } catch (const std::exception &e) {
@@ -84,49 +84,49 @@ int main(int argc, char **argv) {
 
   try {
     // The camera first: the detector is built for the size the driver actually negotiated.
-    apriltag_vulkan::V4l2Capture capture(device, width, height);
-    if (capture.width() != width || capture.height() != height) {
-      std::cerr << "Requested " << width << "x" << height << " but device negotiated "
-               << capture.width() << "x" << capture.height() << "; adjust --width/--height."
+    vkat::V4l2Capture Capture(GpuDevice, Width, Height);
+    if (Capture.GetWidth() != Width || Capture.GetHeight() != Height) {
+      std::cerr << "Requested " << Width << "x" << Height << " but device negotiated "
+               << Capture.GetWidth() << "x" << Capture.GetHeight() << "; adjust --width/--height."
                << std::endl;
       return 1;
     }
 
-    apriltag_vulkan::DetectorOptions options;
-    options.width = width;
-    options.height = height;
-    options.families = {family_name};
-    options.refine_edges = false;  // Set to true to refine each quad's corners before decoding.
-    apriltag_vulkan::Detector detector(options);
+    vkat::DetectorOptions Options;
+    Options.Width = Width;
+    Options.Height = Height;
+    Options.Families = {FamilyName};
+    Options.RefineEdges = false;  // Set to true to refine each quad's corners before decoding.
+    vkat::Detector TagDetector(Options);
 
-    std::vector<uint8_t> grey;
-    uint64_t frame_index = 0;
-    std::cout << "AprilTag Vulkan detector running on " << device << " (" << width << "x"
-             << height << "), tag family " << family_name << ". Press Ctrl+C to stop."
+    std::vector<uint8_t> Grey;
+    uint64_t FrameIndex = 0;
+    std::cout << "AprilTag Vulkan detector running on " << GpuDevice << " (" << Width << "x"
+             << Height << "), tag family " << FamilyName << ". Press Ctrl+C to stop."
              << std::endl;
 
-    while (!g_stop) {
+    while (!g_Stop) {
       // A short timeout keeps Ctrl+C responsive when the stream stalls.
-      if (!capture.CaptureGreyFrame(grey, 200)) continue;
+      if (!Capture.CaptureGreyFrame(Grey, 200)) continue;
 
-      const apriltag_vulkan::Result &result = detector.Detect(grey.data());
-      const apriltag_vulkan::Timing &timing = result.timing;
+      const vkat::Result &FrameResult = TagDetector.Detect(Grey.data());
+      const vkat::Timing &FrameTiming = FrameResult.FrameTiming;
 
-      std::cout << "Frame " << frame_index << ": " << timing.candidates << " candidate quad(s), "
-                << result.detections.size() << " decoded tag(s). GPU(total=" << timing.gpu_ms
-                << " ms, submits=" << timing.submits << "), CPU(quad_decode=" << timing.quad_ms
-                << " ms, decode=" << timing.decode_ms << " ms)" << std::endl;
-      for (const apriltag_vulkan::Detection &d : result.detections) {
-        std::cout << "  id=" << d.id << " hamming=" << d.hamming << " margin=" << d.decision_margin
+      std::cout << "Frame " << FrameIndex << ": " << FrameTiming.Candidates << " candidate quad(s), "
+                << FrameResult.Detections.size() << " decoded tag(s). GPU(total=" << FrameTiming.GpuMs
+                << " ms, submits=" << FrameTiming.Submits << "), CPU(quad_decode=" << FrameTiming.QuadMs
+                << " ms, decode=" << FrameTiming.DecodeMs << " ms)" << std::endl;
+      for (const vkat::Detection &d : FrameResult.Detections) {
+        std::cout << "  id=" << d.Id << " hamming=" << d.Hamming << " margin=" << d.DecisionMargin
                   << " centre=(" << d.c[0] << ", " << d.c[1] << ")" << std::endl;
       }
 
-      if (!dump_path.empty() && dump_every_n_frames > 0 &&
-          frame_index % dump_every_n_frames == 0) {
-        DumpPgm(dump_path, grey, width, height);
+      if (!DumpPath.empty() && DumpEveryNFrames > 0 &&
+          FrameIndex % DumpEveryNFrames == 0) {
+        DumpPgm(DumpPath, Grey, Width, Height);
       }
 
-      ++frame_index;
+      ++FrameIndex;
     }
 
     std::cout << "Shutting down." << std::endl;
