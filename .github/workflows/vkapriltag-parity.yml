@@ -9,11 +9,11 @@ on:
   push:
     branches: [main]
     paths:
-      - "apriltags_vulkan/**"
+      - "vkapriltag/**"
       - ".github/workflows/vkapriltag-parity.yml"
   pull_request:
     paths:
-      - "apriltags_vulkan/**"
+      - "vkapriltag/**"
       - ".github/workflows/vkapriltag-parity.yml"
 
 jobs:
@@ -57,7 +57,7 @@ jobs:
             (echo "::error::no CPU/software Vulkan device found even with VK_ICD_FILENAMES=$VK_ICD_FILENAMES" && exit 1)
 
       - name: Configure (no upstream)
-        run: cmake -B build -S apriltags_vulkan -DCMAKE_BUILD_TYPE=Release
+        run: cmake -B build -S vkapriltag -DCMAKE_BUILD_TYPE=Release
 
       - name: Build (no upstream)
         run: cmake --build build -j
@@ -76,7 +76,7 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
       - name: Configure with upstream validation
-        run: cmake -B build-parity -S apriltags_vulkan -DCMAKE_BUILD_TYPE=Release -DVKAPRILTAG_UPSTREAM_VALIDATION=ON
+        run: cmake -B build-parity -S vkapriltag -DCMAKE_BUILD_TYPE=Release -DVKAPRILTAG_UPSTREAM_VALIDATION=ON
 
       - name: Build with upstream validation
         run: cmake --build build-parity -j

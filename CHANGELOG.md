@@ -1,8 +1,15 @@
 # Changelog
 
 All notable changes to vkapriltag. The current measurements are in
-[apriltags_vulkan/PERFORMANCE.md](apriltags_vulkan/PERFORMANCE.md), and the decision log is
-[apriltags_vulkan/DECISIONS.md](apriltags_vulkan/DECISIONS.md).
+[vkapriltag/PERFORMANCE.md](vkapriltag/PERFORMANCE.md), and the decision log is
+[vkapriltag/DECISIONS.md](vkapriltag/DECISIONS.md).
+
+## Unreleased
+
+### Changed
+
+- **The source folder is `vkapriltag/`** (was `apriltags_vulkan/`). Builds from source use `cmake -S vkapriltag`; packages and include paths are
+  unchanged.
 
 ## 2.0.0-pre4 (2026-12-25)
 

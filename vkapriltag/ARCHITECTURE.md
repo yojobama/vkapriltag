@@ -5,7 +5,7 @@ current-truth page: [DESIGN.md](DESIGN.md) says why it is built this way, [DECIS
 tried and what was dropped, [PERFORMANCE.md](PERFORMANCE.md) holds the numbers, the generated options reference and the
 measuring notes.
 
-Every statement below is checkable in the code; files are named relative to `apriltags_vulkan/library/` unless a path
+Every statement below is checkable in the code; files are named relative to `vkapriltag/library/` unless a path
 starts with `tests/`, `tools/` or `apps/`, and functions are named instead of line numbers.
 
 ## 1. Overview

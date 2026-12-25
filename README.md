@@ -12,10 +12,10 @@ upstream `apriltag`.
 
 | Document | What it is |
 | --- | --- |
-| [apriltags_vulkan/ARCHITECTURE.md](apriltags_vulkan/ARCHITECTURE.md) | The pipeline as built: GPU stages, submit structure, device-class forks, CPU tail, composites, tests, gotchas |
-| [apriltags_vulkan/DECISIONS.md](apriltags_vulkan/DECISIONS.md) | Every idea tried, kept or dropped, with the key number and what superseded it |
-| [apriltags_vulkan/PERFORMANCE.md](apriltags_vulkan/PERFORMANCE.md) | Environment variables and settings (generated), current numbers, per-device guidance, how to measure |
-| [apriltags_vulkan/DESIGN.md](apriltags_vulkan/DESIGN.md) | Why it is built this way |
+| [vkapriltag/ARCHITECTURE.md](vkapriltag/ARCHITECTURE.md) | The pipeline as built: GPU stages, submit structure, device-class forks, CPU tail, composites, tests, gotchas |
+| [vkapriltag/DECISIONS.md](vkapriltag/DECISIONS.md) | Every idea tried, kept or dropped, with the key number and what superseded it |
+| [vkapriltag/PERFORMANCE.md](vkapriltag/PERFORMANCE.md) | Environment variables and settings (generated), current numbers, per-device guidance, how to measure |
+| [vkapriltag/DESIGN.md](vkapriltag/DESIGN.md) | Why it is built this way |
 | [CHANGELOG.md](CHANGELOG.md) | Per-version changes |
 
 ## Pipeline
@@ -77,7 +77,7 @@ ctest --test-dir build --output-on-failure
 | `VKAPRILTAG_PGO` | `OFF` | `GENERATE` builds an instrumented library, `USE` rebuilds with the profile in `VKAPRILTAG_PGO_DIR` (`tools/pgo/train.sh` trains it; same build directory for both steps) |
 
 The golden and consumer tests need a Vulkan device (`APRILTAG_VK_ALLOW_CPU=1` runs them on lavapipe). Score a corpus with
-`apriltags_vulkan/tools/eval.sh` and measure with `vk_eval` (`PERFORMANCE.md` section 5). If no GPU driver is installed the loader
+`vkapriltag/tools/eval.sh` and measure with `vk_eval` (`PERFORMANCE.md` section 5). If no GPU driver is installed the loader
 hands back a software device that is 50 to 500 times slower; the detector refuses it unless `APRILTAG_VK_ALLOW_CPU=1`.
 
 ## Quick start
@@ -143,7 +143,7 @@ vkat::Detector TagDetector(Options, vkat::Device::Create(Settings));
 
 An index can change when drivers or GPUs do. To remember a choice, store `Gpu.Uuid` and `Gpu.Name` and look the index up at the next start.
 
-Python, and through the same SWIG interface Java and C# (experimental), are in [apriltags_vulkan/bindings/swig](apriltags_vulkan/bindings/swig/README.md).
+Python, and through the same SWIG interface Java and C# (experimental), are in [vkapriltag/bindings/swig](vkapriltag/bindings/swig/README.md).
 
 ## Install and use from CMake
 
@@ -230,7 +230,7 @@ environment variables and settings.
 ## Project layout
 
 ```
-apriltags_vulkan/
+vkapriltag/
   library/     GpuDetector, QuadDecode, TagDecoder, RefineEdges, OwnDecode, PolishFit, PoseEstimator, FramePipeline,
                TrackingDetector, MultiLevelDetector, the options registry; shaders/ (GLSL), include/ (public headers)
   apps/        interactive V4L2 sample app (Linux)

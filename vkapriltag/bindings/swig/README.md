@@ -5,7 +5,7 @@ tested; Java and C# are experimental: they are generated from the same file, but
 
 ## Python
 
-    cmake -S apriltags_vulkan -B build -DVKAPRILTAG_BUILD_SWIG=ON
+    cmake -S vkapriltag -B build -DVKAPRILTAG_BUILD_SWIG=ON
     cmake --build build --target vkapriltag_python
     ctest --test-dir build -R swig_python
 
@@ -41,8 +41,8 @@ later and the Python development files.
 
 ## Java and C#
 
-    swig -c++ -java   -I<repo>/apriltags_vulkan/library/include -outdir out vkapriltag.i
-    swig -c++ -csharp -I<repo>/apriltags_vulkan/library/include -outdir out vkapriltag.i
+    swig -c++ -java   -I<repo>/vkapriltag/library/include -outdir out vkapriltag.i
+    swig -c++ -csharp -I<repo>/vkapriltag/library/include -outdir out vkapriltag.i
 
 This writes the wrapper source and the proxy classes; build the wrapper with the static `vkapriltag` library into the
 shared library your runtime loads. Use `DetectBytes` for frames (the buffer form is Python only). These two targets are

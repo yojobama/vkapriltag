@@ -342,15 +342,15 @@ FodyWeavers.xsd
 *.msix
 *.msm
 *.msp
-/apriltags_vulkan/.idea/.gitignore
-/apriltags_vulkan/.idea/.name
-/apriltags_vulkan/.idea/apriltags_vulkan.iml
-/apriltags_vulkan/.idea/editor.xml
-/apriltags_vulkan/.idea/misc.xml
-/apriltags_vulkan/.idea/modules.xml
-/apriltags_vulkan/.idea/vcs.xml
+/vkapriltag/.idea/.gitignore
+/vkapriltag/.idea/.name
+/vkapriltag/.idea/apriltags_vulkan.iml
+/vkapriltag/.idea/editor.xml
+/vkapriltag/.idea/misc.xml
+/vkapriltag/.idea/modules.xml
+/vkapriltag/.idea/vcs.xml
 /.idea/workspace.xml
 
 # Local notes, not published
 /research/
-/apriltags_vulkan/archive/
+/vkapriltag/archive/

@@ -61,7 +61,7 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -B build -S apriltags_vulkan \
+          cmake -B build -S vkapriltag \
             -DCMAKE_BUILD_TYPE=Release \
             -DVKAPRILTAG_BUILD_APPS=OFF \
             -DVKAPRILTAG_BUILD_TOOLS=OFF \

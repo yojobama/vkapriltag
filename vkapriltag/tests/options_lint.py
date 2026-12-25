@@ -24,7 +24,7 @@ SUFFIXES = {".cpp", ".h", ".hpp", ".mm", ".py", ".sh", ".i", ".cmake", ".json"}
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--root", required=True, help="the apriltags_vulkan directory")
+    ap.add_argument("--root", required=True, help="the vkapriltag directory")
     ap.add_argument("--vk-eval", required=True)
     args = ap.parse_args()
     root = pathlib.Path(args.root)
