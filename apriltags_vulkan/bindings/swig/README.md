@@ -31,7 +31,8 @@ later and the Python development files.
 - The Python call releases the GIL while it runs.
 - Errors become exceptions: an invalid option is a `ValueError`, a Vulkan failure an `IOError`, anything else a
   `RuntimeError`, each with the library's message.
-- Enumerations are `vk.Mode_kSync`, `vk.Mode_kPipelined` and `vk.Mode_kTracking`.
+- Enumerations are `vk.Mode_kSync`, `vk.Mode_kPipelined`, `vk.Mode_kTracking` and, for `PollForCompletion`,
+  `vk.Toggle_kAuto`, `vk.Toggle_kOff` and `vk.Toggle_kOn`.
 
 ## Java and C#
 

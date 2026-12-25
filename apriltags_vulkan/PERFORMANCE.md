@@ -1,14 +1,14 @@
 # Performance and portability notes
 
-Reference page for running and measuring the library: how to be sure you are on the GPU (section 1), every environment
-switch (section 2, generated), the current measured numbers (section 3), per-device guidance (section 4) and how to
+Reference page for running and measuring the library: how to be sure you are on the GPU (section 1), the environment
+variables and settings (section 2, generated), the current measured numbers (section 3), per-device guidance (section 4) and how to
 measure and validate (section 5). How the pipeline works is in [ARCHITECTURE.md](ARCHITECTURE.md), why it is built this
 way in [DESIGN.md](DESIGN.md), and what was tried, with numbers, in [DECISIONS.md](DECISIONS.md).
 
 Targets: embedded ARM Mali-G610 (the deployment target), discrete AMD (Radeon RX 9060 XT / RDNA4), and discrete NVIDIA.
 The pipeline needs **only core Vulkan 1.1**. Optional extensions (8-bit storage, 64-bit atomics, conditional rendering,
 host-pointer import, dma-buf import) and subgroup operations are used when the device has them, and each has a fallback
-(the `APRILTAG_VK_FORCE_NO_*` variables in section 2 force them). The fallbacks reproduce the detections of the committed
+(the `force_no_*` settings in section 2 force them). The fallbacks reproduce the detections of the committed
 golden set exactly; the adaptive contrast floor, the fused threshold, compacted labelling and run counting need 8-bit
 storage, so without it the fixed contrast floor applies and detections can differ on noisy frames.
 
@@ -53,32 +53,42 @@ either, and that is deliberate.
 Sanity checks: `vulkaninfo --summary` should list your GPU; on Linux you need
 a working `/dev/dri`.
 
-## 2. Environment knobs
+## 2. Environment variables and settings
 
-All are optional; defaults are chosen from device limits. Every variable the library reads is a row of
-the registry in `library/src/common/Options.cpp`, and the tables below are generated from it
-(`vk_eval --list-options`); the `options_lint` test fails if they drift or if the library reads the
-environment anywhere else. Each variable is read once, when the object it configures is constructed
-(a detector, a decoder, the Vulkan context), or once per process for the few process-wide ones.
+All are optional; defaults are chosen from device limits. An application configures the library in code (`DetectorOptions`,
+`DeviceOptions`). The environment holds only what concerns the machine and debugging. The library reads seven variables:
 
-Precedence: an environment variable overrides the configuration field it matches. The Precedence
-column names the exceptions: `APRILTAG_CPU_THREADS` is used only when `cpu_threads` is 0; switches marked
-"can only enable" or "can only disable" never reverse a configured value; and
-variables with no configuration field are environment only. For the reasoning behind a switch, search
-`DECISIONS.md` for its name.
+- `APRILTAG_VK_ALLOW_CPU` permits a software Vulkan device.
+- `APRILTAG_VK_DEVICE` picks a device by its index.
+- `APRILTAG_VK_PIPELINE_CACHE=0` turns the on-disk pipeline cache off.
+- `APRILTAG_VK_CACHE_DIR` sets the directory of that cache.
+- `APRILTAG_VK_VALIDATION` enables the Khronos validation layer.
+- `APRILTAG_VK_TIMESTAMPS` adds the per-dispatch GPU timestamp breakdown.
+- `APRILTAG_VK_TRACE` names a Chrome-trace file, which is written when the last device is closed (section 5).
+
+None of them overrides a `DetectorOptions` field. `APRILTAG_VK_ALLOW_CPU`, `APRILTAG_VK_DEVICE`, `APRILTAG_VK_PIPELINE_CACHE`
+and `APRILTAG_VK_VALIDATION` do change the matching device setting (Precedence column). Any other variable that starts with
+`APRILTAG_VK_` or `APRILTAG_CPU_` has no effect; opening a device prints one warning line that names them.
+
+The internal settings are for tests and measurements. `vk_eval --set name=value` (repeatable, also `gpu_trace_test --set`)
+sets them. They are never read from the environment, and an application that uses `Detector` cannot set them.
+
+The tables below are generated from the registry in `library/src/common/Options.cpp` (`vk_eval --list-options`); the
+`options_lint` test fails if they drift or if the library reads the environment anywhere else. For the reasoning behind a
+setting, search `DECISIONS.md` for its name.
 
 <!-- options:begin -->
 ### Environment variables
 
 | Variable | Type | Default | Configuration field | Precedence | Effect |
 | --- | --- | --- | --- | --- | --- |
-| `APRILTAG_VK_ALLOW_CPU` | bool | off | `ContextOptions::allow_cpu_device` | can only enable | Permit a software Vulkan device (benchmarking and CI only). |
-| `APRILTAG_VK_DEVICE` | int | -1 (best score) | `ContextOptions::device_index` | overrides the field | Pick a physical device by index. |
-| `APRILTAG_VK_PIPELINE_CACHE` | bool | on | `ContextOptions::use_pipeline_cache` | can only disable | Any value other than a non-zero one disables the on-disk pipeline cache. |
+| `APRILTAG_VK_ALLOW_CPU` | bool | off | `ContextOptions::AllowCpuDevice` | can only enable | Permit a software Vulkan device (benchmarking and CI only). |
+| `APRILTAG_VK_DEVICE` | int | -1 (best score) | `ContextOptions::DeviceIndex` | overrides the field | Pick a physical device by index. |
+| `APRILTAG_VK_PIPELINE_CACHE` | bool | on | `ContextOptions::UsePipelineCache` | can only disable | Any value other than a non-zero one disables the on-disk pipeline cache. |
 | `APRILTAG_VK_CACHE_DIR` | string | platform cache directory |  | no field | Directory of the on-disk pipeline cache. |
-| `APRILTAG_VK_VALIDATION` | bool | off | `ContextOptions::enable_validation` | can only enable | Enable the Khronos validation layer if installed. |
+| `APRILTAG_VK_VALIDATION` | bool | off | `ContextOptions::EnableValidation` | can only enable | Enable the Khronos validation layer if installed. |
 | `APRILTAG_VK_TIMESTAMPS` | int | off |  | no field | Non-zero emits the per-dispatch GPU timestamp breakdown (tracing also enables it). |
-| `APRILTAG_VK_TRACE` | string | off |  | no field | Write a Chrome-trace JSON of the CPU and GPU spans to this file. |
+| `APRILTAG_VK_TRACE` | string | off |  | no field | Write a Chrome-trace JSON of the CPU and GPU spans to this file when the last device is closed. |
 | `LOCALAPPDATA` | string | unset |  | fallback | Windows: the pipeline cache is kept under %LOCALAPPDATA%\vkapriltag. |
 | `XDG_CACHE_HOME` | string | unset |  | fallback | Elsewhere: the pipeline cache is kept under $XDG_CACHE_HOME/vkapriltag. |
 | `HOME` | string | unset |  | fallback | Elsewhere, without XDG_CACHE_HOME: the cache is kept under $HOME/.cache/vkapriltag. |
@@ -87,16 +97,16 @@ variables with no configuration field are environment only. For the reasoning be
 
 | Setting | Type | Default | Configuration field | Precedence | Effect |
 | --- | --- | --- | --- | --- | --- |
-| `quadfit` | enum | dp | `DetectorConfig::quad_fit_method` | overrides the field | Corner seeding: dp or peaks (other values are ignored). |
-| `box_decimate` | bool | on | `DetectorConfig::box_decimate` | overrides the field | Average each decimation block instead of copying its top-left pixel. |
-| `adaptive_floor` | float | 2.0 | `DetectorConfig::adaptive_floor_scale` | overrides the field | Contrast floor as a multiple of the frame's median block range; 0 keeps the fixed floor. |
-| `max_points` | int | 0 (dense worst case) | `DetectorConfig::max_boundary_points` | overrides the field | Cap on boundary points per frame; must be positive. |
+| `quadfit` | enum | dp | `DetectorConfig::FitMethod` | overrides the field | Corner seeding: dp or peaks (other values are ignored). |
+| `box_decimate` | bool | on | `DetectorConfig::BoxDecimate` | overrides the field | Average each decimation block instead of copying its top-left pixel. |
+| `adaptive_floor` | float | 2.0 | `DetectorConfig::AdaptiveFloorScale` | overrides the field | Contrast floor as a multiple of the frame's median block range; 0 keeps the fixed floor. |
+| `max_points` | int | 0 (dense worst case) | `DetectorConfig::MaxBoundaryPoints` | overrides the field | Cap on boundary points per frame; must be positive. |
 | `sort_wg` | int | device maximum (256 integrated, 1024 other) |  | no field | Workgroup size of the point sort. |
 | `sort_split` | int | 1024 (bounded by shared memory) |  | no field | Blobs above this many points are sorted in runs of this length (power of two). |
 | `sort_counting` | bool | on for integrated GPUs, off with sort_split |  | no field | Sort blobs of more than 256 points by counting points per angle bin, in place of runs and merges. |
 | `sort_rank_all` | int | 256 |  | no field | Blobs of at most this many points are sorted by ranking every key; 0 disables. |
-| `keepalive_ms` | int | -1 (6 integrated, 0 other) | `DetectorConfig::keepalive_ms` | overrides the field | Milliseconds between keep-alive dispatches; 0 disables. |
-| `prewarm_lead_us` | int | -1 (3000) | `DetectorConfig::prewarm_lead_us` | overrides the field | Microseconds before the next frame is due that a pre-warm burst starts; 0 disables. |
+| `keepalive_ms` | int | -1 (6 integrated, 0 other) | `DetectorConfig::KeepaliveMs` | overrides the field | Milliseconds between keep-alive dispatches; 0 disables. |
+| `prewarm_lead_us` | int | -1 (3000) | `DetectorConfig::PrewarmLeadUs` | overrides the field | Microseconds before the next frame is due that a pre-warm burst starts; 0 disables. |
 | `fuse_submits` | bool | on when the readbacks are direct |  | can only disable | Record the last three submissions of a frame as one; 0 keeps the unfused flow. |
 | `uf_verify` | bool | off |  | no field | Run a second merge that checks the labelling converged, with a retry path. |
 | `prerecord` | bool | on when fused without a transfer lane |  | can only disable | Replay pre-recorded command buffers; 0 records every frame. |
@@ -106,19 +116,20 @@ variables with no configuration field are environment only. For the reasoning be
 | `uf_init_scan` | bool | on where supported |  | can only disable | Initialise the labelling with a workgroup scan; 0 uses uf_init and a compression. |
 | `count_runs` | bool | on for integrated GPUs |  | no field | Count blob sizes per run piece (needs the init scan). |
 | `bit_runs` | bool | on for integrated GPUs |  | no field | Label run starts found on bit masks instead of pixels (needs sparse labelling and a width of at least 4). |
-| `sparse` | bool | on | `DetectorConfig::sparse_labelling` | overrides the field | Dispatch the labelling over the cells that hold contrast only (needs fused threshold, init scan, count runs). |
+| `sparse` | bool | on | `DetectorConfig::SparseLabelling` | overrides the field | Dispatch the labelling over the cells that hold contrast only (needs fused threshold, init scan, count runs). |
 | `merge_x4` | bool | on for integrated GPUs |  | no field | Merge four pixels per thread (needs 8-bit storage and a width divisible by 4). |
 | `merge_band` | int | 8 discrete, 0 integrated or sparse |  | no field | Rows merged in bands of this many (power of two) before the band boundaries; 0 is one pass. |
 | `lean_tail` | bit mask | 3 integrated, 0 other |  | no field | Leaner tail: bit 1 fixed-grid kernels, bit 2 offsets from select. |
-| `wg` | int | device | `ContextOptions::workgroup_size_override` | overrides the field | 1D workgroup size (power of two, clamped to limits); must be positive. |
-| `wg2d` | WxH | device | `ContextOptions::workgroup_size_2d_x/y` | overrides the field | 2D workgroup size as <w>x<h>. |
-| `force_no_8bit` | bool | off | `ContextOptions::force_no_8bit_storage` | can only enable | Use the 32-bit-per-pixel shader family even where 8-bit storage exists. |
-| `force_no_subgroup` | bool | off | `ContextOptions::force_no_subgroup` | can only enable | Use the scalar shader variants even where subgroup operations exist. |
-| `force_no_int64_atomic` | bool | off | `ContextOptions::force_no_int64_atomics` | can only enable | Use the 32-bit atomic extents reduction. |
-| `force_no_conditional_rendering` | bool | off | `ContextOptions::force_no_conditional_rendering` | can only enable | Skip converged compression passes with the in-shader guard. |
-| `max_invocations` | int | device | `ContextOptions::max_invocations_override` | overrides the field | Pretend the device caps workgroups at this many invocations; must be positive. |
+| `wg` | int | device | `ContextOptions::WorkgroupSizeOverride` | overrides the field | 1D workgroup size (power of two, clamped to limits); must be positive. |
+| `wg2d` | WxH | device | `ContextOptions::WorkgroupSize2dX/Y` | overrides the field | 2D workgroup size as <w>x<h>. |
+| `force_no_8bit` | bool | off | `ContextOptions::ForceNo8bitStorage` | can only enable | Use the 32-bit-per-pixel shader family even where 8-bit storage exists. |
+| `force_no_subgroup` | bool | off | `ContextOptions::ForceNoSubgroup` | can only enable | Use the scalar shader variants even where subgroup operations exist. |
+| `force_no_int64_atomic` | bool | off | `ContextOptions::ForceNoInt64Atomics` | can only enable | Use the 32-bit atomic extents reduction. |
+| `force_no_conditional_rendering` | bool | off | `ContextOptions::ForceNoConditionalRendering` | can only enable | Skip converged compression passes with the in-shader guard. |
+| `max_invocations` | int | device | `ContextOptions::MaxInvocationsOverride` | overrides the field | Pretend the device caps workgroups at this many invocations; must be positive. |
 | `gpu_polish_tags` | int | 16 |  | no field | Tags the last frame must have had for the GPU to polish this one. |
 | `gpu_polish_quota` | int | 0 |  | no field | Tags the GPU polishes per frame; 0 balances them against the CPU. |
+
 <!-- options:end -->
 
 ## 3. Measured performance
@@ -154,7 +165,7 @@ The desktop, measured back to back on 2026-12-23 with a newer driver than the ta
 | Decimation 1 | 0.399 / 0.763 | 0.387 / 0.770 | 0.340 / 0.708 |
 | Decimation 2 | 0.339 / 0.629 | 0.277 / 0.537 | 0.240 / 0.450 |
 
-"Compatibility mode" is the 15-variable set that switches every 1.10 behaviour off (see CHANGELOG, "Upgrading").
+"Compatibility mode" is the 15-variable set that switched every 1.10 behaviour off (see CHANGELOG, "Upgrading"). Those variables no longer exist.
 At 1920x1080 the desktop median is 0.570 ms. Known regression against 1.9.0: candidate-rich frames (JPEG-like
 noise) at decimation 2 are 8 to 14% slower on the desktop, because the accuracy defaults refine and retry more
 candidates and box decimation exposes more candidates in noise.
@@ -186,7 +197,7 @@ found.
 At the defaults the corpus finds 97.0% of the 7,348 tags at decimation 1 and 97.3% at decimation 2 (7,129 and 7,146),
 with no false detections at decimation 1 and one at decimation 2 (the `tag16h5` family scene); median worst-corner
 error 0.012 px at both (2.0.0-pre3; 1.10.0: 0.018 / 0.017 px). v1.9.0 found 94.4% / 92.5% with 3 and 7 wrong ids outside the tag16h5 set. Opt-in
-accuracy features (`SMALL_RESCUE`, `HULL_QUAD`, `POLISH`) are in `DECISIONS.md` with their numbers.
+accuracy features (`SmallTagRescue`, `HullQuad`, `Polish`) are in `DECISIONS.md` with their numbers.
 
 The CPU reference NAPA 0.5.1, built with gcc -O3 and run single-threaded on the same corpus on the desktop: 97.3% recall,
 median 0.021 px, p95 0.100 px, frame median 0.094 ms (minimum tag
@@ -213,19 +224,20 @@ Corner accuracy and recall are on par.
 447 MiB at 1920x1080 before the 8-byte line-fit record (about 15% less now). That is fine on a discrete card and
 painful on a unified-memory part. Measured at 1920x1080, detection results identical in all cases:
 
-| `APRILTAG_VK_MAX_POINTS` | Device memory | Boundary points found |
+| `MaxBoundaryPoints` | Device memory | Boundary points found |
 | --- | --- | --- |
 | unset (dense worst case) | 447 MiB | 159144 |
 | 400000 | ~99 MiB | 159144 (no clamping) |
 | 200000 | 56 MiB | 159144 (no clamping) |
 | 100000 | ~36 MiB | 100000 (clamped, tag still decoded) |
 
-On Mali or any integrated GPU set `APRILTAG_VK_MAX_POINTS` to about twice the `boundary_points` your scenes report
-(`DetectProfile::boundary_points`; the profile line prints it). On discrete cards the default is fine.
+On Mali or any integrated GPU a cap of about twice the boundary points your scenes report
+(`DetectProfile::BoundaryPoints`; the profile line prints it) saves most of this memory: set
+`DetectorOptions::MaxBoundaryPoints`. On discrete cards the default is fine.
 
 **Chosen automatically from the device** (`ARCHITECTURE.md` section 4 lists every fork):
 
-- Workgroup sizes are specialisation constants taken from the device limits; sweeping `APRILTAG_VK_WG` on the Mali
+- Workgroup sizes are specialisation constants taken from the device limits; sweeping the `wg` setting on the Mali
   found the automatic choice (128) within noise of the best.
 - Unified memory: the grey frame is written straight into device-local host-visible memory. Discrete GPUs with a
   mappable device-local window (resizable BAR) do the same (-38 us per frame); otherwise there is a staging copy.
@@ -246,13 +258,12 @@ On Mali or any integrated GPU set `APRILTAG_VK_MAX_POINTS` to about twice the `b
   cores idle between frames and ramp slowly); `schedutil` is worse (11 to 17 ms). It is a system setting, not
   something the library can do for an application. CPU deep idle, GPU interrupt affinity and the Mali power policy
   made no difference.
-- The worker pool pins its threads to the four big cores (`cpu_big_cores`, default on; `APRILTAG_CPU_BIG_CORES=0`
-  turns it off): the CPU phase of candidate-rich frames falls 11 to 17% against the unpinned eight threads, and four
+- The worker pool pins its threads to the four big cores (`DetectorOptions::PinToBigCores`, default on): the CPU phase of candidate-rich frames falls 11 to 17% against the unpinned eight threads, and four
   unpinned threads are 20 to 40% worse than eight, so the pinning matters as well as the count.
 - Mali has no external GPU profiler; use `hwcnt_run` / `hwcnt_timeline` and `malioc` (section 5).
 
 **Desktop.** With several streams on one RX 9060 XT, spreading them over both compute families
-(`ContextOptions::expected_streams`, `Context::StreamSlot`) gives +82% at four streams over one queue; on the Mali
+(`DeviceOptions::ExpectedStreams`, `Context::StreamSlot`) gives +82% at four streams over one queue; on the Mali
 `StreamSlot` returns 0 because one shared queue is faster. Frames with gaps (camera rate) cost about twice as much
 without the pre-warm; it is on by default.
 
@@ -268,8 +279,8 @@ wrong.)
 ### Tests and the evaluation harness
 
 Build with the defaults (`cmake -S apriltags_vulkan -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j`) and run
-`ctest --test-dir build --output-on-failure`; it needs a Vulkan device only for `golden_detections`,
-`options_lint` and `installed_package_consumer` (lavapipe works with `APRILTAG_VK_ALLOW_CPU=1`). `ARCHITECTURE.md`
+`ctest --test-dir build --output-on-failure`; the golden, `facade_*`, `gpu_trace_*`, `swig_python` and
+`installed_package_consumer` tests need a Vulkan device (lavapipe works with `APRILTAG_VK_ALLOW_CPU=1`). `ARCHITECTURE.md`
 section 10 lists every test.
 
 `vk_eval` (`tools/vk_eval`) is the measuring tool. It runs a list of images through the detector and writes the
@@ -277,7 +288,8 @@ detections as a dump:
 
 ```
 vk_eval --list list.txt --out dump.txt --decimation 2 --iterations 50 --warmup 5 [--threads N] [--family tag16h5]
-        [--levels 4b:28:0,2b:14:40,1:8:20] [--small-rescue] [--ref] [--list-options]
+        [--levels 4b:28:0,2b:14:40,1:8:20] [--small-rescue] [--hull-quad] [--polish] [--gpu-refine] [--gpu-polish]
+        [--cpu-threshold] [--set name=value] [--facade] [--ref] [--list-options]
 ```
 
 It prints a `TIME` line per frame and a median. Timing from a harness with fewer than 20 iterations, or while another
@@ -355,10 +367,9 @@ On Mali, `hwcnt_run <command>` (`tools/mali_counters`, built with
 analysis, `malioc -c Mali-G610 --vulkan --compute <shader>.spv` from Arm Performance Studio (Linux
 x86-64 or Windows host).
 
-For per-dispatch GPU timing, `APRILTAG_VK_TIMESTAMPS=1` adds a timestamp-span
+For GPU timing, `APRILTAG_VK_TIMESTAMPS=1` adds a timestamp-span
 breakdown plus the gaps between spans, separating intra-submit gaps from
-submit boundaries, and `APRILTAG_VK_DISPATCH_TIMES=1` (with `APRILTAG_VK_PRERECORD=0`) times every
-dispatch on its own. Each timestamp waits for the work before it, which adds about 4 us per dispatch
+submit boundaries. Each timestamp waits for the work before it, which adds about 4 us per dispatch
 on the Mali and overstates transfer fills; confirm a saving with an interleaved `Detect()` comparison.
 
 On the RX 9060 XT, RenderDoc adds what the in-app timestamps cannot: every command timed on its own
@@ -368,7 +379,7 @@ present to mark it, so the validate tool captures one through RenderDoc's in-app
 built with `renderdoc_app.h` found by CMake:
 
 ```
-ENABLE_VULKAN_RENDERDOC_CAPTURE=1 APRILTAG_VK_PRERECORD=0 apriltag_vulkan_validate --data img.pgm \
+ENABLE_VULKAN_RENDERDOC_CAPTURE=1 apriltag_vulkan_validate --data img.pgm \
     --iterations 25 --renderdoc-capture 20 --renderdoc-file out/frame
 RDOC_CAP=out/frame_capture.rdc RDOC_OUT=frame.tsv qrenderdoc --python tools/renderdoc/rdoc_counters.py
 ```
@@ -385,7 +396,7 @@ with `MESA_VK_TRACE=rgp MESA_VK_TRACE_PER_SUBMIT=1` (the per-submit flag is
 what makes it work for a headless compute app with no `vkQueuePresentKHR`).
 RenderDoc needs an artificial frame boundary for the same reason, and Mali
 exposes no external GPU profiler at all — there, attribute cost by external
-wall-clock deltas while varying a knob or the input size.
+wall-clock deltas while varying a setting or the input size.
 
 ### Tracing and per-quad profiling
 
@@ -397,7 +408,7 @@ file for https://ui.perfetto.dev. Both work in either validate tool and with `--
 - Each pool worker, the GPU-driver thread and a "GPU" track get their own rows. The GPU track is the
   existing `APRILTAG_VK_TIMESTAMPS` spans placed on the host timeline by pinning the first span to the
   first submission's host time, so expect a constant offset of tens of microseconds, not drift.
-- Library users call `prof::Enable(true)` (or set `APRILTAG_VK_TRACE=<path>` and call
+- In-tree programs call `prof::Enable(true)` (or set `APRILTAG_VK_TRACE=<path>` and call
   `prof::EnableFromEnv()`) **before constructing `GpuDetector`**, which creates the timestamp pool at
   construction, then `prof::Summary()` / `prof::WriteTrace()` while no frame is in flight.
 - Cost: a disabled scope is one relaxed atomic load. A before/after comparison on the RX 9060 XT showed
