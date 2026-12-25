@@ -58,7 +58,7 @@ most frames of a slow scene), `MultiLevelDetector` (several decimations; slower 
 ## Build and test
 
 ```sh
-cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S vkapriltag -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
@@ -184,7 +184,10 @@ One `Detector` replaces the separate stages, and libapriltag's types are gone.
 Failures throw `vkat::Error`. Options are set in code: no environment variable overrides `DetectorOptions`
 (`PERFORMANCE.md` section 2 lists the few that are read).
 
-## Moving from 2.0.0-pre1, pre2 or pre3
+## Moving from a 2.0.0 pre-release
+
+From 2.0.0-pre4 only building from source changes: the source folder is `vkapriltag/` (was `apriltags_vulkan/`), so use
+`cmake -S vkapriltag`. The rest of this section is for 2.0.0-pre1, pre2 and pre3.
 
 The namespace is now `vkat` (was `apriltag_vulkan`). Names are in Pascal case, so `pipeline_depth` is `PipelineDepth`,
 `decision_margin` is `DecisionMargin` and so on. These do not follow that rule mechanically:
@@ -206,14 +209,14 @@ Most environment variables are gone. The [changelog](CHANGELOG.md) has the compl
 
 ## Performance
 
-Medians over the 26-scenario corpus at the defaults:
+Medians over the 26-scenario corpus at the defaults, both versions timed in turn on the same frames:
 
-| | v1.9.0 | v1.10.0 | 2.0.0-pre3 |
-| --- | --- | --- | --- |
-| Tags found, decimation 1 / 2 | 94.4% / 92.5% | 97.0% / 97.3% | 97.0% / 97.3% |
-| Median corner error (worst corner), decimation 1 | 0.041 px | 0.018 px | 0.012 px |
-| Frame total, RX 9060 XT, decimation 1 / 2 | 0.923 / 0.556 ms | 0.356 / 0.299 ms | 0.340 / 0.240 ms |
-| Frame total, Orange Pi 5 Plus, decimation 1 / 2 | 2.549 / 1.230 ms | 1.058 / 0.743 ms | 0.872 / 0.513 ms |
+| | v1.10.1 | 2.0.0 |
+| --- | --- | --- |
+| Tags found, decimation 1 / 2 | 97.0% / 97.3% | 97.0% / 97.3% |
+| Median corner error (worst corner), decimation 1 | 0.018 px | 0.012 px |
+| Frame total, RX 9060 XT, decimation 1 / 2 | 0.372 / 0.345 ms | 0.296 / 0.230 ms |
+| Frame total, Orange Pi 5 Plus, decimation 1 / 2 | 1.329 / 0.833 ms | 0.875 / 0.516 ms |
 
 A good CPU detector can be faster on small frames; the GPU path pays off on large frames and at decimation 1. On the Orange Pi set the A76 CPU governors to `performance` (`PERFORMANCE.md` section 4). Per-version detail is in the
 [changelog](CHANGELOG.md).

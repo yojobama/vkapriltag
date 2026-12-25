@@ -4,9 +4,36 @@ All notable changes to vkapriltag. The current measurements are in
 [vkapriltag/PERFORMANCE.md](vkapriltag/PERFORMANCE.md), and the decision log is
 [vkapriltag/DECISIONS.md](vkapriltag/DECISIONS.md).
 
-## Unreleased
+## 2.0.0 (2026-12-25)
 
-### Changed
+One `Detector` class replaces the separate stages of 1.x, and the library no longer depends on libapriltag. It is faster than 1.10 and places
+corners more accurately. Code for 1.x has to be changed: the README has a guide ("Moving from 1.x").
+
+### Since 1.10
+
+- **One public class.** `Detector` handles synchronous, pipelined and tracking detection, several decimation levels and poses. A `Device` can be
+  shared by several detectors, and `Device::List()` shows the GPUs. Failures throw `Error` with a code.
+- **No libapriltag.** Building fetches nothing, and the packages need only Vulkan. The decoding step matches libapriltag's bit for bit in our
+  tests.
+- **Faster than 1.10.1**, median frame time at decimation 1 / 2: 1.329 / 0.833 to 0.875 / 0.516 ms on the Orange Pi 5 Plus (34% and 38% less), and
+  0.372 / 0.345 to 0.296 / 0.230 ms on the RX 9060 XT (20% and 33% less).
+- **More accurate.** The median worst-corner error falls from 0.018 to 0.012 px, with the same share of tags found (97.0% / 97.3%). Motion-blurred
+  tags gain most.
+- **Pose estimator** (`PoseEstimator`), usable without a GPU or a detector: lens distortion (OpenCV's standard model), both possible poses and how
+  hard they are to tell apart.
+- **Fewer surprises.** A GPU reset is reported as an error instead of "no tags", options are set in code, and only 7 environment variables are left.
+- **Python bindings**, tested; Java and C# are experimental.
+- **Optional, off by default:** corner polish, the small-tag rescue, the hull fit, and refinement and polish on integrated GPUs.
+
+The sections of the four pre-releases below have the details.
+
+### Known limits
+
+- Tested on an ARM Mali-G610 and an AMD RX 9060 XT. NVIDIA and Intel GPUs are untested with this version.
+- Lens distortion is corrected in the pose, not in the detection, and fisheye lenses are not supported.
+- `ImportHostFrame` and the Java and C# bindings are experimental.
+
+### Changed since 2.0.0-pre4
 
 - **The source folder is `vkapriltag/`** (was `apriltags_vulkan/`). Builds from source use `cmake -S vkapriltag`; packages and include paths are
   unchanged.

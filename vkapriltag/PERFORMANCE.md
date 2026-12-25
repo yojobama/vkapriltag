@@ -134,18 +134,17 @@ setting, search `DECISIONS.md` for its name.
 
 ## 3. Measured performance
 
-**How current these numbers are.** The Orange Pi was timed as a whole with 2.0.0-pre3 on 2026-12-23 (section 3.1). The
-desktop's last whole-corpus timing is the v1.10.0 validation; later changes were timed there one
-at a time and are listed separately.
+**How current these numbers are.** Both machines were timed over the whole corpus with 2.0.0 on 2026-12-25 (section 3.1). The effects of
+single changes in sections 3.2 and 3.3 were measured when each was made.
 
 Machines: the **Orange Pi 5 Plus** (Mali-G610, RK3588 with 4x A76 + 4x A55, Linux, GCC, `Release`, governors on
 `performance`, section 4) and the **desktop** (RX 9060 XT, Ryzen 5 5600X, Windows 11, MSVC, `Release`). All
 numbers are medians unless said otherwise; the desktop GPU alternates between two clock states from one
 process to the next, so its GPU rows move by a few percent between runs.
 
-### 3.1 Whole-frame time, v1.10.0
+### 3.1 Whole-frame time
 
-Per-frame total (upload, GPU, CPU tail), over the whole corpus (4,003 frames on the desktop, 1,116 on the
+v1.10.0 against v1.9.0. Per-frame total (upload, GPU, CPU tail), over the whole corpus (4,003 frames on the desktop, 1,116 on the
 Orange Pi; `tools/napa_corpus`), median / 95th percentile in ms, best of two rounds per frame:
 
 | | v1.9.0 | v1.10.0 compatibility mode | v1.10.0 defaults |
@@ -155,18 +154,21 @@ Orange Pi; `tools/napa_corpus`), median / 95th percentile in ms, best of two rou
 | Orange Pi, decimation 1 | 2.549 / 6.339 | 2.485 / 6.058 | 1.058 / 2.400 |
 | Orange Pi, decimation 2 | 1.230 / 2.809 | 1.191 / 2.723 | 0.743 / 1.499 |
 
-2.0.0-pre3 on the Orange Pi, every second frame of the corpus (2,102 frames), four threads on the A76 cores, best of two
-rounds per frame: **0.872 / 2.105 ms** at decimation 1 and **0.513 / 0.959 ms** at decimation 2.
+2.0.0 against v1.10.1, timed in turn on 2026-12-25 on the same frames, median / 95th percentile in ms:
 
-The desktop, measured back to back on 2026-12-23 with a newer driver than the table above (4,003 frames, best of two rounds per frame):
+| | v1.10.1 | 2.0.0 |
+| --- | --- | --- |
+| Desktop, decimation 1 | 0.372 / 0.714 | 0.296 / 0.625 |
+| Desktop, decimation 2 | 0.345 / 0.631 | 0.230 / 0.431 |
+| Orange Pi, decimation 1 | 1.329 / 3.297 | 0.875 / 2.118 |
+| Orange Pi, decimation 2 | 0.833 / 1.754 | 0.516 / 0.961 |
 
-| | v1.10.1 | 2.0.0-pre2 | 2.0.0-pre3 |
-| --- | --- | --- | --- |
-| Decimation 1 | 0.399 / 0.763 | 0.387 / 0.770 | 0.340 / 0.708 |
-| Decimation 2 | 0.339 / 0.629 | 0.277 / 0.537 | 0.240 / 0.450 |
+The desktop ran all 4,203 frames, best of three rounds per frame, with a newer driver than in the first table. The Orange Pi ran every second frame
+(2,102) with four threads on the A76 cores, best of two rounds. The two tables use different frames, so their numbers cannot be compared with each
+other. 2.0.0-pre3, timed in the same way, is within 4% of 2.0.0 on the desktop and within 1% on the Orange Pi, which is run-to-run noise.
 
 "Compatibility mode" is the 15-variable set that switched every 1.10 behaviour off (see CHANGELOG, "Upgrading"). Those variables no longer exist.
-At 1920x1080 the desktop median is 0.570 ms. Known regression against 1.9.0: candidate-rich frames (JPEG-like
+v1.10.0 at 1920x1080 has a desktop median of 0.570 ms. Its known regression against 1.9.0: candidate-rich frames (JPEG-like
 noise) at decimation 2 are 8 to 14% slower on the desktop, because the accuracy defaults refine and retry more
 candidates and box decimation exposes more candidates in noise.
 
@@ -196,7 +198,7 @@ found.
 
 At the defaults the corpus finds 97.0% of the 7,348 tags at decimation 1 and 97.3% at decimation 2 (7,129 and 7,146),
 with no false detections at decimation 1 and one at decimation 2 (the `tag16h5` family scene); median worst-corner
-error 0.012 px at both (2.0.0-pre3; 1.10.0: 0.018 / 0.017 px). v1.9.0 found 94.4% / 92.5% with 3 and 7 wrong ids outside the tag16h5 set. Opt-in
+error 0.012 px at both (2.0.0; 1.10.0: 0.018 / 0.017 px). v1.9.0 found 94.4% / 92.5% with 3 and 7 wrong ids outside the tag16h5 set. Opt-in
 accuracy features (`SmallTagRescue`, `HullQuad`, `Polish`) are in `DECISIONS.md` with their numbers.
 
 The CPU reference NAPA 0.5.1, built with gcc -O3 and run single-threaded on the same corpus on the desktop: 97.3% recall,
