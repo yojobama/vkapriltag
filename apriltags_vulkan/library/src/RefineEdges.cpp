@@ -17,12 +17,14 @@ using geom::BilinearAt;
 
 constexpr int kMaxProfilePoints = 96;
 
-// Moves each corner to the intersection of its two adjacent fitted lines.
+// Moves each corner to the intersection of its two adjacent fitted lines; a degenerate intersection keeps the corner.
+// Lines: [Ex Ey nx ny] of each side, side i running from corner i to corner i + 1.
+// pQuad: the quad whose corners are moved.
 void IntersectLines(const double Lines[4][4], Quad *pQuad) {
   for (int i = 0; i < 4; i++) {
     double x, y, Det;
     geom::LineCorner(Lines[i], Lines[(i + 1) & 3], &x, &y, &Det);
-    // A degenerate intersection keeps the existing corner (as upstream).
+    // As upstream.
     if (std::fabs(Det) > 0.001) {
       pQuad->p[(i + 1) & 3][0] = x;
       pQuad->p[(i + 1) & 3][1] = y;
@@ -38,6 +40,9 @@ struct SideSampler {
   double nx, ny, Mag, xm, ym;
   float Fnx, Fny;
 
+  // Sets up the frame of one side.
+  // q: the quad, which must outlive this.
+  // Edge: the side, 0 to 3, from corner Edge to the next.
   SideSampler(const Quad *q, int Edge) : pQuad(q), a(Edge), b((Edge + 1) & 3) {
     nx = q->p[b][1] - q->p[a][1];
     ny = -q->p[b][0] + q->p[a][0];
@@ -54,18 +59,22 @@ struct SideSampler {
     ym = 0.5 * (q->p[a][1] + q->p[b][1]);
   }
 
-  // The point a fraction alpha of the way from corner b to corner a.
+  // Gives the point a fraction of the way from corner b to corner a.
+  // Alpha: the fraction, 0 to 1.
+  // x, y: receive the point.
   void PointAt(double Alpha, double *x, double *y) const {
     *x = Alpha * pQuad->p[a][0] + (1 - Alpha) * pQuad->p[b][0];
     *y = Alpha * pQuad->p[a][1] + (1 - Alpha) * pQuad->p[b][1];
   }
 
-  // The number of profiles, one per `Spacing` pixels, at least 8 and at most kMaxProfilePoints.
+  // Returns the number of profiles, one per Spacing pixels, at least 8 and at most kMaxProfilePoints.
+  // Spacing: in pixels.
   int Profiles(double Spacing) const {
     return std::min(kMaxProfilePoints, std::max(8, static_cast<int>(Mag / Spacing)));
   }
 
-  // The side's line, [Ex Ey nx ny], left where it was.
+  // Gives the side's line as it was.
+  // Line: receives [Ex Ey nx ny].
   void KeepLine(double Line[4]) const {
     Line[0] = xm;
     Line[1] = ym;
@@ -73,7 +82,10 @@ struct SideSampler {
     Line[3] = ny;
   }
 
-  // The side's line from a fit relative to the midpoint: its centre offset and normal angle.
+  // Gives the side's line from a fit relative to the midpoint.
+  // mx, my: offset of the line's centre from the midpoint.
+  // NormalTheta: angle of its normal, in radians.
+  // Line: receives [Ex Ey nx ny].
   void FittedLine(double mx, double my, double NormalTheta, double Line[4]) const {
     Line[0] = xm + mx;
     Line[1] = ym + my;
@@ -82,8 +94,12 @@ struct SideSampler {
   }
 };
 
+// Refines a quad by upstream's gradient search: along each side the squared gradient's centre of mass, then a line fit.
+// Decimation: the detector's decimation; it sets the search radius.
+// pImage: the image.
+// pQuad: the quad, refined in place.
 template <typename Sample>
-void RefineEdgesT(int QuadDecimate, const Image *pImage, Quad *pQuad) {
+void RefineEdgesT(int Decimation, const Image *pImage, Quad *pQuad) {
   double Lines[4][4];  // for each line, [Ex Ey nx ny]
 
   for (int Edge = 0; Edge < 4; Edge++) {
@@ -94,7 +110,7 @@ void RefineEdgesT(int QuadDecimate, const Image *pImage, Quad *pQuad) {
 
     double Mx = 0, My = 0, Mxx = 0, Mxy = 0, Myy = 0, N = 0;
 
-    const int Range = QuadDecimate + 1;
+    const int Range = Decimation + 1;
     const int StepsPerUnit = 4;
     const int MaxSteps = 2 * StepsPerUnit * Range + 1;
     const Sample StepLength = Sample(1) / StepsPerUnit;
@@ -202,8 +218,14 @@ constexpr int kMaxDifferences = 32;      // its pixel differences per profile
 constexpr int kPrefetchProfiles = 8;     // how far ahead it asks for the pixels of its profiles
 constexpr double kCrossingCells = 0.6;  // ramps wider than this many cells use the halfway crossing
 
-// Weighted total-least-squares line through the points (relative to the side's midpoint): its centre
-// and normal angle. Points far from the line are dropped and the line refitted.
+// Fits a weighted total-least-squares line through points given relative to the side's midpoint. Points far from the
+// line are dropped and the line refitted.
+// pBxs, pBys: the points; compacted in place when some are dropped.
+// ws: their weights, compacted with them.
+// Used: number of points.
+// Range: search radius in pixels; it sets how far a point may lie from the line.
+// mx, my: receive the line's centre.
+// pNormalTheta: receives the angle of its normal, in radians.
 void FitSide(double *pBxs, double *pBys, double *ws, int Used, double Range, double *mx, double *my,
              double *pNormalTheta) {
   auto Fit = [&](int n) {
@@ -238,12 +260,16 @@ void FitSide(double *pBxs, double *pBys, double *ws, int Used, double Range, dou
   if (Kept < Used && Kept >= 3 && 2 * Kept >= Used) Fit(Kept);
 }
 
-// One pass: profiles within `Range` pixels either side of each current side, the sides refitted and
-// intersected into new corners. Reports the mean width of the gradient lobes in *edge_width.
-// With `Cell` > 0, an edge whose ramp is wider than 0.6 of a cell is placed where
-// the image crosses halfway between the white and black a half cell either side of it, which stays
-// exact for any symmetric blur under about two cells (the gradient's centre of mass does not).
-// Returns false, leaving the quad as it was, if a side's fit is degenerate.
+// Takes profiles within Range either side of each side, refits the sides and intersects them into new corners. With
+// Cell > 0, an edge whose ramp is wider than 0.6 of a cell is placed where the image crosses halfway between the white
+// and black a half cell either side of it, which stays exact for any symmetric blur under about two cells (the
+// gradient's centre of mass does not). Returns false, leaving the quad as it was, if Range needs too many taps.
+// Range: search radius in pixels.
+// Cell: cell size in pixels, 0 if unknown.
+// pImage: the image.
+// pQuad: the quad, refined in place.
+// pEdgeWidth: receives the mean width of the gradient lobes in pixels, 0 if none.
+// pTruncated: if given, receives the fraction of lobes that run into a window end.
 bool ProfilePass(float Range, double Cell, const Image *pImage, Quad *pQuad,
                  double *pEdgeWidth, double *pTruncated = nullptr) {
   const int Taps = 2 * static_cast<int>(Range / kProfileStep) + 3;
@@ -337,11 +363,13 @@ bool ProfilePass(float Range, double Cell, const Image *pImage, Quad *pQuad,
   return true;
 }
 
-// For quads whose edges are motion-blurred. Each profile spans the outer quiet zone to the middle of
-// the border; the edge is placed where it crosses halfway between the side's white and black levels
-// (the white from the outer end, the black from the inner end), which is exact for a symmetric blur.
-// *ramp receives the median 20% to 80% rise. Returns false, leaving the quad as it was, if no side
-// could be refitted.
+// Refits a motion-blurred quad. Each profile spans the outer quiet zone to the middle of the border; the edge is placed
+// where it crosses halfway between the side's white (outer end) and black (inner end) levels, which is exact for a
+// symmetric blur. Returns false, leaving the quad as it was, if no side could be refitted.
+// Cell: cell size in pixels.
+// pImage: the image.
+// pQuad: the quad, refined in place.
+// pRamp: if given, receives the median 20% to 80% rise in pixels; unchanged if nothing was measured.
 bool LevelPass(double Cell, const Image *pImage, Quad *pQuad, double *pRamp = nullptr) {
   const double r_out = std::min(0.5 * Cell, 20.0), r_in = std::min(0.5 * Cell, 20.0);
   const float Step = static_cast<float>(std::max<double>(kProfileStep, std::min(1.0, (r_in + r_out) / kLevelTaps)));
@@ -456,6 +484,8 @@ bool LevelPass(double Cell, const Image *pImage, Quad *pQuad, double *pRamp = nu
 struct SquareMap {
   double a, b, c, d, e, f, g, h;
 
+  // Computes the map.
+  // q: the quad.
   explicit SquareMap(const Quad *q) {
     const double dx1 = q->p[1][0] - q->p[2][0], dx2 = q->p[3][0] - q->p[2][0];
     const double dy1 = q->p[1][1] - q->p[2][1], dy2 = q->p[3][1] - q->p[2][1];
@@ -472,6 +502,9 @@ struct SquareMap {
     f = q->p[0][1];
   }
 
+  // Maps a point of the unit square into the image.
+  // u, v: the point in the square.
+  // x, y: receive the image position.
   void Apply(double u, double v, double *x, double *y) const {
     const double w = 1.0 / (g * u + h * v + 1);
     *x = (a * u + b * v + c) * w;
@@ -479,8 +512,10 @@ struct SquareMap {
   }
 };
 
-// Centre of mass of the strongest positive gradient lobe of prof[from..to] (falling: the strongest
-// negative one); -1 if there is none.
+// Returns the centre of mass, in taps of pProf, of the strongest gradient lobe in pProf[From..to]; -1 if there is none.
+// pProf: the profile; one tap either side of the range is read too.
+// From, to: first and last tap, both included, at most 62 apart.
+// Falling: takes the strongest negative lobe instead of the strongest positive one.
 double LobeCentroid(const float *pProf, int From, int to, bool Falling) {
   float p[64], g[64], Best = 0;
   int bj = -1;
@@ -500,7 +535,14 @@ double LobeCentroid(const float *pProf, int From, int to, bool Falling) {
   return From - 1 + sj / sg;
 }
 
-// n evenly spaced samples from (x0, y0) to (x1, y1), and their spacing in pixels; false outside the image.
+// Takes evenly spaced samples from one point to another. Returns false if the points coincide or either is outside the
+// image.
+// pImage: the image.
+// x0, y0: the first sample, in pixel-edge coordinates.
+// x1, y1: the last sample.
+// n: number of samples, at least 2.
+// pProf: receives the samples.
+// pStep: receives their spacing in pixels.
 bool SampleSegment(const Image *pImage, double x0, double y0, double x1, double y1, int n, float *pProf, double *pStep) {
   const double Length = std::hypot(x1 - x0, y1 - y0);
   *pStep = Length / (n - 1);
@@ -508,10 +550,15 @@ bool SampleSegment(const Image *pImage, double x0, double y0, double x1, double 
                                         static_cast<float>((x1 - x0) / Length), static_cast<float>((y1 - y0) / Length), n, pProf);
 }
 
-// The distance in pixels by which the edges between the payload's black and white cells have moved into the
-// black: positive when black regions are smaller than their cells, about 0 when only the border is irregular.
-// Fits shift = delta * polarity + scale * (line - middle), as the fitted outline may be smaller than the tag.
-// Returns false with too few edges of either polarity.
+// Measures how far the edges between the payload's black and white cells have moved into the black: positive when black
+// regions are smaller than their cells, about 0 when only the border is irregular. Fits shift = delta * polarity +
+// scale * (line - middle), as the fitted outline may be smaller than the tag. Returns false with too few edges of
+// either polarity or more than 16 cells.
+// q: the fitted outline.
+// WidthCells: border width of the tag in cells.
+// pImage: the image.
+// Mid: grey level separating black cells from white ones.
+// pShrink: receives delta in pixels.
 bool PayloadShrink(const Quad *q, int WidthCells, const Image *pImage, double Mid, double *pShrink) {
   constexpr int kN = 17;
   const SquareMap Map(q);
@@ -567,10 +614,13 @@ bool PayloadShrink(const Quad *q, int WidthCells, const Image *pImage, double Mi
   return true;
 }
 
-// Clipped exposure shrinks every black region by about the same distance delta, so a border that
-// should be one cell wide measures cell - 2 delta while the fitted outline is itself 2 delta small.
-// Measures the border's width across white payload cells and returns delta in pixels (0 when the
-// levels are not clipped, too few cells can be measured, or the sides disagree).
+// Clipped exposure shrinks every black region by about the same distance delta, so a border that should be one cell
+// wide measures cell - 2 delta while the fitted outline is itself 2 delta small. Measures the border's width across
+// white payload cells and returns delta in pixels (0 when the levels are not clipped, too few cells can be measured, or
+// the sides disagree).
+// q: the fitted outline.
+// WidthCells: border width of the tag in cells.
+// pImage: the image.
 double ClipBias(const Quad *q, int WidthCells, const Image *pImage) {
   const double Cells = WidthCells;
   const SquareMap Map(q);
@@ -649,7 +699,9 @@ double ClipBias(const Quad *q, int WidthCells, const Image *pImage) {
   return Delta;
 }
 
-// Moves every side of the quad outward by d pixels and re-intersects them.
+// Moves every side of a quad outward and re-intersects them.
+// q: the quad, changed in place.
+// d: the distance in pixels.
 void GrowQuad(Quad *q, double d) {
   double cx = 0, cy = 0, px[4], py[4], dx[4], dy[4];
   for (int k = 0; k < 4; ++k) {
@@ -679,9 +731,13 @@ void GrowQuad(Quad *q, double d) {
   }
 }
 
-// The first pass on whole pixels: each profile runs along the pixel row or column nearest the side's normal, one per
-// row or column; the edge is the centre of mass of the differences between neighbouring pixels.
-// Returns false, leaving the quad as it was, for wide ramps or ones that run into the window ends (a blurred quad).
+// Runs the first pass on whole pixels: each profile runs along the pixel row or column nearest the side's normal, one
+// per row or column; the edge is the centre of mass of the differences between neighbouring pixels. Returns false,
+// leaving the quad as it was, for wide ramps or ones that run into the window ends (a blurred quad).
+// Range: search radius in pixels.
+// Cell: cell size in pixels.
+// pImage: the image.
+// pQuad: the quad, refined in place.
 bool PixelPass(float Range, double Cell, const Image *pImage, Quad *pQuad) {
   double Lines[4][4], WidthSum = 0, RowsTotal = 0;
   int WidthN = 0, Touching = 0;
@@ -823,13 +879,23 @@ bool PixelPass(float Range, double Cell, const Image *pImage, Quad *pQuad) {
 }
 
 // Moves the sides out where the clipped exposure of the tag shrank it.
+// WidthAtBorder: border width of the tag in cells.
+// pImage: the image.
+// pQuad: the quad, changed in place.
 void CorrectClipBias(int WidthAtBorder, const Image *pImage, Quad *pQuad) {
   const double Delta = ClipBias(pQuad, WidthAtBorder, pImage);
   if (Delta != 0) GrowQuad(pQuad, Delta);
 }
 
-void RefineEdgesProfile(int QuadDecimate, int WidthAtBorder, const Image *pImage, Quad *pQuad, const GpuRefined *pGpu) {
-  float Reach = static_cast<float>(QuadDecimate + 1);
+// Refines a quad: the whole-pixel pass (or the GPU's result), else dense profiles with narrower or halfway-crossing
+// refits, then the clipping correction.
+// Decimation: the detector's decimation; it sets the search radius.
+// WidthAtBorder: border width of the tag in cells, 0 if unknown.
+// pImage: the full-resolution image.
+// pQuad: the quad, refined in place.
+// pGpu: if given, stands in for the whole-pixel pass.
+void RefineEdgesProfile(int Decimation, int WidthAtBorder, const Image *pImage, Quad *pQuad, const GpuRefined *pGpu) {
+  float Reach = static_cast<float>(Decimation + 1);
   double EdgeWidth = 0;
   // The cell size in pixels, from the first family's border width; 0 when there is none.
   double Cell = 0;
@@ -849,7 +915,7 @@ void RefineEdgesProfile(int QuadDecimate, int WidthAtBorder, const Image *pImage
     }
   }
   if (!ProfilePass(Reach, Cell, pImage, pQuad, &EdgeWidth, &Truncated)) {
-    RefineEdgesT<double>(QuadDecimate, pImage, pQuad);
+    RefineEdgesT<double>(Decimation, pImage, pQuad);
     return;
   }
   if (Cell <= 0) return;
@@ -889,6 +955,7 @@ namespace testing {
 void RefineEdgesExact(int Decimation, const Image *pImage, Quad *pQuad) { RefineEdgesT<double>(Decimation, pImage, pQuad); }
 
 void IntersectLines(const double Lines[4][4], Quad *pQuad) { vkat::IntersectLines(Lines, pQuad); }
+
 void FitSide(double *pBxs, double *pBys, double *ws, int Used, double Range, double *mx, double *my,
              double *pNormalTheta) {
   vkat::FitSide(pBxs, pBys, ws, Used, Range, mx, my, pNormalTheta);

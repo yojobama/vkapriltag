@@ -25,6 +25,8 @@ namespace vkat::vk {
 
 namespace {
 
+// Returns the name of a result code, or "VK_ERROR_<other>" for one not listed.
+// r: the result code.
 const char *VkResultName(VkResult r) {
   switch (r) {
     case VK_SUCCESS: return "VK_SUCCESS";
@@ -46,6 +48,8 @@ const char *VkResultName(VkResult r) {
   }
 }
 
+// Returns a readable name for a device type.
+// t: the device type.
 const char *DeviceTypeName(VkPhysicalDeviceType t) {
   switch (t) {
     case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return "integrated GPU";
@@ -56,8 +60,10 @@ const char *DeviceTypeName(VkPhysicalDeviceType t) {
   }
 }
 
-// True when `PhysicalDevice` lists `pExtensionName` among its device extensions (extensions must
-// be requested at vkCreateDevice even if promoted to core in a later version).
+// Returns true if the device lists an extension (extensions must be requested at vkCreateDevice even if promoted to
+// core in a later version).
+// PhysicalDevice: the device.
+// pExtensionName: the extension's name.
 bool DeviceHasExtension(VkPhysicalDevice PhysicalDevice, const char *pExtensionName) {
   uint32_t Count = 0;
   vkEnumerateDeviceExtensionProperties(PhysicalDevice, nullptr, &Count, nullptr);
@@ -69,8 +75,9 @@ bool DeviceHasExtension(VkPhysicalDevice PhysicalDevice, const char *pExtensionN
   return false;
 }
 
-// Whether the device exposes VK_KHR_8bit_storage with storageBuffer8BitAccess and VK_KHR_shader_float16_int8 with
+// Returns true if the device has VK_KHR_8bit_storage with storageBuffer8BitAccess and VK_KHR_shader_float16_int8 with
 // shaderInt8; the _u8 shaders use both.
+// PhysicalDevice: the device.
 bool Supports8BitStorage(VkPhysicalDevice PhysicalDevice) {
   if (!DeviceHasExtension(PhysicalDevice, "VK_KHR_8bit_storage") ||
       !DeviceHasExtension(PhysicalDevice, "VK_KHR_shader_float16_int8")) {
@@ -92,8 +99,9 @@ bool Supports8BitStorage(VkPhysicalDevice PhysicalDevice) {
   return Storage8bit.storageBuffer8BitAccess == VK_TRUE && Int8.shaderInt8 == VK_TRUE;
 }
 
-// Whether the device supports 64-bit atomics on storage buffers: the extension,
-// shaderBufferInt64Atomics and the core shaderInt64 feature.
+// Returns true if the device supports 64-bit atomics on storage buffers: the extension, shaderBufferInt64Atomics and
+// the core shaderInt64 feature.
+// PhysicalDevice: the device.
 bool SupportsInt64Atomics(VkPhysicalDevice PhysicalDevice) {
   if (!DeviceHasExtension(PhysicalDevice, "VK_KHR_shader_atomic_int64")) return false;
 
@@ -109,7 +117,8 @@ bool SupportsInt64Atomics(VkPhysicalDevice PhysicalDevice) {
          Features2.features.shaderInt64 == VK_TRUE;
 }
 
-// Queries VK_EXT_conditional_rendering and its conditionalRendering feature.
+// Returns true if the device has VK_EXT_conditional_rendering and its conditionalRendering feature.
+// PhysicalDevice: the device.
 bool SupportsConditionalRendering(VkPhysicalDevice PhysicalDevice) {
   if (!DeviceHasExtension(PhysicalDevice, "VK_EXT_conditional_rendering")) return false;
 
@@ -124,14 +133,16 @@ bool SupportsConditionalRendering(VkPhysicalDevice PhysicalDevice) {
   return Conditional.conditionalRendering == VK_TRUE;
 }
 
-// Largest power of two <= v (v >= 1).
+// Returns the largest power of two <= v, or 1 for 0.
+// v: the upper bound.
 uint32_t FloorPow2(uint32_t v) {
   uint32_t r = 1;
   while ((r << 1) != 0 && (r << 1) <= v) r <<= 1;
   return r;
 }
 
-// Devices are ranked so that a software implementation never outranks real hardware.
+// Returns the rank of a device type, higher being better; a software implementation never outranks real hardware.
+// t: the device type.
 int ScoreDeviceType(VkPhysicalDeviceType t) {
   switch (t) {
     case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return 4;
@@ -142,6 +153,8 @@ int ScoreDeviceType(VkPhysicalDeviceType t) {
   }
 }
 
+// Returns true if the device has a compute queue family.
+// Dev: the device.
 bool HasComputeQueue(VkPhysicalDevice Dev) {
   uint32_t n = 0;
   vkGetPhysicalDeviceQueueFamilyProperties(Dev, &n, nullptr);
@@ -164,7 +177,11 @@ void CheckVk(VkResult Result, const char *pWhat) {
 
 namespace {
 
-// Embedded shaders have no directory to hash, so PipelineCache gets the build-time corpus digest.
+// Returns a pipeline cache keyed by the embedded shaders' digest, or by the files in SHADER_DIR when none are embedded.
+// Device: the logical device.
+// PhysicalDevice: its physical device.
+// Enabled: false gives a null cache.
+// Verbose: prints what happens to the cache to stderr.
 PipelineCache MakePipelineCache(VkDevice Device, VkPhysicalDevice PhysicalDevice, bool Enabled,
                                 bool Verbose) {
   if (HasEmbeddedShaders()) {
@@ -188,7 +205,7 @@ void Context::Init(const ContextOptions &OptionsIn, const std::string *pDeviceNa
     ~Cleanup() {
       if (pSelf != nullptr) pSelf->Destroy();
     }
-  } Cleanup{this};
+  } Guard{this};
   ContextOptions ContextSettings = OptionsIn;
   // Environment variables and overrides, so the same binary can be retargeted at runtime.
   WarnIgnoredEnvironmentVariables();
@@ -227,7 +244,7 @@ void Context::Init(const ContextOptions &OptionsIn, const std::string *pDeviceNa
   if (ContextSettings.Verbose) {
     std::cerr << DescribeDevice() << std::endl;
   }
-  Cleanup.pSelf = nullptr;
+  Guard.pSelf = nullptr;
 }
 
 Context::~Context() { Destroy(); }
@@ -457,7 +474,7 @@ void Context::CreateLogicalDevice(const ContextOptions &ContextSettings) {
   }
 
   // Shaders target core Vulkan 1.1 compute with no optional features, except the optional
-  // 8-bit-storage variants selected via caps().Has8bitStorage.
+  // 8-bit-storage variants selected via GetCaps().Has8bitStorage.
   m_Supports8bitStorage = !ContextSettings.ForceNo8bitStorage && Supports8BitStorage(m_PhysicalDevice);
 
   // Optional feature with a shader variant behind it; see reduce_extents_hash_atomic64_x4.comp.
@@ -485,7 +502,7 @@ void Context::CreateLogicalDevice(const ContextOptions &ContextSettings) {
 #else
   m_SupportsDeviceCoherentMemory = false;
 #endif
-  m_SupportsDmaBuffer = DeviceHasExtension(m_PhysicalDevice, "VK_EXT_external_memory_dma_buf") &&
+  m_SupportsDmaBuf = DeviceHasExtension(m_PhysicalDevice, "VK_EXT_external_memory_dma_buf") &&
                       DeviceHasExtension(m_PhysicalDevice, "VK_KHR_external_memory_fd");
 
   VkPhysicalDeviceShaderFloat16Int8FeaturesKHR Int8{};
@@ -520,13 +537,13 @@ void Context::CreateLogicalDevice(const ContextOptions &ContextSettings) {
 
   VkPhysicalDeviceFeatures2 Features2{};
   Features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-  // features2.features stays zeroed; pEnabledFeatures must be NULL when a
+  // Features2.features stays zeroed; pEnabledFeatures must be NULL when a
   // VkPhysicalDeviceFeatures2 is chained in.
   if (m_Supports8bitStorage) {
     Features2.pNext = &Storage8bit;
   }
   if (m_SupportsInt64Atomics) {
-    // shaderInt64 is a core feature, so it goes in features2.features, not the pNext chain.
+    // shaderInt64 is a core feature, so it goes in Features2.features, not the pNext chain.
     Features2.features.shaderInt64 = VK_TRUE;
     Atomic64.pNext = Features2.pNext;
     Features2.pNext = &Atomic64;
@@ -571,7 +588,7 @@ void Context::CreateLogicalDevice(const ContextOptions &ContextSettings) {
   if (m_SupportsExternalMemoryHost) {
     pEnabledExtensions.push_back("VK_EXT_external_memory_host");
   }
-  if (m_SupportsDmaBuffer) {
+  if (m_SupportsDmaBuf) {
     pEnabledExtensions.push_back("VK_KHR_external_memory_fd");
     pEnabledExtensions.push_back("VK_EXT_external_memory_dma_buf");
   }
@@ -615,10 +632,10 @@ void Context::CreateLogicalDevice(const ContextOptions &ContextSettings) {
         vkGetDeviceProcAddr(m_Device, "vkGetMemoryHostPointerPropertiesEXT"));
     if (m_GetHostPointerProperties == nullptr) m_SupportsExternalMemoryHost = false;
   }
-  if (m_SupportsDmaBuffer) {
+  if (m_SupportsDmaBuf) {
     m_GetFdProperties = reinterpret_cast<PFN_vkGetMemoryFdPropertiesKHR>(
         vkGetDeviceProcAddr(m_Device, "vkGetMemoryFdPropertiesKHR"));
-    if (m_GetFdProperties == nullptr) m_SupportsDmaBuffer = false;
+    if (m_GetFdProperties == nullptr) m_SupportsDmaBuf = false;
   }
 
   if (m_SupportsConditionalRendering) {
@@ -666,7 +683,7 @@ void Context::QueryCaps(const ContextOptions &ContextSettings) {
   m_Caps.HasDeviceCoherentMemory = m_SupportsDeviceCoherentMemory;
   m_Caps.HasExternalMemoryHost = m_SupportsExternalMemoryHost;
   m_Caps.HasIntegerDotProduct = m_SupportsIntegerDotProduct;
-  m_Caps.HasExternalMemoryDmaBuffer = m_SupportsDmaBuffer;
+  m_Caps.HasExternalMemoryDmaBuf = m_SupportsDmaBuf;
   if (m_SupportsExternalMemoryHost) {
     VkPhysicalDeviceExternalMemoryHostPropertiesEXT HostProps{};
     HostProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT;
@@ -759,7 +776,7 @@ void Context::QueryCaps(const ContextOptions &ContextSettings) {
   m_Caps.Wg1d = std::max(FloorPow2(Want1d), 1u);
 
   // 2D: prefer 16x16, else 8x8 if 256 invocations are unsupported; integrated GPUs get 8x8.
-  // options.WorkgroupSize2dX/y overrides this.
+  // ContextSettings.WorkgroupSize2dX/Y overrides this.
   if (ContextSettings.WorkgroupSize2dX > 0 && ContextSettings.WorkgroupSize2dY > 0) {
     m_Caps.Wg2dX = ContextSettings.WorkgroupSize2dX;
     m_Caps.Wg2dY = ContextSettings.WorkgroupSize2dY;
@@ -800,7 +817,7 @@ std::vector<DeviceCaps> Context::EnumerateDevices() {
     struct InstanceGuard {
         VkInstance Instance;
         ~InstanceGuard() { vkDestroyInstance(Instance, nullptr); }
-    } InstanceGuard{Instance};
+    } Guard{Instance};
 
     
     uint32_t Count = 0;
@@ -946,7 +963,7 @@ uint32_t Context::HostPointerMemoryTypeBits(const void *pMemory) const {
 }
 
 uint32_t Context::DmaBufMemoryTypeBits(int fd) const {
-  if (!m_SupportsDmaBuffer) throw UnsupportedError("dma-buf import unsupported");
+  if (!m_SupportsDmaBuf) throw UnsupportedError("dma-buf import unsupported");
   VkMemoryFdPropertiesKHR Props{};
   Props.sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR;
   CheckVk(m_GetFdProperties(m_Device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd, &Props),
@@ -981,7 +998,7 @@ Lane::Lane(VkDevice Device, VkQueue Queue, uint32_t Family, std::mutex *pSubmitM
     ~Cleanup() {
       if (pSelf != nullptr) pSelf->Destroy();
     }
-  } Cleanup{this};
+  } Guard{this};
   VkCommandPoolCreateInfo PoolInfo{};
   PoolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
   PoolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -1004,7 +1021,7 @@ Lane::Lane(VkDevice Device, VkQueue Queue, uint32_t Family, std::mutex *pSubmitM
   for (size_t i = 0; i < kCommandRing; ++i) {
     CheckVk(vkCreateFence(m_Device, &FenceInfo, nullptr, &m_pFenceRing[i]), "vkCreateFence");
   }
-  Cleanup.pSelf = nullptr;
+  Guard.pSelf = nullptr;
 }
 
 Lane::~Lane() { Destroy(); }
@@ -1044,7 +1061,9 @@ uint32_t Context::FindMemoryTypeOrThrow(uint32_t TypeBits, VkMemoryPropertyFlags
 
 namespace {
 
-// Waits for a fence.
+// Waits for a fence without a timeout. Throws DeviceError on failure.
+// Device: the logical device.
+// Fence: the fence.
 void WaitFence(VkDevice Device, VkFence Fence) {
   CheckVk(vkWaitForFences(Device, 1, &Fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
 }
@@ -1232,7 +1251,7 @@ std::string Context::DescribeDevice() const {
      << ", int64_atomics=" << (m_Caps.HasInt64Atomics ? "yes" : "no")
      << ", conditional_rendering=" << (m_Caps.HasConditionalRendering ? "yes" : "no")
      << ", external_memory_host=" << (m_Caps.HasExternalMemoryHost ? "yes" : "no")
-     << ", external_memory_dma_buf=" << (m_Caps.HasExternalMemoryDmaBuffer ? "yes" : "no")
+     << ", external_memory_dma_buf=" << (m_Caps.HasExternalMemoryDmaBuf ? "yes" : "no")
      << ", subgroup_ballot=" << (m_Caps.HasSubgroupBallot ? "yes" : "no")
      << ", subgroup_arithmetic=" << (m_Caps.HasSubgroupArithmetic ? "yes" : "no");
   os << "\n  chosen geometry: wg1d=" << m_Caps.Wg1d << ", wg2d=" << m_Caps.Wg2dX << "x"

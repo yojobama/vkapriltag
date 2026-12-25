@@ -16,17 +16,25 @@ using Vec3 = double[3];
 
 constexpr int kN = 4;  // tag corners (libapriltag's n_points)
 
+// Writes the identity matrix.
+// Out: receives it.
 void Mat3Identity(Mat3 Out) {
   for (int i = 0; i < 3; ++i)
     for (int j = 0; j < 3; ++j) Out[i][j] = (i == j) ? 1.0 : 0.0;
 }
 
+// Copies a matrix.
+// a: the source.
+// Out: the destination.
 void Mat3Copy(const Mat3 a, Mat3 Out) {
   for (int i = 0; i < 3; ++i)
     for (int j = 0; j < 3; ++j) Out[i][j] = a[i][j];
 }
 
-// out = a * b
+// Computes a * b.
+// a: left matrix.
+// b: right matrix.
+// Out: receives the product; not one of the inputs.
 void Mat3Mul(const Mat3 a, const Mat3 b, Mat3 Out) {
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
@@ -37,7 +45,10 @@ void Mat3Mul(const Mat3 a, const Mat3 b, Mat3 Out) {
   }
 }
 
-// out = a * b'
+// Computes a * b'.
+// a: left matrix.
+// b: right matrix.
+// Out: receives the product; not one of the inputs.
 void Mat3MulTransposed(const Mat3 a, const Mat3 b, Mat3 Out) {
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
@@ -48,7 +59,10 @@ void Mat3MulTransposed(const Mat3 a, const Mat3 b, Mat3 Out) {
   }
 }
 
-// out = a' * b
+// Computes a' * b.
+// a: left matrix.
+// b: right matrix.
+// Out: receives the product; not one of the inputs.
 void Mat3TransposedMul(const Mat3 a, const Mat3 b, Mat3 Out) {
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
@@ -59,19 +73,29 @@ void Mat3TransposedMul(const Mat3 a, const Mat3 b, Mat3 Out) {
   }
 }
 
-// out = a * x
+// Computes a * x.
+// a: the matrix.
+// x: the vector.
+// Out: receives the product; not x.
 void Mat3MulVec(const Mat3 a, const Vec3 x, Vec3 Out) {
   for (int i = 0; i < 3; ++i) Out[i] = a[i][0] * x[0] + a[i][1] * x[1] + a[i][2] * x[2];
 }
 
-// out = a' * x
+// Computes a' * x.
+// a: the matrix.
+// x: the vector.
+// Out: receives the product; not x.
 void Mat3TransposedMulVec(const Mat3 a, const Vec3 x, Vec3 Out) {
   for (int i = 0; i < 3; ++i) Out[i] = a[0][i] * x[0] + a[1][i] * x[1] + a[2][i] * x[2];
 }
 
+// Returns the determinant.
+// a: the matrix.
 double Mat3Det(const Mat3 a) { return geom::Det3(&a[0][0]); }
 
-// Adjugate inverse. Returns false when `a` is singular to working precision.
+// Inverts a matrix by its adjugate. Returns false when it is singular to working precision.
+// a: the matrix.
+// Out: receives the inverse; unspecified on failure.
 bool Mat3Inverse(const Mat3 a, Mat3 Out) {
   const double Det = Mat3Det(a);
   if (!(std::fabs(Det) > 0.0) || !std::isfinite(Det)) return false;
@@ -83,17 +107,25 @@ bool Mat3Inverse(const Mat3 a, Mat3 Out) {
   return true;
 }
 
+// Computes the cross product a x b.
+// a: left vector.
+// b: right vector.
+// Out: receives the product; not one of the inputs.
 void Vec3Cross(const Vec3 a, const Vec3 b, Vec3 Out) {
   Out[0] = a[1] * b[2] - a[2] * b[1];
   Out[1] = a[2] * b[0] - a[0] * b[2];
   Out[2] = a[0] * b[1] - a[1] * b[0];
 }
 
+// Returns the dot product.
+// a: one vector.
+// b: the other.
 double Vec3Dot(const Vec3 a, const Vec3 b) {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-// Normalises in place; returns false on a (near-)zero vector.
+// Scales a vector to unit length. Returns false, leaving it unchanged, for a zero or non-finite length.
+// v: the vector.
 bool Vec3Normalise(Vec3 v) {
   const double n = std::sqrt(Vec3Dot(v, v));
   if (!(n > 0.0) || !std::isfinite(n)) return false;
@@ -102,10 +134,13 @@ bool Vec3Normalise(Vec3 v) {
 }
 
 // --- Singular value decomposition of a 3x3 -------------------------------
-//
-// M = U * diag(sv) * V' with singular values non-negative and sorted descending, via cyclic
-// Jacobi on M'M. The column of U for a zero singular value is the cross product of the other two.
-// Returns false, with U incomplete, when two or more singular values are zero.
+
+// Computes M = U * diag(sv) * V', singular values descending, by cyclic Jacobi on M'M. The column of U for a zero
+// singular value is the cross product of the other two. Returns false, with U incomplete, when two or more are zero.
+// M: the matrix.
+// U: receives the left singular vectors.
+// sv: receives the singular values.
+// V: receives the right singular vectors.
 bool Svd3x3(const Mat3 M, Mat3 U, double sv[3], Mat3 V) {
   Mat3 A;
   Mat3TransposedMul(M, M, A);
@@ -193,8 +228,9 @@ bool Svd3x3(const Mat3 M, Mat3 U, double sv[3], Mat3 V) {
   return true;
 }
 
-// R = U * V' for M = U S V': the closest rotation (or reflection) to M. Returns false when M has
-// rank below 2, which leaves R undetermined.
+// Computes U * V' for M = U S V', the closest rotation (or reflection) to M. Returns false when M has rank below 2.
+// M: the matrix.
+// Out: receives the result.
 bool NearestOrthogonal(const Mat3 M, Mat3 Out) {
   Mat3 U, V;
   double sv[3];
@@ -205,16 +241,22 @@ bool NearestOrthogonal(const Mat3 M, Mat3 Out) {
 
 // --- Polynomial helpers ---------------------------------------------------
 
-// p(x) = p[0] + p[1]*x + ... by Horner.
+// Returns p[0] + p[1] x + ... by Horner's rule.
+// p: the coefficients, Degree + 1 of them.
+// Degree: of the polynomial.
+// x: where to evaluate.
 double PolyEval(const double *p, int Degree, double x) {
   double Acc = p[Degree];
   for (int i = Degree - 1; i >= 0; --i) Acc = Acc * x + p[i];
   return Acc;
 }
 
-// Port of libapriltag's solve_poly_approx: recursively bracket roots between the derivative's
-// roots, then Newton/bisection per bracket. Roots beyond kMaxRoot are discarded and a fixed 100
-// iterations run without a convergence check, as in libapriltag.
+// Finds the real roots within +-1000 of a polynomial of degree 1 to 4, as libapriltag's solve_poly_approx: brackets
+// between the derivative's roots, then Newton or bisection, 100 iterations at most.
+// p: the coefficients, lowest first.
+// Degree: of the polynomial.
+// pRoots: receives the roots in ascending order; room for Degree.
+// pNRoots: receives their number.
 void SolvePolyApprox(const double *p, int Degree, double *pRoots, int *pNRoots) {
   constexpr double kMaxRoot = 1000.0;
 
@@ -294,17 +336,24 @@ void SolvePolyApprox(const double *p, int Degree, double *pRoots, int *pNRoots) 
 
 // --- Core solver ----------------------------------------------------------
 
-// F_i = v_i v_i' / (v_i' v_i), libapriltag's calculate_F.
+// Computes F = v v' / (v' v), libapriltag's calculate_F.
+// v: the image ray.
+// Out: receives F.
 void CalculateF(const Vec3 v, Mat3 Out) {
   const double Den = Vec3Dot(v, v);
   for (int a = 0; a < 3; ++a)
     for (int b = 0; b < 3; ++b) Out[a][b] = v[a] * v[b] / Den;
 }
 
-// Orthogonal iteration (Lu/Hager/Mjolsness 2000), libapriltag's orthogonal_iteration with four
-// points. R holds the initial guess on entry; returns the object-space error after the final step
-// and writes the steps run to `pStepsRun`. (F_j - I) and R*p_j are hoisted out of the loop. If
-// `Tol > 0`, stops once the pose stops moving (see PoseEstimator::kDefaultConvergenceTol).
+// Refines a pose of four points by orthogonal iteration (Lu/Hager/Mjolsness 2000). Returns the object-space error after
+// the last step, or HUGE_VAL if the system is singular.
+// v: the four image rays, with z = 1.
+// p: the four tag points.
+// t: receives the translation.
+// R: the initial rotation; receives the result.
+// NSteps: most steps.
+// Tol: stops once the pose moves less than this (see PoseEstimator::kDefaultConvergenceTol); 0 runs all steps.
+// pStepsRun: receives the steps run; may be null.
 double OrthogonalIteration(const Vec3 *v, const Vec3 *p, Vec3 t, Mat3 R, int NSteps, double Tol,
                            int *pStepsRun) {
   Vec3 PMean = {0.0, 0.0, 0.0};
@@ -432,8 +481,13 @@ double OrthogonalIteration(const Vec3 *v, const Vec3 *p, Vec3 t, Mat3 R, int NSt
   return Error;
 }
 
-// Second local minimum of the pose error (Schweighofer/Pinz 2006), libapriltag's
-// fix_pose_ambiguities; writes its rotation to OutR and returns true if one exists.
+// Finds the second local minimum of the pose error (Schweighofer/Pinz 2006), libapriltag's fix_pose_ambiguities.
+// Returns false unless exactly one other minimum exists.
+// v: the four image rays.
+// p: the four tag points.
+// t: the current translation.
+// R: the current rotation.
+// OutR: receives the other minimum's rotation.
 bool FixPoseAmbiguities(const Vec3 *v, const Vec3 *p, const Vec3 t, const Mat3 R, Mat3 OutR) {
   // 1. Build R_t, an orthonormal basis whose third row is t normalised.
   Vec3 RT3 = {t[0], t[1], t[2]};
@@ -605,8 +659,15 @@ bool FixPoseAmbiguities(const Vec3 *v, const Vec3 *p, const Vec3 t, const Mat3 R
   return true;
 }
 
-// libapriltag's homography_to_pose, writing R and t separately; the scale uses double precision
-// rather than libapriltag's sqrtf.
+// Splits a homography into rotation and translation, as libapriltag's homography_to_pose but scaling in double
+// precision. Returns false if it is degenerate.
+// H: the homography.
+// fx: focal length in pixels.
+// fy: focal length in pixels.
+// cx: principal point in pixels.
+// cy: principal point in pixels.
+// R: receives the rotation.
+// t: receives the translation, in units of half the tag size.
 bool HomographyToPose(const double H[3][3], double fx, double fy, double cx, double cy, Mat3 R,
                       Vec3 t) {
   double R20 = H[2][0];
@@ -671,7 +732,7 @@ PoseEstimator::PoseEstimator(CameraIntrinsics Intrinsics, double TagSize, uint32
   if (!Positive(TagSize) || !Positive(Intrinsics.fx) || !Positive(Intrinsics.fy) ||
       !std::isfinite(Intrinsics.cx) || !std::isfinite(Intrinsics.cy)) {
     throw std::invalid_argument(
-        "PoseEstimator: tagsize, fx and fy must be finite and positive, cx and cy finite");
+        "PoseEstimator: TagSize, fx and fy must be finite and positive, cx and cy finite");
   }
 }
 

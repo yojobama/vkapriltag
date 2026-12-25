@@ -31,6 +31,8 @@
 
 namespace {
 
+// Returns the detections in the form WriteDets() takes.
+// z: the detections of one frame.
 std::vector<eval::Det> ToDets(const vkat::DetectionList &z) {
   std::vector<eval::Det> Detections;
   for (const vkat::Detection &d : z) {
@@ -46,6 +48,10 @@ std::vector<eval::Det> ToDets(const vkat::DetectionList &z) {
 
 }  // namespace
 
+// Runs the listed images through the chosen detector and prints timings. Returns 0, 1 on a failure or 2 on a usage
+// error.
+// Argc: the number of command line arguments.
+// pArgv: the options given in the usage message.
 int main(int Argc, char **pArgv) {
   std::string List, OutPath;
   int Iterations = 1, Warmup = 0;

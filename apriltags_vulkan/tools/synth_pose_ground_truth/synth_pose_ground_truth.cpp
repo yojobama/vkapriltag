@@ -43,11 +43,16 @@ using vkat::TagPose;
 
 constexpr double kPi = 3.14159265358979323846;
 
+// Returns the length of a vector.
+// v: three components.
 double Norm3(const double v[3]) {
   return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 }
 
-// Copied from validate_pose.cpp and validate_pose_e2e.cpp; stable near identity.
+// Returns the angle in degrees between two rotations; stable near identity. Copied from validate_pose.cpp and
+// validate_pose_e2e.cpp.
+// A: one rotation matrix.
+// B: the other rotation matrix.
 double RotationAngleDeg(const double A[3][3], const double B[3][3]) {
   double D[3][3];
   for (int i = 0; i < 3; ++i) {
@@ -65,16 +70,28 @@ double RotationAngleDeg(const double A[3][3], const double B[3][3]) {
   return std::atan2(SinScaled, CosScaled) * 180.0 / kPi;
 }
 
+// Builds the rotation matrix about the y axis.
+// a: the angle in radians.
+// Out: receives the matrix.
 void RotY(double a, double Out[3][3]) {
   const double c = std::cos(a), s = std::sin(a);
   const double m[3][3] = {{c, 0, s}, {0, 1, 0}, {-s, 0, c}};
   std::memcpy(Out, m, sizeof(m));
 }
+
+// Builds the rotation matrix about the z axis.
+// a: the angle in radians.
+// Out: receives the matrix.
 void RotZ(double a, double Out[3][3]) {
   const double c = std::cos(a), s = std::sin(a);
   const double m[3][3] = {{c, -s, 0}, {s, c, 0}, {0, 0, 1}};
   std::memcpy(Out, m, sizeof(m));
 }
+
+// Multiplies two 3x3 matrices.
+// a: the left matrix.
+// b: the right matrix.
+// Out: receives a * b; may be a or b.
 void Mul33(const double a[3][3], const double b[3][3], double Out[3][3]) {
   double Tmp[3][3];
   for (int i = 0; i < 3; ++i)
@@ -88,8 +105,14 @@ void Mul33(const double a[3][3], const double b[3][3], double Out[3][3]) {
 
 // --- canonical tag bitmap, built from the family's own data -------------
 
-// Renders family/id as a solid-cell greyscale bitmap: `CellPx` pixels per cell, `TotalWidth` cells square
-// (border ring, data cells, quiet zone). Quiet zone and "1" bits are white (255), border ring and "0" bits black (0); ReversedBorder is not handled.
+// Returns a tag as a greyscale bitmap of solid cells, TotalWidth cells square (border ring, data cells, quiet zone),
+// built from the family's own data. Quiet zone and "1" bits are white (255), border ring and "0" bits black (0);
+// ReversedBorder is not handled.
+// tf: the tag family.
+// Id: the tag's id.
+// CellPx: pixels per cell.
+// pBorderStartPx: receives the border square's left and top edge in pixels.
+// pBorderWidthPx: receives the border square's side in pixels.
 cv::Mat RenderTagBitmap(const vkat::Family *tf, uint32_t Id, int CellPx, int *pBorderStartPx,
                         int *pBorderWidthPx) {
   const int TotalPx = tf->TotalWidth * CellPx;
@@ -128,6 +151,17 @@ struct SynthCase {
   bool ok = false;
 };
 
+// Returns the true pose and projected border corners of a case. ok stays false if a corner is behind the camera or
+// outside the frame.
+// Intr: the camera intrinsics.
+// TagSize: the side of the border square in metres.
+// Dist: the distance along the optical axis in metres.
+// Tilt: rotation about the y axis in radians.
+// Spin: rotation about the z axis in radians, applied before Tilt.
+// OffX: the tag centre's x offset in metres.
+// OffY: the tag centre's y offset in metres.
+// Width: the frame width in pixels.
+// Height: the frame height in pixels.
 SynthCase MakeSynthCase(const CameraIntrinsics &Intr, double TagSize, double Dist, double Tilt,
                         double Spin, double OffX, double OffY, int Width, int Height) {
   SynthCase c;
@@ -170,6 +204,17 @@ SynthCase MakeSynthCase(const CameraIntrinsics &Intr, double TagSize, double Dis
 // Scales the frame's dynamic range about mid-grey (--contrast); 1 leaves the full black/white swing.
 double g_Contrast = 1.0;
 
+// Returns a synthetic 8-bit camera frame: the tag bitmap warped onto its corners over a flat background, with contrast
+// scaled by g_Contrast, then blurred and given noise.
+// Bitmap: the tag from RenderTagBitmap().
+// BorderStartPx: the border square's left and top edge in the bitmap.
+// BorderWidthPx: the border square's side in the bitmap.
+// CornersImage: where the border corners go, in frame pixels, in SynthCase order.
+// Width: the frame width in pixels.
+// Height: the frame height in pixels.
+// BlurSigma: the Gaussian blur's sigma in pixels; 0 for none.
+// NoiseSigma: the noise's standard deviation in grey levels; 0 for none.
+// Background: the grey level outside the tag.
 cv::Mat RenderFrame(const cv::Mat &Bitmap, int BorderStartPx, int BorderWidthPx,
                     const double CornersImage[4][2], int Width, int Height, double BlurSigma,
                     double NoiseSigma, uint8_t Background) {
@@ -225,6 +270,9 @@ struct CaseResult {
   double MutualRot = 0.0, MutualDtRel = 0.0;
 };
 
+// Returns the root mean square distance between corresponding corners.
+// a: four corners in pixels.
+// b: four corners in pixels, in the same order.
 double CornerRms(const double a[4][2], const double b[4][2]) {
   double sq = 0.0;
   for (int c = 0; c < 4; ++c) {
@@ -239,6 +287,9 @@ struct Stat3 {
   double Mean = 0.0, Median = 0.0, Worst = 0.0;
   int n = 0;
 };
+
+// Returns the mean, median (the upper one of two), largest value and count; all 0 if there are no values.
+// v: the values, in any order.
 Stat3 Summarise(std::vector<double> v) {
   Stat3 s;
   s.n = static_cast<int>(v.size());
@@ -254,6 +305,10 @@ Stat3 Summarise(std::vector<double> v) {
 
 }  // namespace
 
+// Sweeps the synthetic cases through both pipelines, prints the errors and checks them. Returns 0 if all checks pass
+// and 1 otherwise; throws on failure.
+// Argc: the number of command line arguments.
+// pArgv: --width, --height, --tagsize, --blur-sigma, --noise-sigma, --contrast, --dump-dir, --csv and --refine-edges.
 int Run(int Argc, char **pArgv) {
   bool RefineQuadEdges = false;  // enables RefineQuadEdges on both detectors
   // Fixed seed so cv::randn() output, and hence the CI gate, is reproducible.
@@ -467,28 +522,28 @@ int Run(int Argc, char **pArgv) {
                              LibOk && vk_ok ? RotationAngleDeg(Lib.R, vk.R) : -1.0);
               }
 
-              Bucket &Bucket = BucketFor(sc.PxSize);
-              if (!Lib.Decoded) ++Bucket.LibMissed;
-              if (!vk.Decoded) ++Bucket.VkMissed;
+              Bucket &CaseBucket = BucketFor(sc.PxSize);
+              if (!Lib.Decoded) ++CaseBucket.LibMissed;
+              if (!vk.Decoded) ++CaseBucket.VkMissed;
               if (Lib.Decoded && vk.Decoded && Lib.PoseValid && vk.PoseValid) {
-                ++Bucket.BothOk;
-                Bucket.LibRot.push_back(RotationAngleDeg(Lib.R, sc.TruthR));
-                Bucket.VkRot.push_back(RotationAngleDeg(vk.R, sc.TruthR));
+                ++CaseBucket.BothOk;
+                CaseBucket.LibRot.push_back(RotationAngleDeg(Lib.R, sc.TruthR));
+                CaseBucket.VkRot.push_back(RotationAngleDeg(vk.R, sc.TruthR));
                 double Dlib[3], Dvk[3];
                 for (int a = 0; a < 3; ++a) {
                   Dlib[a] = Lib.t[a] - sc.TruthT[a];
                   Dvk[a] = vk.t[a] - sc.TruthT[a];
                 }
                 const double tn = std::max(Norm3(sc.TruthT), 1e-300);
-                Bucket.LibDt.push_back(Norm3(Dlib) / tn);
-                Bucket.vk_dt.push_back(Norm3(Dvk) / tn);
-                Bucket.LibCrms.push_back(CornerRms(Lib.Corners, sc.Corners));
-                Bucket.VkCrms.push_back(CornerRms(vk.Corners, sc.Corners));
-                Bucket.MutualRot.push_back(RotationAngleDeg(Lib.R, vk.R));
+                CaseBucket.LibDt.push_back(Norm3(Dlib) / tn);
+                CaseBucket.vk_dt.push_back(Norm3(Dvk) / tn);
+                CaseBucket.LibCrms.push_back(CornerRms(Lib.Corners, sc.Corners));
+                CaseBucket.VkCrms.push_back(CornerRms(vk.Corners, sc.Corners));
+                CaseBucket.MutualRot.push_back(RotationAngleDeg(Lib.R, vk.R));
                 double dm[3];
                 for (int a = 0; a < 3; ++a) dm[a] = vk.t[a] - Lib.t[a];
                 const double Libn = std::max(Norm3(Lib.t), 1e-300);
-                Bucket.MutualDt.push_back(Norm3(dm) / Libn);
+                CaseBucket.MutualDt.push_back(Norm3(dm) / Libn);
               }
             }
           }
@@ -589,6 +644,9 @@ int Run(int Argc, char **pArgv) {
   return AllOk ? 0 : 1;
 }
 
+// Calls Run() and reports any exception; returns 1 in that case, otherwise what Run() returns.
+// Argc: the number of command line arguments.
+// pArgv: the command line.
 int main(int Argc, char **pArgv) {
   try {
     return Run(Argc, pArgv);

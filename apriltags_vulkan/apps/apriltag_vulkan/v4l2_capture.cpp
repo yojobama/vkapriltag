@@ -14,6 +14,10 @@
 namespace vkat {
 namespace {
 
+// Calls ioctl(), repeating it while it is interrupted by a signal, and returns its result.
+// fd: the open device.
+// Request: the ioctl request code.
+// pArg: the request's argument.
 int XIoctl(int fd, unsigned long Request, void *pArg) {
   int r;
   do {
@@ -22,6 +26,11 @@ int XIoctl(int fd, unsigned long Request, void *pArg) {
   return r;
 }
 
+// The same, but throws std::runtime_error if the call fails.
+// fd: the open device.
+// Request: the ioctl request code.
+// pArg: the request's argument.
+// pWhat: the name of the call, used in the error message.
 void CheckIoctl(int fd, unsigned long Request, void *pArg, const char *pWhat) {
   if (XIoctl(fd, Request, pArg) == -1) {
     throw std::runtime_error(std::string(pWhat) + " failed: " + std::strerror(errno));
@@ -39,10 +48,12 @@ V4l2Capture::V4l2Capture(const std::string &Device, uint32_t Width, uint32_t Hei
   // Releases the descriptor and mappings if a later step throws.
   struct Cleanup {
     V4l2Capture *pSelf;
+
+    // Releases pSelf's resources unless pSelf has been cleared.
     ~Cleanup() {
       if (pSelf != nullptr) pSelf->Release();
     }
-  } Cleanup{this};
+  } Guard{this};
 
   v4l2_format Fmt{};
   Fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -93,7 +104,7 @@ V4l2Capture::V4l2Capture(const std::string &Device, uint32_t Width, uint32_t Hei
 
   v4l2_buf_type Type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
   CheckIoctl(m_Fd, VIDIOC_STREAMON, &Type, "VIDIOC_STREAMON");
-  Cleanup.pSelf = nullptr;
+  Guard.pSelf = nullptr;
 }
 
 V4l2Capture::~V4l2Capture() { Release(); }

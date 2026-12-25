@@ -11,9 +11,14 @@
 namespace vkat {
 namespace {
 
+// Returns the mean side length of a quad.
+// p: the four corners in pixels.
 double Side(const double p[4][2]) { return geom::MeanSide(p); }
 
-// Detection corners run opposite to quad corners (quad p[k] = detection p[3 - k]).
+// Copies a detection's corners into a quad; detection corners run opposite to quad corners (quad p[k] = detection p[3 -
+// k]).
+// Det: the detection.
+// q: receives the corners.
 void QuadFromDetection(const Detection &Det, DetectedQuad *q) {
   for (int k = 0; k < 4; ++k) {
     q->p[3 - k][0] = Det.p[k][0];
@@ -21,6 +26,9 @@ void QuadFromDetection(const Detection &Det, DetectedQuad *q) {
   }
 }
 
+// Returns the farthest any corner lies from its counterpart, in pixels.
+// Det: the detection.
+// q: the quad, in quad corner order.
 double MaxShift(const Detection &Det, const DetectedQuad &q) {
   double Shift = 0.0;
   for (int k = 0; k < 4; ++k) {
@@ -29,7 +37,15 @@ double MaxShift(const Detection &Det, const DetectedQuad &q) {
   return Shift;
 }
 
-// Averages d x d blocks of the w x h window at (x0, y0).
+// Averages d x d blocks of a window of an image.
+// pSrc: the image.
+// Stride: bytes per row.
+// x0: left of the window.
+// y0: its top.
+// w: its width in pixels.
+// h: its height.
+// d: the block side.
+// pOut: resized to (w / d) x (h / d) and filled.
 void BoxDecimate(const uint8_t *pSrc, int Stride, int x0, int y0, int w, int h, int d, std::vector<uint8_t> *pOut) {
   const int ow = w / d, oh = h / d;
   pOut->resize(static_cast<size_t>(ow) * oh);
@@ -328,7 +344,6 @@ bool TrackingDetector::Accept(const Detection &Det, const Track &t, const Detect
   return std::hypot(Det.c[0] - cx, Det.c[1] - cy) <= m_Tracking.MaxJumpFrac * SideLength;
 }
 
-// Refines one quad on a box-decimated crop (by d) until it settles; the corners come back in frame pixels.
 bool TrackingDetector::CoarseStart(const uint8_t *pGreyFrame, const Track &t, int d, DetectedQuad *pOut) {
   const int w = static_cast<int>(m_Config.Width), h = static_cast<int>(m_Config.Height);
   const double SideLength = Side(t.p);
@@ -385,8 +400,6 @@ void TrackingDetector::EnsureCoarse() {
                                                   m_Config.PoolOptions(), false, m_Config.SmallTagRescue);
 }
 
-// Decodes from cur[i] for i in `Active`, feeding each tag's refined corners back until they stop moving.
-// ok[i] is set when track i decodes as itself and has settled; the last decode's detections come back.
 const DetectionList *TrackingDetector::Solve(const uint8_t *pGreyFrame, std::vector<size_t> Active,
                                               const std::vector<DetectedQuad> &Start, std::vector<DetectedQuad> *pCur,
                                               std::vector<char> *ok) {

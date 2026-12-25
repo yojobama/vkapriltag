@@ -36,17 +36,22 @@ constexpr uint32_t kPrewarmGapUs = 1000;
 
 using Clock = std::chrono::steady_clock;
 
+// Returns the milliseconds from one time point to another.
+// a: the earlier time.
+// b: the later time.
 double MsSince(Clock::time_point a, Clock::time_point b) {
   return std::chrono::duration<double, std::milli>(b - a).count();
 }
 
-// Same timeline as prof::NowNs().
+// Returns a time point in nanoseconds on the same timeline as prof::NowNs().
+// t: the time.
 prof::Ns ToNs(Clock::time_point t) {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
 }
 
-// Prefers SPIR-V embedded in the binary, falling back to SHADER_DIR when the build has none
+// Returns a shader: the SPIR-V embedded in the binary, or from SHADER_DIR when the build has none
 // (VKAPRILTAG_EMBED_SHADERS=OFF).
+// pName: the shader's name without extension.
 vk::ShaderSource ShaderPath(const char *pName) {
   if (const vk::EmbeddedShader *pEmbedded = vk::FindEmbeddedShader(pName)) {
     return vk::ShaderSource(pEmbedded->pCode, pEmbedded->Bytes, pName);
@@ -70,9 +75,6 @@ constexpr uint32_t kCounterSlots = 7;
 // In a slot until the GPU writes it; no counter gets this high.
 constexpr uint32_t kNotWritten = UINT32_MAX;
 constexpr VkDeviceSize kCounterStagingBytes = 64;
-
-// Largest blob the sort orders (larger ones pass through unsorted); it also bounds mode 2's cost.
-// A tag border at the largest frame (8191 decimated pixels a side) is about 50,000 points.
 
 }  // namespace
 
@@ -129,7 +131,7 @@ GpuDetector::GpuDetector(vk::Context &Ctx, vk::Lane &QueueLane, vk::Lane *pTrans
     throw std::invalid_argument(
         "2*(width/decimation) and 2*(height/decimation) must each be <= 16383");
   }
-  // RawLineFitPoint packs blob_index into 22 bits (see common.glsl), bounding MaxRawBlobs.
+  // RawLineFitPoint packs BlobIndex into 22 bits (see common.glsl), bounding MaxRawBlobs.
   static_assert(sizeof(RawLineFitPoint) == 8, "RawLineFitPoint packing changed");
   if (m_Config.MaxRawBlobs > (1u << 22)) {
     throw std::invalid_argument(
@@ -317,7 +319,7 @@ void GpuDetector::CreateBuffers() {
   // The labelling passes' arguments over the listed cells (threshold_block_u8.comp).
   m_CellArgsBuffer = Thresholding(12, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
 
-  // BitRuns.glsl numbers its nodes by whole cells of 64 by 4 pixels.
+  // bit_runs.glsl numbers its nodes by whole cells of 64 by 4 pixels.
   const VkDeviceSize Nodes = m_Plan.BitRuns ? VkDeviceSize((m_DecimatedWidth + 63u) / 64u * 64u) * ((m_DecimatedHeight + 3u) / 4u * 4u)
                                             : VkDeviceSize(m_DecimatedWidth) * m_DecimatedHeight;
   m_ParentBuffer = Ssbo(Nodes * 4);
@@ -741,7 +743,7 @@ void GpuDetector::RecordFrameHead(VkCommandBuffer Cmd, const ImportedFrame *pImp
   if (!m_Plan.UfVerify) {
     // One merge joins every component. With m_Plan.CountRuns the run pieces are counted and pointed at
     // their roots; otherwise a compression after the merge also counts blob sizes, skipping its
-    // walk when the merge joined nothing only if parent[] was flat before the merge.
+    // walk when the merge joined nothing only if Parent[] was flat before the merge.
     if (!m_Plan.UfInitScan) {
       const UfCompressPc CompressInitPc{m_DecimatedWidth, m_DecimatedHeight, 0u};
       Pl(Stage::kUfCompress).Dispatch1D(Cmd, Pixels, &CompressInitPc);
@@ -779,9 +781,6 @@ void GpuDetector::RecordFrameHead(VkCommandBuffer Cmd, const ImportedFrame *pImp
   RecordCounterCopy(Cmd, m_UfChangedBuffer, kSlotUfChanged);
 }
 
-// Groups the boundary points by (rep0, rep1), reduces the extents, selects the blobs, assigns the
-// point offsets and scatters the points. The grids are fixed (lean), indirect from device counts, or
-// sized by the host from QbpCount (the unfused flow).
 void GpuDetector::RecordGroupSelectScatter(VkCommandBuffer Cmd, TailGrid Grid, uint32_t QbpCount) {
   using vk::BarrierKind;
   const bool Host = Grid == TailGrid::kHost;
@@ -948,8 +947,6 @@ struct SortPc {
 
 }  // namespace
 
-// Sorts each blob's points by angle (sort_points_local_body.glsl). Without the counting sort, large blobs
-// (sort_runs.glsl) are sorted in runs by several workgroups, then each point is placed by one thread.
 void GpuDetector::RecordSort(VkCommandBuffer Cmd, uint32_t NumSelectedBlobs,
                              bool CountFromBuffer) {
   using vk::BarrierKind;
@@ -974,7 +971,6 @@ void GpuDetector::RecordSort(VkCommandBuffer Cmd, uint32_t NumSelectedBlobs,
                                         BarrierKind::kComputeAndTransfer);
 }
 
-// Flattens parent[] unconditionally; the retry path needs a flat forest after a discarded attempt.
 void GpuDetector::RecordFlatten(VkCommandBuffer Cmd) {
   const UfCompressPc CompressPc{m_DecimatedWidth, m_DecimatedHeight, 0u};
   Pl(Stage::kUfCompress).Dispatch1D(Cmd, m_DecimatedWidth * m_DecimatedHeight, &CompressPc);
@@ -1006,11 +1002,9 @@ void GpuDetector::RecordTailRerun(VkCommandBuffer Cmd) {
   m_OversizedSortCounterBuffer.FillZero(Cmd);
   m_LargeSortBuffer.FillZeroRange(Cmd, 0, 32);
   vk::ComputePipeline::Barrier(Cmd, vk::BarrierKind::kComputeAndTransfer);
-  RecordFusedTail(Cmd, /*speculative=*/false);
+  RecordFusedTail(Cmd, /*Speculative=*/false);
 }
 
-// Zeroes the running point total and the sort's group count and sets its y and z to 1, for
-// select_blobs' offsets (lean tail bit 2).
 void GpuDetector::RecordLeanOffsetsClear(VkCommandBuffer Cmd) {
   if ((m_Plan.LeanTail & 2u) == 0) return;
   m_PointsTotalBuffer.FillZero(Cmd);
@@ -1048,7 +1042,7 @@ GpuDetector::Submission GpuDetector::FirstAttempt(const ImportedFrame *pImported
     m_RecordedThisFrame = true;
     VkCommandBuffer Cmd = RecordPersistent([&](VkCommandBuffer c) {
       RecordFrameHead(c, pImported, Chunk);
-      RecordFusedTail(c, /*speculative=*/true);
+      RecordFusedTail(c, /*Speculative=*/true);
     });
     m_RecordedFrames.push_back({RecordingKind::kFirstAttempt, pKey, Chunk, Cmd});
     return {Cmd, true, m_pCompletionFlag != nullptr};
@@ -1056,7 +1050,7 @@ GpuDetector::Submission GpuDetector::FirstAttempt(const ImportedFrame *pImported
   m_RecordedThisFrame = true;
   VkCommandBuffer Cmd = BeginTimedCommands();
   RecordFrameHead(Cmd, pImported, Chunk);
-  RecordFusedTail(Cmd, /*speculative=*/true);
+  RecordFusedTail(Cmd, /*Speculative=*/true);
   return {Cmd, false};
 }
 
@@ -1241,7 +1235,7 @@ void GpuDetector::DetectFused(const FrameStart &Frame, uint32_t Chunk) {
 
   if (!Converged) {
     // The chunk undershot: discards the tail's results and resumes convergence from the current
-    // parent[], which uf_merge and uf_compress can continue from.
+    // Parent[], which uf_merge and uf_compress can continue from.
     while (!Converged && UfIterations < m_Config.MaxUfIterations) {
       const uint32_t Next =
           std::min(kUfIterationsPerChunk, m_Config.MaxUfIterations - UfIterations);
@@ -1249,7 +1243,7 @@ void GpuDetector::DetectFused(const FrameStart &Frame, uint32_t Chunk) {
       UfIterations += Next;
       Converged = ReadCounterSlot(kSlotUfChanged) == 0;
     }
-    // parent[] is converged (or MaxUfIterations was hit): rerun the tail on it.
+    // Parent[] is converged (or MaxUfIterations was hit): rerun the tail on it.
     SubmitTimed(Timed([&] { return TailRerun(); }));
   }
   const auto Submitted = Clock::now();
@@ -1263,7 +1257,6 @@ void GpuDetector::DetectFused(const FrameStart &Frame, uint32_t Chunk) {
   m_LastProfile.UfConverged = Converged;
 }
 
-// Reads the GPU timestamps of the frame into m_LastProfile and the trace.
 void GpuDetector::CollectGpuTimings() {
   if (m_TimestampsEnabled) {
     const std::vector<vk::QueryPool::Result> Results = m_TimestampPool.ReadResults();
@@ -1380,8 +1373,6 @@ void GpuDetector::FinishFused(const FrameStart &Frame, Clock::time_point Submitt
   CollectGpuTimings();
 }
 
-// The flow for devices without host-visible, cached readbacks: dispatches are sized from counts
-// read between submissions, so it records every frame.
 void GpuDetector::DetectUnfused(const uint8_t *pGreyFrame) {
   using vk::BarrierKind;
   const auto Begin = Clock::now();
@@ -1474,7 +1465,7 @@ void GpuDetector::DetectUnfused(const uint8_t *pGreyFrame) {
     RecordUfChunk(Cmd, Chunk);
   } else {
     // One merge joins every component; the compression skips its walk when it joined nothing and
-    // parent[] was flat before the merge.
+    // Parent[] was flat before the merge.
     Chunk = 1;
     RecordMerge(Cmd);
     if (m_Plan.CountRuns) {

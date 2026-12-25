@@ -26,9 +26,13 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+// Returns the milliseconds from one time to another.
+// a: the start.
+// b: the end.
 double Ms(Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); }
 
-// Reports every internal failure as an Error.
+// Calls a function and returns its result; every exception it lets out is turned into an Error.
+// f: the function, without arguments.
 template <typename F>
 auto Guard(F &&f) -> decltype(f()) {
   try {
@@ -46,6 +50,9 @@ auto Guard(F &&f) -> decltype(f()) {
   }
 }
 
+// Throws an Error.
+// Code: the kind of failure.
+// Message: what went wrong.
 [[noreturn]] void Fail(ErrorCode Code, const std::string &Message) { throw Error(Code, Message); }
 
 }  // namespace
@@ -92,6 +99,10 @@ struct Detector::Impl {
   std::unique_ptr<PoseEstimator> pPose;
   Result RunResult;
 
+  // Checks the options and builds the stages the mode needs. Throws for options that are out of range or cannot be
+  // combined.
+  // o: the detector's options.
+  // d: the device to share; null opens one.
   explicit Impl(const DetectorOptions &o, std::shared_ptr<Device> d) : DetectorSettings(o), pDevice(std::move(d)) {
     if (DetectorSettings.Width == 0 || DetectorSettings.Height == 0) Fail(ErrorCode::kInvalidArgument, "width and height must be set");
     if (DetectorSettings.Decimation == 0) Fail(ErrorCode::kInvalidArgument, "decimation must be at least 1");
@@ -99,14 +110,14 @@ struct Detector::Impl {
       Fail(ErrorCode::kInvalidArgument, "between 1 and 8 families are needed");
     }
     if (!std::isfinite(DetectorSettings.ProbeMargin) || DetectorSettings.ProbeMargin < 0.0f) {
-      Fail(ErrorCode::kInvalidArgument, "probe_margin must be finite and not negative");
+      Fail(ErrorCode::kInvalidArgument, "ProbeMargin must be finite and not negative");
     }
     if (!std::isfinite(DetectorSettings.TagSize) || DetectorSettings.TagSize < 0.0) {
-      Fail(ErrorCode::kInvalidArgument, "tag_size must be finite and not negative");
+      Fail(ErrorCode::kInvalidArgument, "TagSize must be finite and not negative");
     }
-    if (DetectorSettings.MinWhiteBlackDiff > 255) Fail(ErrorCode::kInvalidArgument, "min_white_black_diff must be at most 255");
+    if (DetectorSettings.MinWhiteBlackDiff > 255) Fail(ErrorCode::kInvalidArgument, "MinWhiteBlackDiff must be at most 255");
     if (DetectorSettings.DetectionMode == Mode::kPipelined && DetectorSettings.PipelineDepth != 1 && DetectorSettings.PipelineDepth != 2) {
-      Fail(ErrorCode::kInvalidArgument, "pipeline_depth must be 1 or 2");
+      Fail(ErrorCode::kInvalidArgument, "PipelineDepth must be 1 or 2");
     }
     if (!DetectorSettings.Levels.empty() && DetectorSettings.DetectionMode != Mode::kSync) {
       Fail(ErrorCode::kUnsupported, "levels need mode kSync");
@@ -197,7 +208,7 @@ struct Detector::Impl {
           if (DetectorSettings.PipelineDepth == 2) {
             // A lane is used by one thread at a time, so the second detector gets its own lane on the same queue.
             pLaneSecond = Ctx.CreateSiblingLane(*pDefaultLane);
-            if (!pLaneSecond) Fail(ErrorCode::kUnsupported, "pipeline_depth 2 needs a second lane");
+            if (!pLaneSecond) Fail(ErrorCode::kUnsupported, "PipelineDepth 2 needs a second lane");
             pGpuSecond = std::make_unique<GpuDetector>(Ctx, *pLaneSecond, Config);
             pPipeline = std::make_unique<FramePipeline>(*pGpu, *pGpuSecond, *pQuad, *pDecoder);
           } else {
@@ -212,12 +223,17 @@ struct Detector::Impl {
     }
   }
 
+  // Returns the GPU stage that frames are imported into. Fails in multi-level mode, which has none.
   GpuDetector &AnyGpu() {
     if (pGpu) return *pGpu;
     if (pTracker) return pTracker->GetGpu();
     Fail(ErrorCode::kUnsupported, "frames cannot be imported in multi-level mode");
   }
 
+  // Fails if a buffer to import is null or smaller than the frame.
+  // pKey: the pointer Detect() will be given.
+  // Bytes: size of the buffer.
+  // BytesPerPixel: 1 for greyscale, 2 for YUYV.
   void CheckImport(const uint8_t *pKey, size_t Bytes, size_t BytesPerPixel) const {
     if (pKey == nullptr) Fail(ErrorCode::kInvalidArgument, "the frame is null");
     if (Bytes < BytesPerPixel * DetectorSettings.Width * DetectorSettings.Height) {
@@ -225,6 +241,9 @@ struct Detector::Impl {
     }
   }
 
+  // Puts a frame's detections into RunResult, estimates the poses if pose is on and records the times.
+  // List: the frame's detections.
+  // Start: when the call on the detector began.
   void Publish(const DetectionList &List, Clock::time_point Start) {
     RunResult.Detections.assign(List.begin(), List.end());
     RunResult.Ready = true;
@@ -237,6 +256,8 @@ struct Detector::Impl {
   }
 
   // Publishes the frame the pipeline just finished, or an empty result when there is none.
+  // pList: its detections, or null.
+  // Start: when the call on the detector began.
   void PublishPipelined(const DetectionList *pList, Clock::time_point Start) {
     RunResult.FrameTiming.GpuMs = pPipeline->GetLastProfile().TotalMs;
     RunResult.FrameTiming.Submits = pPipeline->GetLastProfile().Submits;
@@ -252,7 +273,7 @@ struct Detector::Impl {
     RunResult.FrameTiming.TotalMs = Ms(Start, Clock::now());
   }
 
-  // A width * height buffer that no frame in flight reads.
+  // Returns a Width * Height buffer that no frame in flight reads, adding one if all are in use.
   uint8_t *AcquireCopy() {
     const auto Busy = [&](const uint8_t *p) {
       return pPipeline ? pPipeline->InUse(p) : pTracker != nullptr && p == pLastCopy;
@@ -266,9 +287,13 @@ struct Detector::Impl {
     return it->data();
   }
 
-  // Whether a stage goes on reading the caller's frame after Detect() has returned.
+  // Returns whether a stage goes on reading the caller's frame after Detect() has returned.
   bool KeepsFrame() const { return pPipeline || (pTracker && pTracker->IsAsync() && !pTracker->GetTracking().AsyncCopy); }
 
+  // Detects one frame with whatever stages the mode uses and returns RunResult. Fails for a bad stride.
+  // pGrey: the caller's frame, or the key of an imported one.
+  // Stride: bytes between rows; 0 means tightly packed.
+  // Copy: the caller may change the frame once the call returns.
   const Result &Run(const uint8_t *pGrey, size_t Stride, bool Copy) {
     const auto Start = Clock::now();
     RunResult.FrameTiming = Timing();

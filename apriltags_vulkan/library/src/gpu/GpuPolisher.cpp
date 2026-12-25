@@ -16,6 +16,7 @@ namespace {
 
 constexpr VkBufferUsageFlags kStorage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 
+// Returns the polish shader, embedded in the binary or else from SHADER_DIR.
 vk::ShaderSource PolishShader() {
   if (const vk::EmbeddedShader *pEmbedded = vk::FindEmbeddedShader("polish")) {
     return vk::ShaderSource(pEmbedded->pCode, pEmbedded->Bytes, "polish");
@@ -23,7 +24,9 @@ vk::ShaderSource PolishShader() {
   return vk::ShaderSource(std::string(SHADER_DIR) + "/polish.comp.spv");
 }
 
-// The shader holds the sums of eight subgroups; larger workgroups finish a tag sooner.
+// Returns the polish shader's workgroup size. The shader holds the sums of eight subgroups; larger workgroups finish a
+// tag sooner.
+// Caps: the device's capabilities.
 vk::WorkgroupSize PolishWorkgroup(const vk::DeviceCaps &Caps) {
   return {Caps.SubgroupSize >= 16 && Caps.MaxWorkgroupInvocations >= 128 ? 128u : 64u, 1, 1};
 }
@@ -89,7 +92,7 @@ bool GpuPolisher::Add(const Image *pImage, Detection *pDetection) {
 bool GpuPolisher::Fill(const Image *pImage, Detection *pDetection, uint32_t *pSlot) {
   PolishTask Task;
   if (!PreparePolish(pImage, pDetection, &Task)) return false;
-  PolishTask::Gpu &g = Task.GpuTimes;
+  PolishTask::Gpu &g = Task.GpuTask;
   g.Stride = static_cast<uint32_t>(g.Columns + 3) & ~3u;
   const uint32_t Bytes = g.Stride * static_cast<uint32_t>(g.Rows);
   // Per kind of point; most tags use about a ninth of their box in all. Multiples of 16 keep a tag's rows together.
@@ -135,9 +138,9 @@ void GpuPolisher::End(const Image *pImage, WorkerPool *pPool) {
     LastDone = std::chrono::steady_clock::now();
     pPool->ParallelFor(m_BatchEnd[b] - BeginIndex, [&](size_t i, unsigned) {
       const uint32_t Index = pOrder[BeginIndex + i];
-      const Slot &SlotIndex = m_Slots[Index];
+      const Slot &WorkSlot = m_Slots[Index];
       const PolishFit Fit = pFits[Index];
-      if (FinishPolish(SlotIndex.Task, Fit, SlotIndex.pDetection) == PolishOutcome::kUnsuited) PolishDetection(pImage, SlotIndex.pDetection);
+      if (FinishPolish(WorkSlot.Task, Fit, WorkSlot.pDetection) == PolishOutcome::kUnsuited) PolishDetection(pImage, WorkSlot.pDetection);
     });
     BeginIndex = m_BatchEnd[b];
   }

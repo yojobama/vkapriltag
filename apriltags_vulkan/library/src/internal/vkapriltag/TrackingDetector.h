@@ -57,43 +57,68 @@ struct TrackingConfig {
   bool AsyncDropLost = true;
 };
 
-// Runs the full detector on keyframes and, between them, re-detects the tags of the previous frame on
-// the CPU alone, from corners predicted by constant velocity (refine, then decode); if any tag is missing
-// the frame goes to the full detector. Detections have the same type as TagDecoder::Decode's. Not thread-safe: call Detect() from
-// one thread (the asynchronous mode runs its own background thread).
+// Runs the full detector on keyframes and, between them, re-detects the tags of the previous frame on the CPU alone,
+// from corners predicted by constant velocity (refine, then decode); if any tag is missing the frame goes to the full
+// detector. Detections have the same type as TagDecoder::Decode's. Not thread-safe: call Detect() from one thread (the
+// asynchronous mode runs its own background thread).
 class TrackingDetector {
  public:
   enum class Path { kFull, kTracked };
 
-  // `DecoderConfig` is copied (its families must outlive this object). `config` is for the full detector; the
-  // decimation of the tracked frames' refinement matches it.
+  // Makes a detector that tracks tags between full detections.
+  // Ctx: the Vulkan context.
+  // DecoderConfig: decode settings; copied, and its families must outlive this object.
+  // Config: for the full detector; the decimation of the tracked frames' refinement matches it.
+  // Tracking: the tracking settings.
+  // pLane: the queue lane to run on; null uses the context's default.
   TrackingDetector(vk::Context &Ctx, const TagDecoderConfig &DecoderConfig, const DetectorConfig &Config,
                    const TrackingConfig &Tracking = {}, vk::Lane *pLane = nullptr);
+
+  // Stops the background thread and frees the detector.
   ~TrackingDetector();
 
   TrackingDetector(const TrackingDetector &) = delete;
   TrackingDetector &operator=(const TrackingDetector &) = delete;
 
-  // Detects the tags of one greyscale frame; the buffer must hold the configured width*height bytes (the
-  // size is not checked). Returns detections owned by this object, valid until the next Detect().
+  // Detects the tags of one greyscale frame. Returns detections owned by this object, valid until the next Detect().
+  // pGreyFrame: width * height bytes of the configured size (not checked). With AsyncCopy off in asynchronous mode,
+  // keep it valid until the next Detect().
   const DetectionList &Detect(const uint8_t *pGreyFrame);
 
   // Forgets every track, so the next frame runs the full detector.
   void Reset();
-  // Polishes the corners of every reported tag (see TagDecoder::SetPolish).
+
+  // Turns polishing of the corners on or off (see TagDecoder::SetPolish).
+  // on: whether to polish.
   void SetPolish(bool on) { m_pFullDecoder->SetPolish(on); }
+
+  // Turns tracking on or off; forgets every track.
+  // Enabled: off runs the full detector on every frame.
   void SetEnabled(bool Enabled);
+
+  // Returns whether tracking is on.
   bool IsEnabled() const { return m_Tracking.Enabled; }
+
   // Switches the asynchronous mode; forgets every track.
+  // Async: whether to find new tags on a background thread.
   void SetAsync(bool Async);
+
+  // Returns whether the asynchronous mode is on.
   bool IsAsync() const { return m_Tracking.Async; }
-  // The live configuration; call Reset() after changing it.
+
+  // Returns the live configuration; call Reset() after changing it.
   TrackingConfig &GetTracking() { return m_Tracking; }
+
   // Blocks until the background detector is idle; its result is kept for the next Detect().
   void WaitBackground();
 
+  // Returns which way the last frame was detected.
   Path GetLastPath() const { return m_LastPath; }
+
+  // Returns the full detector's GPU stage, owned by this object.
   GpuDetector &GetGpu() { return *m_pGpu; }
+
+  // Returns the full detector's configuration.
   const DetectorConfig &GetConfig() const { return m_Config; }
 
   struct Stats {
@@ -106,6 +131,8 @@ class TrackingDetector {
     uint64_t TracksDropped = 0;  // asynchronous mode: tracks that failed and left the output
     double CopyMs = 0.0;         // total time copying frames for the background detector
   };
+
+  // Returns the counts since construction.
   const Stats &GetStats() const { return m_Stats; }
 
  private:
@@ -118,24 +145,80 @@ class TrackingDetector {
     bool Tentative = false;  // from the background detector, not yet measured on a frame
   };
 
+  // Returns the largest speed of a track's corners, in pixels per frame.
+  // t: the track.
   static double Speed(const Track &t);
+
+  // Runs the full detector on the frame and returns its detections.
+  // pGreyFrame: the greyscale frame, width * height bytes.
   const DetectionList *DetectFull(const uint8_t *pGreyFrame);
+
+  // Detects a frame in asynchronous mode: tracks on it and starts a background pass when one is due, or runs the full
+  // detector if nothing can be tracked. Returns the frame's detections.
+  // pGreyFrame: the greyscale frame, width * height bytes.
   const DetectionList *DetectAsync(const uint8_t *pGreyFrame);
-  // Tracks every entry of m_Tracks on the frame. Not partial: all or nullptr. Partial: the tracks that
-  // succeed (nullptr if none).
+
+  // Tracks the entries of m_Tracks on the frame and updates the tracks. Returns the detections, or null, leaving the
+  // tracks as they were.
+  // pGreyFrame: the greyscale frame, width * height bytes.
+  // Partial: report the tracks that succeed (null if none); otherwise all must succeed.
+  // pPath: set to kTracked on success.
   const DetectionList *TrackFrame(const uint8_t *pGreyFrame, bool Partial, Path *pPath);
+
+  // Decodes tracks from their corners, feeding each tag's refined corners back until they stop moving. Returns the last
+  // decode's detections, or null if nothing was decoded.
+  // pGreyFrame: the greyscale frame, width * height bytes.
+  // Active: indices into m_Tracks to decode.
+  // Start: predicted quads, one per track, against which jumps are judged.
+  // pCur: the quads to decode from, one per track; updated with the refined corners.
+  // ok: one flag per track, set when it decodes as itself and has settled.
   const DetectionList *Solve(const uint8_t *pGreyFrame, std::vector<size_t> Active,
                              const std::vector<DetectedQuad> &Start, std::vector<DetectedQuad> *pCur,
                              std::vector<char> *ok);
+
+  // Predicts where a track's quad is in the next frame from its velocity.
+  // t: the track.
+  // q: receives the corners, in quad order.
   void PredictQuad(const Track &t, DetectedQuad *q) const;
+
+  // Returns whether a detection is a believable continuation of a track: same id, enough margin, and a plausible size
+  // and position.
+  // Det: the detection.
+  // t: the track.
+  // From: the quad it was expected at.
   bool Accept(const Detection &Det, const Track &t, const DetectedQuad &From) const;
+
+  // Refines a track's predicted quad on a box-decimated crop until it settles. Returns false if the tag is too small
+  // for it, is not found or does not settle. EnsureCoarse() must have been called.
+  // pGreyFrame: the greyscale frame, width * height bytes.
+  // t: the track.
+  // d: the decimation factor.
+  // pOut: receives the corners in frame pixels; unspecified on failure.
   bool CoarseStart(const uint8_t *pGreyFrame, const Track &t, int d, DetectedQuad *pOut);
+
+  // Makes the decoder that CoarseStart() uses, if there is none.
   void EnsureCoarse();
+
+  // Replaces the tracks with the frame's detections, taking velocities from the previous tracks. Clears them if an id
+  // occurs twice.
+  // Detections: the frame's tags.
   void UpdateTracks(const DetectionList &Detections);
+
+  // Starts the background thread and its decoder, if not running, and gives the background its own quad decoder.
   void EnsureBackground();
+
+  // Stops and joins the background thread, if there is one.
   void StopBackground();
+
+  // Runs the background thread: detects each frame handed over and stores the result.
   void BackgroundMain();
+
+  // Hands a frame to the background thread, unless it is still busy.
+  // pGreyFrame: the frame; copied if AsyncCopy is on.
   void StartBackground(const uint8_t *pGreyFrame);
+
+  // Adds the new tags of a finished background result as tentative tracks. A result older than the last full detection,
+  // or with an id twice, is dropped.
   void CollectBackground();
 
   DetectorConfig m_Config;

@@ -17,11 +17,16 @@ struct TraceState {
   std::atomic<bool> Active{false};
   std::string Text;
 };
+
+// Returns the process-wide trace state.
 TraceState &Trace() {
   static TraceState s;
   return s;
 }
 
+// Returns "<bytes>:<FNV-1a hash>" of a push constant block.
+// pData: the block.
+// Bytes: its size in bytes.
 std::string PushHash(const void *pData, uint32_t Bytes) {
   uint64_t h = 1469598103934665603ull;
   const unsigned char *p = static_cast<const unsigned char *>(pData);
@@ -31,6 +36,8 @@ std::string PushHash(const void *pData, uint32_t Bytes) {
   return Text;
 }
 
+// Returns the name of a barrier kind as written in the trace.
+// k: the kind.
 const char *BarrierName(BarrierKind k) {
   switch (k) {
     case BarrierKind::kNone: return "none";
@@ -83,7 +90,7 @@ ComputePipeline::ComputePipeline(const Context &Ctx, const ShaderSource &Source,
     ~Cleanup() {
       if (pSelf != nullptr) pSelf->Destroy();
     }
-  } Cleanup{this};
+  } Guard{this};
   for (int i = 0; i < 3; ++i) m_MaxWorkgroupCount[i] = Ctx.GetCaps().MaxWorkgroupCount[i];
 
   // Fail at build time rather than with an obscure driver error later.
@@ -199,7 +206,7 @@ ComputePipeline::ComputePipeline(const Context &Ctx, const ShaderSource &Source,
     vkUpdateDescriptorSets(m_Device, static_cast<uint32_t>(Writes.size()), Writes.data(), 0,
                           nullptr);
   }
-  Cleanup.pSelf = nullptr;
+  Guard.pSelf = nullptr;
 }
 
 ComputePipeline::~ComputePipeline() { Destroy(); }
@@ -321,58 +328,58 @@ void ComputePipeline::Barrier(VkCommandBuffer Cmd, BarrierKind Kind) {
   if (Kind == BarrierKind::kNone) return;
   if (DispatchTrace::Active()) DispatchTrace::Note(std::string("barrier ") + BarrierName(Kind));
 
-  VkMemoryBarrier BarrierType{};
-  BarrierType.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+  VkMemoryBarrier MemBarrier{};
+  MemBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
 
   VkPipelineStageFlags Stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
   if (Kind == BarrierKind::kComputeAndTransfer ||
       Kind == BarrierKind::kComputeTransferAndPredicate) {
     Stages |= VK_PIPELINE_STAGE_TRANSFER_BIT;
-    BarrierType.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-    BarrierType.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+    MemBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    MemBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
                             VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
   } else {
-    BarrierType.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    BarrierType.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    MemBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    MemBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
   }
   if (Kind == BarrierKind::kComputeAndPredicate ||
       Kind == BarrierKind::kComputeTransferAndPredicate) {
     // The predicate read writes nothing, so the source side is an execution dependency only.
     Stages |= VK_PIPELINE_STAGE_CONDITIONAL_RENDERING_BIT_EXT;
-    BarrierType.dstAccessMask |= VK_ACCESS_CONDITIONAL_RENDERING_READ_BIT_EXT;
+    MemBarrier.dstAccessMask |= VK_ACCESS_CONDITIONAL_RENDERING_READ_BIT_EXT;
   }
 
-  vkCmdPipelineBarrier(Cmd, Stages, Stages, 0, 1, &BarrierType, 0, nullptr, 0, nullptr);
+  vkCmdPipelineBarrier(Cmd, Stages, Stages, 0, 1, &MemBarrier, 0, nullptr, 0, nullptr);
 }
 
 void ComputePipeline::HostReadBarrier(VkCommandBuffer Cmd) {
   if (DispatchTrace::Active()) DispatchTrace::Note("barrier host_read");
-  VkMemoryBarrier BarrierType{};
-  BarrierType.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-  BarrierType.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-  BarrierType.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+  VkMemoryBarrier MemBarrier{};
+  MemBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+  MemBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+  MemBarrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
   vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                       VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &BarrierType, 0, nullptr, 0, nullptr);
+                       VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &MemBarrier, 0, nullptr, 0, nullptr);
 }
 
 void ComputePipeline::TransferWriteBarrier(VkCommandBuffer Cmd) {
   if (DispatchTrace::Active()) DispatchTrace::Note("barrier transfer_write");
-  VkMemoryBarrier BarrierType{};
-  BarrierType.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-  BarrierType.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-  BarrierType.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  VkMemoryBarrier MemBarrier{};
+  MemBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+  MemBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  MemBarrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
   vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
-                       &BarrierType, 0, nullptr, 0, nullptr);
+                       &MemBarrier, 0, nullptr, 0, nullptr);
 }
 
 void ComputePipeline::IndirectDispatchBarrier(VkCommandBuffer Cmd) {
   if (DispatchTrace::Active()) DispatchTrace::Note("barrier indirect");
-  VkMemoryBarrier BarrierType{};
-  BarrierType.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-  BarrierType.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-  BarrierType.dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+  VkMemoryBarrier MemBarrier{};
+  MemBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+  MemBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+  MemBarrier.dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
   vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                       VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0, 1, &BarrierType, 0, nullptr, 0,
+                       VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0, 1, &MemBarrier, 0, nullptr, 0,
                        nullptr);
 }
 

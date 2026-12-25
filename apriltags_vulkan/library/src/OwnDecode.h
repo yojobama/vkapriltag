@@ -19,9 +19,17 @@ struct Homography {
   double h[9];
 };
 
-// The homography of the quad with corners p; false if it is degenerate.
+// Computes the homography of a quad. Returns false, leaving pOut unchanged, if the quad is degenerate.
+// p: the corners in pixels, at tag coordinates (-1, -1), (1, -1), (1, 1) and (-1, 1) in turn.
+// pOut: receives the homography.
 bool ComputeHomography(const float p[4][2], Homography *pOut);
 
+// Maps a point of the tag plane to pixels.
+// h: the homography, 9 values.
+// x: tag coordinate.
+// y: tag coordinate.
+// ox: receives the pixel x.
+// oy: receives the pixel y.
 inline void Project(const double *h, double x, double y, double *ox, double *oy) {
   const double xx = h[0] * x + h[1] * y + h[2];
   const double yy = h[3] * x + h[4] * y + h[5];
@@ -53,30 +61,55 @@ class FamilyTables;
 
 class Decoder {
  public:
+  // Makes a decoder without families; call Refresh() before decoding.
   Decoder();
+
+  // Frees the family tables.
   ~Decoder();
   Decoder(const Decoder &) = delete;
   Decoder &operator=(const Decoder &) = delete;
 
-  // Rebuilds the tables if the family list (or a family's max_hamming) changed; `Sharpening` is the
-  // decode's sharpening weight. False if a family is not supported.
+  // Rebuilds the tables if the family list (or a family's MaxHamming) changed. Returns false if there are more than
+  // kMaxFamilies or a family is not supported.
+  // Families: the families, which must outlive their use here.
+  // Sharpening: the decode's sharpening weight.
   bool Refresh(std::span<const Family *const> Families, double Sharpening);
 
-  // Samples the quad with the first family of its border polarity (libapriltag's quad_sample_code).
-  // Returns false, with the homography invalid, if the quad is degenerate; *h is then unset.
+  // Samples the quad with the first family of its border polarity (libapriltag's quad_sample_code). Returns false if
+  // the quad is degenerate, leaving *h and *pRaw unset.
+  // p: the corners, as for ComputeHomography().
+  // ReversedBorder: the quad's border polarity.
+  // pImage: the frame.
+  // h: receives the quad's homography.
+  // pRaw: receives the sample; not `Valid` if no family has that polarity.
   bool SampleCode(const float p[4][2], bool ReversedBorder, const Image *pImage, Homography *h,
                   RawSample *pRaw) const;
 
-  // Decodes the quad against every family of its border polarity (libapriltag's quad_decode_index)
-  // into out[0, count); `h` receives the quad's homography and `pFirst` the first family's raw sample
-  // (either may be null). Returns the count, or -1 if the quad is degenerate.
   static constexpr int kMaxFamilies = 8;
+
+  // Decodes the quad against every family of its border polarity (libapriltag's quad_decode_index). Returns the number
+  // of tags, or -1 if the quad is degenerate.
+  // p: the corners, as for ComputeHomography().
+  // ReversedBorder: the quad's border polarity.
+  // pImage: the frame.
+  // h: receives the quad's homography; may be null.
+  // pFirst: receives the first family's raw sample; may be null.
+  // pOut: receives the tags; room for kMaxFamilies.
   int Decode(const float p[4][2], bool ReversedBorder, const Image *pImage, Homography *h, RawSample *pFirst,
              DecodedTag *pOut) const;
 
+  // Returns a decoded tag as a Detection.
+  // Tag: the decoded tag.
   static Detection ToDetection(const DecodedTag &Tag);
 
   // Builds a DecodedTag from a decode: homography turned by `Rotation`, centre and corners.
+  // pFamily: the tag's family.
+  // Id: the tag id.
+  // Hamming: wrong bits corrected.
+  // Rotation: quarter turns, 0 to 3.
+  // Margin: the decision margin.
+  // h: the quad's homography, 9 values.
+  // pOut: receives the tag.
   static void FillTag(const Family *pFamily, int Id, int Hamming, int Rotation, float Margin,
                       const double *h, DecodedTag *pOut);
 
@@ -85,11 +118,13 @@ class Decoder {
   std::vector<std::unique_ptr<FamilyTables>> m_pFamilies;
 };
 
-// libapriltag's reconcile_detections: removes the lesser of two overlapping detections of one tag,
-// in the same order (a removed entry is replaced by the last one).
+// Removes the lesser of two overlapping detections of one tag, as libapriltag's reconcile_detections and in the same
+// order (a removed entry is replaced by the last one).
+// pDetections: the list, changed in place.
 void Reconcile(DetectionList *pDetections);
 
 // Sorts the list by tag id; detections with equal ids keep their order (stable).
+// pDetections: the list, sorted in place.
 void SortById(DetectionList *pDetections);
 
 }  // namespace vkat::own

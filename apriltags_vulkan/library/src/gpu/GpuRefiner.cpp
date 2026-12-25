@@ -24,6 +24,8 @@ struct Push {
   int32_t Width, Height, Decimation, Cells, Base;
 };
 
+// Returns a shader, embedded in the binary or else from SHADER_DIR.
+// pName: the shader's name without extension.
 vk::ShaderSource RefineShader(const char *pName) {
   if (const vk::EmbeddedShader *pEmbedded = vk::FindEmbeddedShader(pName)) {
     return vk::ShaderSource(pEmbedded->pCode, pEmbedded->Bytes, pName);
@@ -31,6 +33,10 @@ vk::ShaderSource RefineShader(const char *pName) {
   return vk::ShaderSource(std::string(SHADER_DIR) + "/" + pName + ".comp.spv");
 }
 
+// Records a memory barrier that makes compute shader writes visible.
+// Cmd: the command buffer being recorded.
+// to: the stages that wait.
+// Access: the accesses that see the writes.
 void ComputeBarrier(VkCommandBuffer Cmd, VkPipelineStageFlags to, VkAccessFlags Access) {
   VkMemoryBarrier Barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, Access};
   vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, to, 0, 1, &Barrier, 0, nullptr, 0, nullptr);
@@ -180,12 +186,12 @@ void GpuRefiner::Upload(const uint8_t *pGrey) {
   m_pFrame = pGrey;
 }
 
-bool GpuRefiner::Start(const std::vector<DetectedQuad> &Quads, const Image &ImageDescriptor, int Decimation, int WidthAtBorder,
+bool GpuRefiner::Start(const std::vector<DetectedQuad> &Quads, const Image &FrameImage, int Decimation, int WidthAtBorder,
                        bool ReversedBorder) {
   const uint8_t *pFrame = std::exchange(m_pFrame, nullptr);
   m_BatchCount = 0;
-  if (!m_Crowded || pFrame == nullptr || pFrame != ImageDescriptor.pData || ImageDescriptor.Width != int32_t(m_Width) || ImageDescriptor.Height != int32_t(m_Height) ||
-      ImageDescriptor.Stride != ImageDescriptor.Width || WidthAtBorder < 4 || WidthAtBorder > 8 || Decimation > 3) {
+  if (!m_Crowded || pFrame == nullptr || pFrame != FrameImage.pData || FrameImage.Width != int32_t(m_Width) || FrameImage.Height != int32_t(m_Height) ||
+      FrameImage.Stride != FrameImage.Width || WidthAtBorder < 4 || WidthAtBorder > 8 || Decimation > 3) {
     return false;
   }
   VkCommandBuffer Cmd = m_pLane->BeginCommands();
@@ -220,9 +226,9 @@ bool GpuRefiner::Start(const std::vector<DetectedQuad> &Quads, const Image &Imag
     b.Begin = End > Size ? End - Size : 0;
     b.Done.store(false, std::memory_order_relaxed);
     CheckVk(vkResetEvent(m_Context.GetDevice(), b.Event), "vkResetEvent");
-    const Push PushRange{int32_t(m_Width), int32_t(m_Height), Decimation, WidthAtBorder, int32_t(b.Begin)};
+    const Push PushData{int32_t(m_Width), int32_t(m_Height), Decimation, WidthAtBorder, int32_t(b.Begin)};
     const uint32_t Count = uint32_t(b.End - b.Begin);
-    vkCmdPushConstants(Cmd, m_Layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PushRange), &PushRange);
+    vkCmdPushConstants(Cmd, m_Layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PushData), &PushData);
     vkCmdBindPipeline(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_SidesPl);
     vkCmdDispatch(Cmd, 4 * Count, 1, 1);
     ComputeBarrier(Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);

@@ -8,6 +8,8 @@ namespace vkat {
 struct PackTable {
   uint8_t Order[16][16];
   uint8_t Count[16];
+
+  // Fills both tables.
   constexpr PackTable() : Order(), Count() {
     for (int m = 0; m < 16; ++m) {
       int to = 0;

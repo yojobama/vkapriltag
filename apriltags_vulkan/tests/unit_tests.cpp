@@ -1,5 +1,6 @@
 // CPU-only unit tests of the pure helpers and the CPU stages; no Vulkan device is used.
-// usage: unit_tests [decode|geometry|geom|edges|quadfit|quadfit32|options|steps|pool]   (no argument runs all)
+// usage: unit_tests [decode|geometry|geom|edges|quadfit|quadfit32|options|steps|pool|decimate|threshold|polish|kernels]
+//        unit_tests plan [FOLDER]   (without an argument: all except plan)
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -47,10 +48,16 @@ namespace {
 
 struct Family {
   const av::Family *f = nullptr;
+
+  // Looks up a built-in family and checks that it exists.
+  // n: the family name.
   explicit Family(const char *n) : f(av::Family::ByName(n)) { CHECK(f != nullptr); }
 };
 
-// The cells of a family's tag image (TotalWidth squared, 0 or 255), as libapriltag's apriltag_to_image draws them.
+// Returns the cells of a family's tag image (TotalWidth squared, 0 or 255), as libapriltag's apriltag_to_image draws
+// them.
+// pFam: the family.
+// Idx: the index of the code.
 std::vector<uint8_t> RenderTag(const av::Family *pFam, int Idx) {
   const int tw = pFam->TotalWidth;
   std::vector<uint8_t> Im(size_t(tw) * tw, 0);
@@ -70,20 +77,31 @@ std::vector<uint8_t> RenderTag(const av::Family *pFam, int Idx) {
   return Im;
 }
 
+// Returns whether two different payload cells touch, at a side or a corner.
+// f: the family.
+// a: one bit index.
+// b: the other bit index.
 bool Adjacent(const av::Family *f, int a, int b) {
   return a != b && std::abs(int(f->pBitX[a]) - int(f->pBitX[b])) <= 1 &&
          std::abs(int(f->pBitY[a]) - int(f->pBitY[b])) <= 1;
 }
 
+// Returns the code bit of a payload cell.
+// f: the family.
+// k: the bit index, counted from the top bit of the code.
 uint64_t Cell(const av::Family *f, int k) { return uint64_t{1} << (f->NumBits - 1 - k); }
 
+// Returns a code word after a number of quarter turns.
+// w: the code word.
+// NumBits: number of bits in the word.
+// Times: number of quarter turns.
 uint64_t RotateTimes(uint64_t w, int NumBits, int Times) {
   for (int i = 0; i < Times; ++i) w = tst::Rotate90(w, NumBits);
   return w;
 }
 
+// Checks that a quarter turn moves each bit by NumBits / 4 places, with bit 0 fixed when NumBits % 4 == 1.
 void TestRotate90() {
-  // Each bit moves a quarter turn: by nbits / 4 places, with bit 0 fixed when nbits % 4 == 1.
   const struct {
     int NumBits, Fixed, Shift;
   } Cases[] = {{36, 0, 9}, {16, 0, 4}, {25, 1, 6}, {21, 1, 5}};
@@ -103,6 +121,7 @@ void TestRotate90() {
   CHECK(tst::Rotate90(0x1234, 16) == 0x2341);
 }
 
+// Checks which sets of wrong cells count as connected.
 void TestErrorsConnected() {
   Family Fam("tag36h11");
   const av::Family *f = Fam.f;
@@ -126,6 +145,7 @@ void TestErrorsConnected() {
   CHECK(!tst::ErrorsConnected(f, Cell(f, 0) | Cell(f, ChainC) | Cell(f, DistantCell)));
 }
 
+// Checks that three touching wrong cells are matched and that other error patterns are not.
 void TestMatchThreeTouchingBits() {
   for (const char *pName : {"tag36h11", "tag25h9"}) {
     Family Fam(pName);
@@ -176,6 +196,7 @@ void TestMatchThreeTouchingBits() {
   }
 }
 
+// Checks the number of corrected bits of three families.
 void TestMaxCorrectedBits() {
   const struct {
     const char *pName;
@@ -187,6 +208,7 @@ void TestMaxCorrectedBits() {
   }
 }
 
+// Runs the tests of the tag decoding helpers.
 void TestDecode() {
   TestRotate90();
   TestErrorsConnected();
@@ -196,6 +218,7 @@ void TestDecode() {
 
 // ---------------------------------------------------------------- line geometry
 
+// Checks the corners at the intersections of four lines, also with parallel neighbours.
 void TestIntersectLines() {
   // A line is [Ex Ey nx ny]: a point on it and a normal, with the direction (ny, -nx).
   const double Square[4][4] = {{10, 10, 0, 1}, {20, 10, -1, 0}, {20, 20, 0, -1}, {10, 20, 1, 0}};
@@ -236,6 +259,7 @@ void TestIntersectLines() {
   CHECK(k.p[1][0] == -7.0f && k.p[1][1] == -7.0f);
 }
 
+// Checks the weighted line fit of a side.
 void TestFitSide() {
   const double Angle = 0.4, dx = std::cos(Angle), dy = std::sin(Angle);
   double xs[20], ys[20], ws[20];
@@ -277,6 +301,7 @@ void TestFitSide() {
   CHECK_NEAR(std::fabs(std::sin(Theta)), 1.0, 1e-9);
 }
 
+// Runs the line geometry tests.
 void TestGeometry() {
   TestIntersectLines();
   TestFitSide();
@@ -286,6 +311,7 @@ void TestGeometry() {
 
 namespace geo = vkat::geom;
 
+// Checks bilinear sampling, the image bounds of edge sampling and the median.
 void TestBilinearAndMedian() {
   // A 4 x 3 image with two bytes of row padding.
   uint8_t Pixels6x3[6 * 3] = {0, 100, 8, 8, 0, 0, 200, 40, 8, 8, 0, 0, 16, 32, 64, 128, 0, 0};
@@ -310,6 +336,7 @@ void TestBilinearAndMedian() {
   CHECK(geo::MedianInPlace(Four, 4) == 3.0f);
 }
 
+// Checks the two forms of line intersection.
 void TestLineCorners() {
   // x = 10 (point (10, 5), normal (1, 0)) meets y = 20 (point (3, 20), normal (0, 1)) at (10, 20).
   const double Vertical[4] = {10, 5, 1, 0}, Horizontal[4] = {3, 20, 0, 1};
@@ -332,6 +359,7 @@ void TestLineCorners() {
   CHECK(!geo::IntersectDirected(0, 0, 1, 0, 0, 5, 2, 0, &x, &y));
 }
 
+// Checks the projection of points by a homography.
 void TestProjectHomography() {
   const double Affine[9] = {2, 0, 1, 0, 2, 3, 0, 0, 1};
   double u = 0, v = 0, w = 0;
@@ -353,6 +381,7 @@ void TestProjectHomography() {
   }
 }
 
+// Checks the 3 x 3 determinant and adjugate and the Gaussian elimination.
 void TestSmallSolvers() {
   const double Diag[9] = {2, 0, 0, 0, 4, 0, 0, 0, 5};
   CHECK(geo::Det3(Diag) == 40.0);
@@ -385,6 +414,7 @@ void TestSmallSolvers() {
   CHECK(!geo::SolveGauss(3, Sing, sb, x));
 }
 
+// Checks the monotone chain convex hull on integer and double points.
 void TestHull() {
   // Sorted unique points of a 4 x 4 grid plus interior points: the hull is the four corners.
   using P = std::pair<int, int>;
@@ -420,6 +450,7 @@ void TestHull() {
   CHECK_NEAR(Area2, 8.0, 1e-12);
 }
 
+// Checks the side lengths, centre and bounds of a quad.
 void TestQuadShape() {
   const double Rect[4][2] = {{1, 2}, {7, 2}, {7, 10}, {1, 10}};  // 6 x 8
   CHECK_NEAR(geo::MeanSide(Rect), 7.0, 1e-15);
@@ -440,6 +471,7 @@ void TestQuadShape() {
   CHECK(fb.Xlo == 0.0 && fb.Xhi == 3.0 && fb.Ylo == 0.0 && fb.Yhi == 4.0);
 }
 
+// Runs the tests of the shared geometry helpers.
 void TestGeom() {
   TestBilinearAndMedian();
   TestLineCorners();
@@ -451,8 +483,12 @@ void TestGeom() {
 
 // ---------------------------------------------------------------- edge locators on rendered edges
 
-// A black square (corners given in pixel-edge coordinates, pixel i covering [i, i + 1)) on white,
-// supersampled 8x8 and blurred with a Gaussian of the given sigma.
+// Returns an image of a filled quad on a plain ground, supersampled 8 x 8 and blurred by a Gaussian.
+// w, h: image size in pixels.
+// c: the quad's corners in pixel-edge coordinates (pixel i covers [i, i + 1)).
+// Sigma: standard deviation of the blur in pixels; 0 for none.
+// Black: grey level inside the quad.
+// White: grey level outside it.
 std::vector<uint8_t> RenderQuad(int w, int h, const double c[4][2], double Sigma, double Black = 0, double White = 255) {
   constexpr int kSs = 8;
   std::vector<float> Img(size_t(w) * h);
@@ -503,7 +539,11 @@ struct EdgeCase {
   double Side, AngleDeg, Sigma;
 };
 
-// Worst corner error after refining a quad that starts about a pixel off its true corners.
+// Returns the worst corner error in pixels after refining a rendered quad from a start about a pixel off.
+// Exact: use the gradient refinement in double instead of the profile refinement.
+// c: side in pixels, angle in degrees and blur of the quad.
+// pSignedDx: receives the mean x error of the corners; null skips it.
+// pSignedDy: the same for y.
 double RefineError(bool Exact, const EdgeCase &c, double *pSignedDx = nullptr, double *pSignedDy = nullptr) {
   constexpr int kW = 160, H = 160;
   const double cx = 79.6, cy = 80.3, a = c.AngleDeg * kPi / 180.0;
@@ -541,8 +581,9 @@ double RefineError(bool Exact, const EdgeCase &c, double *pSignedDx = nullptr, d
   return Worst;
 }
 
-// The worst corner error of the profile refinement on a tag whose border is `Border` cells wide, blurred and then
-// exposed `Gain` times (values above 255 clip).
+// Returns the worst corner error in pixels of the profile refinement on a rendered tag, blurred and then exposed.
+// Border: width of the black border in cells.
+// Gain: exposure factor; values above 255 clip.
 double TagRefineError(double Border, double Gain) {
   constexpr int kW = 160, H = 160, kSs = 8, kCells = 8;
   constexpr double kSide = 80, kSigma = 0.7;
@@ -594,7 +635,7 @@ double TagRefineError(double Border, double Gain) {
   return Worst;
 }
 
-// The clipped-exposure correction acts on clipping, and not on a border that is not one cell wide.
+// Checks that the clipped-exposure correction acts on clipping, and not on a border that is not one cell wide.
 void TestClipBias() {
   const double Plain = TagRefineError(1.0, 1.0), Thin = TagRefineError(0.93, 1.0), Thick = TagRefineError(1.07, 1.0);
   const double Clipped = TagRefineError(1.0, 1.8);
@@ -605,7 +646,7 @@ void TestClipBias() {
   CHECK(Clipped < 0.15);
 }
 
-// Quads that are degenerate, outside the image or huge are refined without reading outside the image.
+// Checks that degenerate, outlying and huge quads are refined without reading outside the image.
 void TestHostileQuads() {
   for (const auto &Size : {std::pair{64, 48}, std::pair{7, 5}, std::pair{1, 1}}) {
     const int w = Size.first, h = Size.second;
@@ -628,6 +669,7 @@ void TestHostileQuads() {
   }
 }
 
+// Checks the corner errors of both refinements on rendered edges.
 void TestEdges() {
   // Bounds on the worst corner error (px) for each method, about 1.5x what the methods reach today;
   // the starting quad is about 1 px off. The exact refinement drifts with blur, the profile one handles it by its level pass.
@@ -653,8 +695,12 @@ void TestEdges() {
 
 // ---------------------------------------------------------------- polish on synthetic tags
 
-// Draws a tag of `CellSize` pixels per cell turned by `Degrees`, blurred by a Gaussian of `Sigma` and along (mx, my), and
-// polishes a detection of it whose corners are off. Returns the worst corner error, and the one before in *before.
+// Draws a tag, polishes a detection of it whose corners are off and returns the worst corner error in pixels.
+// CellSize: pixels per cell.
+// Degrees: rotation of the tag.
+// Sigma: standard deviation of the Gaussian blur in pixels.
+// mx, my: length of the motion blur in pixels along x and y.
+// pBefore: receives the worst corner error before polishing.
 double PolishError(double CellSize, double Degrees, double Sigma, double mx, double my, double *pBefore) {
   const av::Family *pFamily = av::Family::ByName("tag36h11");
   constexpr int kSize = 200, kFine = 4, kId = 17;
@@ -735,6 +781,7 @@ double PolishError(double CellSize, double Degrees, double Sigma, double mx, dou
   return Error[1];
 }
 
+// Checks that polishing brings the corners of synthetic tags within bounds.
 void TestPolish() {
   const struct {
     double CellSize, Degrees, Sigma, mx, my, Bound;
@@ -751,9 +798,12 @@ void TestPolish() {
 
 // ---------------------------------------------------------------- quad fit on synthetic rings
 
-// The boundary points of the pixels whose centres lie inside a quad (corners in pixel-index
-// coordinates), at the sum of the indices of an inside pixel and its outside neighbour, ordered by
-// angle about the centre as the GPU sorts them.
+// Appends the boundary points of a quad, ordered by angle about its centre as the GPU sorts them. A point is the sum of
+// the pixel indices of an inside pixel and its outside neighbour.
+// pOut: the points to append to.
+// Blob: the blob number of the points.
+// c: the quad's corners in pixel-index coordinates, within 1 to 299.
+// Weight: the weight of every point.
 void AddRing(std::vector<av::RawLineFitPoint> *pOut, uint32_t Blob, const double c[4][2], int Weight = 100) {
   auto Inside = [&](int x, int y) {
     bool Pos = false, Neg = false;
@@ -790,6 +840,8 @@ void AddRing(std::vector<av::RawLineFitPoint> *pOut, uint32_t Blob, const double
   }
 }
 
+// Returns the configuration of the quad fit tests: 320 x 320, no decimation and one thread.
+// Method: the quad fit method.
 av::DetectorConfig FitConfig(av::DetectorConfig::QuadFitMethod Method) {
   av::DetectorConfig Config;
   Config.Width = 320;
@@ -800,7 +852,9 @@ av::DetectorConfig FitConfig(av::DetectorConfig::QuadFitMethod Method) {
   return Config;
 }
 
-// Worst corner distance between a fitted quad and the true corners, over the four cyclic orders.
+// Returns the worst corner distance between a fitted quad and the true corners, at the best of the four cyclic orders.
+// q: the fitted quad.
+// Corner: the true corners.
 double WorstCorner(const av::DetectedQuad &q, const double Corner[4][2]) {
   double Best = 1e30;
   for (int Rot = 0; Rot < 4; ++Rot) {
@@ -811,6 +865,11 @@ double WorstCorner(const av::DetectedQuad &q, const double Corner[4][2]) {
   return Best;
 }
 
+// Computes the corners of a turned square.
+// cx, cy: the centre.
+// Side: the side length.
+// AngleDeg: the rotation in degrees.
+// Corner: receives the corners.
 void SquareCorners(double cx, double cy, double Side, double AngleDeg, double Corner[4][2]) {
   const double a = AngleDeg * kPi / 180.0, Base[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
   for (int k = 0; k < 4; ++k) {
@@ -820,6 +879,7 @@ void SquareCorners(double cx, double cy, double Side, double AngleDeg, double Co
   }
 }
 
+// Checks the dp and peaks quad fits on synthetic rings.
 void TestQuadFit() {
   for (auto Method : {av::DetectorConfig::QuadFitMethod::kDp, av::DetectorConfig::QuadFitMethod::kPeaks}) {
     const char *pMname = Method == av::DetectorConfig::QuadFitMethod::kDp ? "dp" : "peaks";
@@ -877,7 +937,11 @@ struct RefSet {
   double W = 0, N = 0, mx = 0, my = 0, Sxx = 0, Sxy = 0, Syy = 0;
 };
 
-// Central moments of the listed points, in double, with the mean as an offset from (x0, y0).
+// Returns the central moments of the listed points, in double, with the mean as an offset from (x0, y0).
+// x, y: the point coordinates.
+// w: the point weights.
+// Idx: the indices of the points to include.
+// x0, y0: the origin of the mean.
 RefSet RefMoments(const std::vector<int32_t> &x, const std::vector<int32_t> &y, const std::vector<int32_t> &w,
                   const std::vector<size_t> &Idx, int32_t x0, int32_t y0) {
   RefSet r;
@@ -898,13 +962,16 @@ RefSet RefMoments(const std::vector<int32_t> &x, const std::vector<int32_t> &y, 
   return r;
 }
 
-// The error of a reference set's line fit, as the integer code defines it: N * smaller eigenvalue / (8 W).
+// Returns the error of a reference set's line fit, as the integer code defines it: N * smaller eigenvalue / (8 W).
+// r: the moments of the set.
 double RefLineError(const RefSet &r) {
   const double a = r.Sxx / r.W, b = r.Sxy / r.W, c = r.Syy / r.W;
   return r.N * ((a + c) - std::hypot(a - c, 2 * b)) / 8.0;
 }
 
-// Whether a float set matches the reference to the accuracy the fit needs.
+// Returns whether a float set matches the reference to the accuracy the fit needs.
+// c: the float set.
+// r: the reference.
 bool SameSet(const qf::Centred &c, const RefSet &r) {
   const double Scale = r.Sxx + r.Syy + 1.0;
   return c.W == float(r.W) && c.N == float(r.N) && std::fabs(c.mx - r.mx) < 2e-3 && std::fabs(c.my - r.my) < 2e-3 &&
@@ -912,7 +979,16 @@ bool SameSet(const qf::Centred &c, const RefSet &r) {
          std::fabs(c.syy - r.Syy) < 2e-6 * Scale;
 }
 
-// The per-side hull fit in double, as the integer code defines it: the strip, the vote and the band.
+// Fits one hull side in double, as the integer code defines it: the strip, the vote and the band. Returns false when
+// fewer than 6 points are inside the band.
+// x, y: the point coordinates in half-pixel units.
+// w: the point weights.
+// n: number of points.
+// e: the hull edge.
+// Band: largest distance from the voted line, in half-pixel units.
+// bx, by: the origin of the moments.
+// pOut: receives the moments; left unchanged on false.
+// pInside: receives the number of points inside the band.
 bool RefHullSide(const std::vector<int32_t> &x, const std::vector<int32_t> &y, const std::vector<int32_t> &w, size_t n,
                  const qf::HullEdge &e, double Band, int32_t bx, int32_t by, RefSet *pOut, size_t *pInside) {
   std::vector<std::array<float, 2>> Near;
@@ -959,7 +1035,13 @@ bool RefHullSide(const std::vector<int32_t> &x, const std::vector<int32_t> &y, c
   return true;
 }
 
-// The outlier test in double, as the integer code defines it.
+// Returns, in double and as the integer code defines it, whether more than a share of the points is far from every side
+// of a quad.
+// x, y: the point coordinates in half-pixel units.
+// n: number of points.
+// c: the quad's corners in the same units.
+// Tolerance: the distance beyond which a point is far.
+// Fraction: the share of far points allowed.
 bool RefHasOutliers(const std::vector<int32_t> &x, const std::vector<int32_t> &y, size_t n, const double c[4][2],
                     double Tolerance, double Fraction) {
   double d[4][2], InvL2[4];
@@ -985,6 +1067,7 @@ bool RefHasOutliers(const std::vector<int32_t> &x, const std::vector<int32_t> &y
   return false;
 }
 
+// Checks the float bounds, masked moments, hull side fit and outlier test against references.
 void TestHullF32() {
   std::mt19937 Rng(11);
   // Bounding box and keys.
@@ -1090,7 +1173,11 @@ void TestHullF32() {
   if (Disagreements > 0) std::printf("  outlier test: %d of %d decisions differ\n", Disagreements, Decisions);
 }
 
-// The hull geometry as it was before the column hull: copies of the earlier routines, as references.
+// Returns the distance of a point from a line, or from its first point when the two nearly coincide. A copy of the
+// earlier hull geometry, as a reference.
+// ax, ay: one point of the line.
+// bx, by: another point of the line.
+// x, y: the point measured.
 double RefLineDistance(double ax, double ay, double bx, double by, double x, double y) {
   const double dx = bx - ax, dy = by - ay;
   const double Len = std::sqrt(dx * dx + dy * dy);
@@ -1098,6 +1185,11 @@ double RefLineDistance(double ax, double ay, double bx, double by, double x, dou
   return std::fabs(dx * (y - ay) - dy * (x - ax)) / Len;
 }
 
+// Marks the vertices that Douglas-Peucker keeps between two vertices of a closed hull; the reference.
+// Hull: the hull vertices.
+// i, j: the end vertices, taken modulo the hull size.
+// Eps: the largest distance that is simplified away.
+// Keep: one flag per vertex; set for the vertices kept.
 void RefSimplifyChain(const std::vector<std::pair<int32_t, int32_t>> &Hull, size_t i, size_t j, double Eps,
                       std::vector<char> &Keep) {
   const size_t m = Hull.size();
@@ -1120,6 +1212,9 @@ void RefSimplifyChain(const std::vector<std::pair<int32_t, int32_t>> &Hull, size
 
 using IntPoint = std::pair<int32_t, int32_t>;
 
+// Returns the convex hull from all the points, sorted and made unique; the reference.
+// x, y: the point coordinates, 0 to 16383.
+// n: number of points.
 std::vector<IntPoint> RefHull(const std::vector<int32_t> &x, const std::vector<int32_t> &y, size_t n) {
   std::vector<uint32_t> Keys;
   for (size_t i = 0; i < n; ++i) Keys.push_back(uint32_t(x[i]) << 14 | uint32_t(y[i]));
@@ -1135,6 +1230,10 @@ std::vector<IntPoint> RefHull(const std::vector<int32_t> &x, const std::vector<i
   return Hull;
 }
 
+// Returns the convex hull as the float quad fit builds it, from the column candidates.
+// x, y: the point coordinates, 0 to 16383.
+// n: number of points.
+// pEnough: receives whether there are at least 8 candidates.
 std::vector<IntPoint> NewHull(const std::vector<int32_t> &x, const std::vector<int32_t> &y, size_t n, bool *pEnough) {
   std::vector<int32_t> px(x), py(y), pw(n + 8, 1);
   px.resize(n + 8), py.resize(n + 8);
@@ -1153,6 +1252,7 @@ std::vector<IntPoint> NewHull(const std::vector<int32_t> &x, const std::vector<i
   return Hull;
 }
 
+// Checks the hull, far vertex, simplification and edge choice against references.
 void TestHullGeomF32() {
   std::mt19937 Rng(23);
   int Hulls = 0, KeptTotal = 0, ComparedEdges = 0;
@@ -1269,6 +1369,7 @@ void TestHullGeomF32() {
   CHECK(Hulls > 300 && ComparedEdges > 50);
 }
 
+// Checks the float32 quad fit kernels against references and their scalar forms.
 void TestQuadFitF32() {
   TestHullF32();
   TestHullGeomF32();
@@ -1384,6 +1485,9 @@ void TestQuadFitF32() {
 
 // ---------------------------------------------------------------- options registry
 
+// Sets or removes an environment variable of the process.
+// pName: the variable.
+// pValue: the value; null removes the variable.
 void SetEnv(const char *pName, const char *pValue) {
 #ifdef _WIN32
   _putenv_s(pName, pValue != nullptr ? pValue : "");
@@ -1392,6 +1496,7 @@ void SetEnv(const char *pName, const char *pValue) {
 #endif
 }
 
+// Checks the option table, the precedence of overrides, the parsing and the report of unknown variables.
 void TestOptions() {
   std::set<std::string> Names;
   int Environment = 0, Internal = 0;
@@ -1484,6 +1589,9 @@ void TestOptions() {
 
 struct Detector {
   av::TagDecoderConfig Config;
+
+  // Sets up a decoder configuration for one family, with edge refinement.
+  // f: the family.
   explicit Detector(const av::Family *f) {
     Config.pFamilies = {f};
     Config.RefineQuadEdges = true;
@@ -1496,6 +1604,11 @@ class TagScene {
  public:
   static constexpr int kCell = 8, kSize = 160, kOrigin = 40;
 
+  // Draws the tag on the canvas.
+  // f: the family.
+  // Id: the index of the code.
+  // RingGrey: grey level of the one-cell ring around the tag image.
+  // Flips: bit indices of the payload cells to invert.
   TagScene(const av::Family *f, int Id, int RingGrey = 255, const std::vector<int> &Flips = {})
       : m_F(f), m_Pix(size_t(kSize) * kSize, 255) {
     const int tw = f->TotalWidth, Start = (tw - int(f->WidthAtBorder)) / 2;
@@ -1515,17 +1628,29 @@ class TagScene {
     m_pImage.reset(new av::Image{m_Pix.data(), kSize, kSize, kSize});
   }
 
+  // Returns the canvas as an image.
   const av::Image *GetImage() { return m_pImage.get(); }
+
+  // Fills a rectangle of the canvas, the upper bounds excluded.
+  // x0, y0: the first pixel.
+  // x1, y1: one past the last pixel.
+  // v: the grey level.
   void Fill(int x0, int y0, int x1, int y1, uint8_t v) {
     for (int y = y0; y < y1; ++y) std::fill_n(m_Pix.begin() + size_t(y) * kSize + x0, x1 - x0, v);
   }
-  // The corners of the square spanning cells [first, last) on both axes.
+
+  // Computes the corners of the square that spans a range of cells on both axes.
+  // First: the first cell.
+  // Last: one past the last cell.
+  // Corners: receives the corners in pixels.
   static void Square(int First, int Last, double Corners[4][2]) {
     const double lo = kOrigin + First * kCell, hi = kOrigin + Last * kCell;
     const double c[4][2] = {{lo, lo}, {hi, lo}, {hi, hi}, {lo, hi}};
     std::memcpy(Corners, c, sizeof(c));
   }
-  // The black border square: all but the quiet ring.
+
+  // Computes the corners of the black border square: all but the quiet ring.
+  // Corners: receives the corners in pixels.
   void Border(double Corners[4][2]) const {
     const int Start = (m_F->TotalWidth - int(m_F->WidthAtBorder)) / 2;
     Square(Start, m_F->TotalWidth - Start, Corners);
@@ -1537,7 +1662,9 @@ class TagScene {
   std::unique_ptr<av::Image> m_pImage;
 };
 
-// Payload cells that touch cell `a`, nearest first.
+// Returns the payload cells that touch a cell, in bit order.
+// f: the family.
+// a: the bit index of the cell.
 std::vector<int> Neighbours(const av::Family *f, int a) {
   std::vector<int> Out;
   for (int b = 0; b < int(f->NumBits); ++b) {
@@ -1546,6 +1673,7 @@ std::vector<int> Neighbours(const av::Family *f, int a) {
   return Out;
 }
 
+// Checks which quads are rejected before refinement.
 void TestPreRefineChecks() {
   Family Fam("tag36h11");
   Detector Det(Fam.f);
@@ -1584,6 +1712,7 @@ void TestPreRefineChecks() {
   CHECK(!tst::PreRefineRejects(Det.Config, 1, Grey.GetImage(), Outline, false, on));
 }
 
+// Checks the recovery steps of decoding one quad.
 void TestRecoverySteps() {
   Family Fam("tag36h11");
   Detector Det(Fam.f);
@@ -1631,6 +1760,7 @@ void TestRecoverySteps() {
   CHECK(r.Count == 0);
 }
 
+// Checks that tag16h5 corrects no bits.
 void TestFamilyLimits() {
   Family Fam("tag16h5");
   Detector Det(Fam.f);
@@ -1647,7 +1777,7 @@ void TestFamilyLimits() {
   CHECK(r.Count == 1 && r.Id == 3 && r.Hamming == 0);
 }
 
-// An image with row padding gives the same steps and corners as the packed one.
+// Checks that an image with row padding gives the steps and corners of the packed one.
 void TestStridedImage() {
   Family Fam("tag36h11");
   Detector Det(Fam.f);
@@ -1669,6 +1799,7 @@ void TestStridedImage() {
   CHECK(std::memcmp(a.Corners, b.Corners, sizeof(a.Corners)) == 0);
 }
 
+// Runs the tests of the decode steps.
 void TestSteps() {
   TestPreRefineChecks();
   TestRecoverySteps();
@@ -1676,6 +1807,7 @@ void TestSteps() {
   TestStridedImage();
 }
 
+// Checks the worker pool: the sum of a batch, nested use, small batches and two callers.
 void TestPool() {
   av::WorkerPool Pool(4);
   std::atomic<int> Sum{0};
@@ -1712,6 +1844,7 @@ void TestPool() {
   CHECK(Total == 2 * 200 * 16);
 }
 
+// Returns the capabilities of a made-up discrete GPU.
 av::vk::DeviceCaps DiscreteCaps() {
   av::vk::DeviceCaps c;
   c.Name = "discrete";
@@ -1728,6 +1861,7 @@ av::vk::DeviceCaps DiscreteCaps() {
   return c;
 }
 
+// Returns the capabilities of a made-up integrated GPU.
 av::vk::DeviceCaps IntegratedCaps() {
   av::vk::DeviceCaps c = DiscreteCaps();
   c.Name = "integrated";
@@ -1740,6 +1874,8 @@ av::vk::DeviceCaps IntegratedCaps() {
   return c;
 }
 
+// Returns the contents of a file; empty if it cannot be read.
+// Path: the file.
 std::string ReadWholeFile(const std::string &Path) {
   std::ifstream in(Path, std::ios::binary);
   std::stringstream ss;
@@ -1747,8 +1883,9 @@ std::string ReadWholeFile(const std::string &Path) {
   return ss.str();
 }
 
-// The resolved plan of each device class and variation, compared with tests/plan/<class>.txt
-// (GPU_TRACE_UPDATE=1 rewrites the files).
+// Checks the resolved plan of each device class and variation against the golden files; with GPU_TRACE_UPDATE set it
+// rewrites them.
+// pGoldenDir: the directory of discrete.txt and integrated.txt.
 void TestPlan(const char *pGoldenDir) {
   struct Case {
     const char *pName;
@@ -1756,7 +1893,7 @@ void TestPlan(const char *pGoldenDir) {
     void (*Tweak)(av::vk::DeviceCaps &);
     std::vector<std::pair<const char *, const char *>> Settings;
     bool ReadbackDirect = true;
-    bool Thresholder = false;
+    bool OnCpu = false;
   };
   const std::vector<Case> Cases = {
       {"default_d2", 2, nullptr, {}},
@@ -1806,7 +1943,7 @@ void TestPlan(const char *pGoldenDir) {
       Config.Width = 640;
       Config.Height = 480;
       Config.Decimation = static_cast<uint32_t>(cs.Decimation);
-      Config.CpuThreshold = cs.Thresholder;
+      Config.CpuThreshold = cs.OnCpu;
       av::PipelinePlan Plan = av::ResolvePlan(Caps, Config, Env);
       av::FinalisePlan(Plan, Caps, Env, false, av::BufferOutcome{true, cs.ReadbackDirect, cs.ReadbackDirect, true, true});
       for (const auto &e : cs.Settings) av::Options::Override(e.first, nullptr);
@@ -1833,6 +1970,7 @@ void TestPlan(const char *pGoldenDir) {
   }
 }
 
+// Checks CpuDecimate against a pixel-by-pixel reference.
 void TestDecimate() {
   std::mt19937 Rng(7);
   const uint32_t Sizes[][3] = {{96, 48, 2}, {64, 32, 4}, {60, 30, 3}, {200, 100, 2}, {200, 100, 4}, {100, 50, 5},
@@ -1867,7 +2005,7 @@ void TestDecimate() {
   }
 }
 
-// CpuThreshold against the shaders' steps written out pixel by pixel.
+// Checks CpuThreshold against the shaders' steps written out pixel by pixel.
 void TestThreshold() {
   std::mt19937 Rng(11);
   av::WorkerPool Pool(3);
@@ -1934,7 +2072,7 @@ void TestThreshold() {
   }
 }
 
-// The vector kernels of the refinement against their scalar forms.
+// Checks the vector kernels of the refinement against their scalar forms.
 void TestKernels() {
   std::mt19937 Rng(20261223);
   constexpr int kW = 64, kH = 48, kStride = 70;
@@ -2001,6 +2139,9 @@ void TestKernels() {
 
 }  // namespace
 
+// Runs one test group or all of them. Returns 0 on success, 1 on a failed check and 2 on an unknown group.
+// Argc: number of command-line arguments.
+// pArgv: the program name, optionally the group and, for plan, the golden directory.
 int main(int Argc, char **pArgv) {
   const char *pWhich = Argc > 1 ? pArgv[1] : "all";
   const bool All = !std::strcmp(pWhich, "all");

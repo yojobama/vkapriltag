@@ -38,6 +38,8 @@ namespace {
 std::string g_Corpus;
 bool g_GpuOptions = false;  // --gpu-options
 
+// Returns the PNG files of one scenario of the corpus as grey images, in name order.
+// pScenario: the directory below the corpus.
 std::vector<eval::Image> Frames(const char *pScenario) {
   std::vector<std::filesystem::path> Files;
   for (const auto &e : std::filesystem::directory_iterator(std::filesystem::path(g_Corpus) / pScenario)) {
@@ -49,6 +51,8 @@ std::vector<eval::Image> Frames(const char *pScenario) {
   return InputFrames;
 }
 
+// Returns detector options for the size of an image, with the GPU options on under --gpu-options.
+// Im: the image whose size the frames have.
 av::DetectorOptions Options(const eval::Image &Im) {
   av::DetectorOptions o;
   o.Width = static_cast<uint32_t>(Im.Width);
@@ -59,12 +63,17 @@ av::DetectorOptions Options(const eval::Image &Im) {
   return o;
 }
 
+// Returns the ids of the detections of a result.
+// r: the result.
 std::multiset<int> Ids(const av::Result &r) {
   std::multiset<int> FoundIds;
   for (const av::Detection &d : r.Detections) FoundIds.insert(d.Id);
   return FoundIds;
 }
 
+// Returns whether a call throws av::Error with the given code; false when it returns. Other exceptions pass through.
+// Code: the error code expected.
+// f: the call.
 bool Throws(av::ErrorCode Code, const std::function<void()> &f) {
   try {
     f();
@@ -74,6 +83,7 @@ bool Throws(av::ErrorCode Code, const std::function<void()> &f) {
   return false;
 }
 
+// Checks a synchronous detection: the id, family, timing and corner order of the one-tag scenario.
 void TestSync() {
   const auto InputFrames = Frames("one-tag");
   av::Detector TagDetector(Options(InputFrames[0]));
@@ -93,6 +103,8 @@ void TestSync() {
   }
 }
 
+// Checks that pipelined mode gives the synchronous results, lagged by the depth and drained by Flush().
+// Depth: the pipeline depth.
 void TestPipelined(uint32_t Depth) {
   const auto InputFrames = Frames("many-tags");
   av::DetectorOptions SyncOptions = Options(InputFrames[0]);
@@ -130,7 +142,9 @@ void TestPipelined(uint32_t Depth) {
   }
 }
 
-// Pipelined results for frames whose buffer changes between the calls: with a stride, or through DetectCopy().
+// Checks pipelined results for frames whose buffer changes between the calls, and destruction with frames in flight.
+// Depth: the pipeline depth.
+// Strided: frames are passed with a row stride to Detect(), otherwise to DetectCopy().
 void TestPipelinedLifetime(uint32_t Depth, bool Strided) {
   const auto InputFrames = Frames("many-tags");
   const size_t Width = static_cast<size_t>(InputFrames[0].Width), Height = static_cast<size_t>(InputFrames[0].Height);
@@ -173,13 +187,16 @@ void TestPipelinedLifetime(uint32_t Depth, bool Strided) {
   }
 }
 
+// Returns the largest distance in pixels between corresponding corners of two detections.
+// a: one detection.
+// b: the other detection.
 double LargestCornerGap(const av::Detection &a, const av::Detection &b) {
   double Gap = 0.0;
   for (int k = 0; k < 4; ++k) Gap = std::max(Gap, std::hypot(a.p[k][0] - b.p[k][0], a.p[k][1] - b.p[k][1]));
   return Gap;
 }
 
-// Tracking reports the same polished corners as a synchronous detector, on keyframes and tracked frames.
+// Checks that tracking reports the polished corners of a synchronous detector, on keyframes and tracked frames.
 void TestTrackingPolish() {
   const auto InputFrames = Frames("blur");
   double Effect = 0.0, PositionError = 0.0;
@@ -210,7 +227,7 @@ void TestTrackingPolish() {
 
 constexpr int kSkipped = 77;
 
-// An imported YUYV frame gives the tag of the greyscale frame. Returns kSkipped without a usable dma-heap.
+// Checks that an imported YUYV frame gives the tag of the grey frame. Returns 0, or kSkipped without a usable dma-heap.
 int TestYuyvImport() {
 #ifdef __linux__
   const auto InputFrames = Frames("one-tag");
@@ -278,7 +295,9 @@ int TestYuyvImport() {
 
 constexpr int kCrowdAcross = 10, kCrowdDown = 8;
 
-// A 1280x960 frame of 80 turned tags, ids 0 to 79; `centres` receives where they are.
+// Returns a 1280 x 960 grey frame of 80 turned tag36h11 tags, ids 0 to 79.
+// Shift: pixels by which all tags are moved to the right.
+// pCentres: receives the tag centres in pixels, indexed by id.
 std::vector<uint8_t> DrawCrowd(int Shift, std::vector<std::array<double, 2>> *pCentres) {
   constexpr int kWidth = 1280, kHeight = 960, kFine = 8;
   const av::Family *pFamily = av::Family::ByName("tag36h11");
@@ -309,8 +328,8 @@ std::vector<uint8_t> DrawCrowd(int Shift, std::vector<std::array<double, 2>> *pC
   return ImagePixels;
 }
 
-// Corner refinement and polish on the GPU give the CPU's tags and corners in frames with many tags. The GPU gets its first
-// frame after a crowded one, and its share changes from frame to frame.
+// Checks that GPU corner refinement and polish give the CPU's tags and corners in frames with many tags, after a
+// crowded first frame and with a share of work that changes from frame to frame.
 void TestCrowded() {
   const struct {
     bool Refine, Polish, Polished;
@@ -350,11 +369,13 @@ void TestCrowded() {
   }
 }
 
-// Run without a Vulkan driver: opening a device is a device error.
+// Checks that opening a device without a Vulkan driver is a device error.
 void TestNoDevice() {
   CHECK(Throws(av::ErrorCode::kDevice, [] { av::Device::Create(); }));
 }
 
+// Checks that tracking mode keeps finding the tag over repeated frames.
+// Async: the value of TrackingAsync.
 void TestTracking(bool Async) {
   const auto InputFrames = Frames("one-tag");
   av::DetectorOptions o = Options(InputFrames[0]);
@@ -369,6 +390,7 @@ void TestTracking(bool Async) {
   TagDetector.Reset();
 }
 
+// Checks that two decimation levels report the tag once.
 void TestLevels() {
   const auto InputFrames = Frames("one-tag");
   av::DetectorOptions o = Options(InputFrames[0]);
@@ -380,6 +402,7 @@ void TestLevels() {
   CHECK(Ids(TagDetector.Detect(InputFrames[0].Grey.data())).count(316) == 1);
 }
 
+// Checks that intrinsics and a tag size give a valid pose in front of the camera.
 void TestPose() {
   const auto InputFrames = Frames("one-tag");
   av::DetectorOptions o = Options(InputFrames[0]);
@@ -393,6 +416,7 @@ void TestPose() {
   CHECK(!r.Poses.empty() && r.Poses[0].Valid && r.Poses[0].t[2] > 0.0);
 }
 
+// Checks that a frame with row padding gives the detections of the packed frame.
 void TestStride() {
   const auto InputFrames = Frames("one-tag");
   const eval::Image &Im = InputFrames[0];
@@ -407,6 +431,7 @@ void TestStride() {
   CHECK(a == b && !a.empty());
 }
 
+// Checks that two detectors on one shared device both find the tag.
 void TestSharedDevice() {
   const auto InputFrames = Frames("one-tag");
   av::DeviceOptions d;
@@ -422,13 +447,16 @@ void TestSharedDevice() {
 // One mode of the threaded test: how a detector is configured and what its results are compared with.
 struct ThreadMode {
   const char *pName;
+
+  // Sets the options of the mode.
   std::function<void(av::DetectorOptions &)> Configure;
   bool Tracking;   // results are checked for the tag of the one-tag scenario, not frame by frame
   bool Pipelined;  // results arrive in order and lag the calls
   int Calls;
 };
 
-// Detectors on one shared device, each driven by its own thread, with another made and destroyed meanwhile.
+// Checks detectors on one shared device, each driven by its own thread, while others are made and destroyed.
+// ThreadSetting: the mode to run.
 void RunThreadMode(const ThreadMode &ThreadSetting) {
   auto InputFrames = Frames(ThreadSetting.Tracking ? "one-tag" : "many-tags");
   InputFrames.resize(ThreadSetting.Tracking ? 1 : std::min<size_t>(InputFrames.size(), 3));
@@ -453,7 +481,7 @@ void RunThreadMode(const ThreadMode &ThreadSetting) {
   }
   std::atomic<bool> go{false};
   std::atomic<int> Bad{0}, Errors{0}, Hits{0}, Calls{0};
-  const auto Drive = [&](av::Detector &InputDetection, int n) {
+  const auto Drive = [&](av::Detector &OneDetector, int n) {
     size_t Ready = 0;
     const auto Check = [&](const av::Result &r) {
       if (!r.Ready) return;
@@ -466,14 +494,14 @@ void RunThreadMode(const ThreadMode &ThreadSetting) {
       }
     };
     for (int i = 0; i < n; ++i) {
-      Check(InputDetection.Detect(InputFrames[static_cast<size_t>(i) % InputFrames.size()].Grey.data()));
+      Check(OneDetector.Detect(InputFrames[static_cast<size_t>(i) % InputFrames.size()].Grey.data()));
       ++Calls;
     }
-    if (ThreadSetting.Pipelined) Check(InputDetection.Flush());
+    if (ThreadSetting.Pipelined) Check(OneDetector.Flush());
   };
   std::vector<std::thread> Threads;
-  for (auto &FrameDetection : pOwned) {
-    Threads.emplace_back([&, p = FrameDetection.get()] {
+  for (auto &pOneDetector : pOwned) {
+    Threads.emplace_back([&, p = pOneDetector.get()] {
       while (!go) std::this_thread::yield();
       try {
         Drive(*p, ThreadSetting.Calls);
@@ -505,6 +533,8 @@ void RunThreadMode(const ThreadMode &ThreadSetting) {
   }
 }
 
+// Checks the threaded use of a shared device in each mode.
+// Only: the name of the single mode to run; empty runs all.
 void TestSharedDeviceThreads(const std::string &Only) {
   const std::vector<ThreadMode> Modes = {
       {"sync", [](av::DetectorOptions &) {}, false, false, 300},
@@ -526,6 +556,7 @@ void TestSharedDeviceThreads(const std::string &Only) {
   }
 }
 
+// Checks the error codes of invalid and unsupported options and calls.
 void TestErrors() {
   const auto InputFrames = Frames("one-tag");
   const av::DetectorOptions Base = Options(InputFrames[0]);
@@ -587,7 +618,7 @@ void TestErrors() {
   CHECK(Throws(av::ErrorCode::kInvalidArgument, [&] { av::DetectorOptions o = Base; o.Width = 642; o.Decimation = 4; av::Detector d(o); }));
 }
 
-// PollForCompletion and PinToBigCores change how a frame is waited for and worked on, not what is detected.
+// Checks that PollForCompletion and PinToBigCores do not change what is detected.
 void TestOptions() {
   const auto InputFrames = Frames("many-tags");
   const auto Run = [&](const std::function<void(av::DetectorOptions &)> &Set) {
@@ -615,7 +646,11 @@ void TestOptions() {
        Run([](av::DetectorOptions &o) { o.PinToBigCores = false; }));
 }
 
-// The candidate filters, on grey-margin frame 0: ids 551 (largest tag), 134 and 340 (smallest).
+// Returns the ids detected with changed candidate filters. Grey-margin frame 0 holds ids 551 (largest tag), 134 and 340
+// (smallest).
+// Im: the frame.
+// Set: changes the detector options.
+// pCandidates: receives the number of candidates; null skips it.
 std::multiset<int> FilteredIds(const eval::Image &Im, const std::function<void(av::DetectorOptions &)> &Set,
                                uint32_t *pCandidates = nullptr) {
   av::DetectorOptions o = Options(Im);
@@ -626,6 +661,7 @@ std::multiset<int> FilteredIds(const eval::Image &Im, const std::function<void(a
   return Ids(r);
 }
 
+// Checks what each candidate filter drops, in every mode.
 void TestFilters() {
   const auto InputFrames = Frames("grey-margin");
   const eval::Image &Im = InputFrames[0];
@@ -685,7 +721,7 @@ void TestFilters() {
   }
 }
 
-// A level's own MinTagPixels wins for that level; the detector-wide value fills the levels that have none.
+// Checks that a level's own MinTagPixels wins and that the detector-wide value fills the levels without one.
 void TestFilterLevels() {
   const auto InputFrames = Frames("grey-margin");
   const eval::Image &Im = InputFrames[0];
@@ -706,6 +742,10 @@ void TestFilterLevels() {
 
 }  // namespace
 
+// Runs one test group or all of them. Returns 0 on success, 1 on a failure, 2 on bad arguments and kSkipped when the
+// yuyv group cannot run.
+// Argc: number of command-line arguments.
+// pArgv: the program name, the corpus directory, optionally a group and --gpu-options.
 int main(int Argc, char **pArgv) {
   if (Argc < 2) {
     std::printf("usage: facade_test CORPUS_DIR [group] [--gpu-options]\n");

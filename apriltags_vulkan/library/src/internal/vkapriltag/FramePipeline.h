@@ -19,44 +19,58 @@ namespace vkat {
 // alternate frames, so the next GPU pass does not wait for the host; results are two Push() late.
 class FramePipeline {
  public:
-  // Nothing is owned; everything must outlive the FramePipeline and not be used directly.
+  // Makes a pipeline of depth 1. Nothing is owned; everything must outlive the FramePipeline and not be used directly.
+  // Detector: runs the GPU passes.
+  // QuadDecoder: fits the quads.
+  // DecodeStage: decodes the tags.
   FramePipeline(GpuDetector &Detector, QuadDecode &QuadDecoder, TagDecoder &DecodeStage);
-  // `SecondDetector` must have the same DetectorConfig as `detector` and its own vk::Lane (lanes
-  // are not thread-safe; both may use the same queue). It doubles the device memory. Throws
-  // std::invalid_argument if the frame sizes or decimations differ.
+
+  // Makes a pipeline of depth 2, with the ownership rules above; it doubles the device memory. Throws
+  // std::invalid_argument if the two detectors' frame sizes or decimations differ.
+  // Detector: runs every other GPU pass.
+  // SecondDetector: runs the passes between; same DetectorConfig, but its own vk::Lane (lanes are not thread-safe; both
+  // may use one queue).
+  // QuadDecoder: fits the quads.
+  // DecodeStage: decodes the tags.
   FramePipeline(GpuDetector &Detector, GpuDetector &SecondDetector, QuadDecode &QuadDecoder,
                 TagDecoder &DecodeStage);
+
+  // Waits for the frames in flight, dropping their results and errors, and stops the worker threads.
   ~FramePipeline();
 
   FramePipeline(const FramePipeline &) = delete;
   FramePipeline &operator=(const FramePipeline &) = delete;
 
-  // Frames in flight before a Push() returns detections: 1, or 2 with a second detector.
+  // Returns the number of frames in flight before a Push() returns detections: 1, or 2 with a second detector.
   size_t GetDepth() const { return m_pSlots.size(); }
 
-  // Starts the GPU pass for `pGreyFrame` and decodes the frame pushed depth() calls earlier
-  // meanwhile. Returns that frame's detections (nullptr until depth() frames have been pushed),
-  // owned by the TagDecoder and valid until the next Push()/Flush(). `pGreyFrame` must stay valid
-  // until depth() further Push()/Flush() calls have returned. Rethrows any exception from the GPU
-  // pass; throws std::invalid_argument if width or height differ from the detector's config.
-  // `pDecodeFrame`, when set, is the greyscale image the CPU tail reads instead of `pGreyFrame`.
+  // Starts the GPU pass for a frame and meanwhile decodes the frame pushed GetDepth() calls earlier. Returns that
+  // frame's detections (null until GetDepth() frames have been pushed), owned by the TagDecoder and valid until the
+  // next Push() or Flush(). Rethrows any exception from the GPU pass; throws std::invalid_argument if the size differs
+  // from the detector's.
+  // pGreyFrame: the greyscale frame; keep it valid until GetDepth() further Push() or Flush() calls have returned.
+  // Width: in pixels.
+  // Height: in pixels.
+  // ReversedBorder: the families' border polarity.
+  // pDecodeFrame: the greyscale image the CPU tail reads instead of pGreyFrame; null uses pGreyFrame.
   const DetectionList *Push(const uint8_t *pGreyFrame, uint32_t Width, uint32_t Height, bool ReversedBorder,
                             const uint8_t *pDecodeFrame = nullptr);
 
-  // Whether a frame in flight still reads this buffer.
+  // Returns whether a frame in flight still reads this buffer.
+  // pFrame: start of the buffer.
   bool InUse(const uint8_t *pFrame) const;
 
-  // Finishes the oldest frame in flight and returns its detections; nullptr when none is left.
-  // Call it until it returns nullptr to drain every frame.
+  // Finishes the oldest frame in flight and returns its detections, or null when none is left; call it until then to
+  // drain every frame. Throws as Push() does for a failed GPU pass.
   const DetectionList *Flush();
 
-  // Profile of the most recently completed frame (the one last returned).
+  // Returns the GPU profile of the most recently completed frame (the one last returned).
   const GpuDetector::DetectProfile &GetLastProfile() const { return m_DoneProfile; }
 
-  // Candidate quads for that same completed frame.
+  // Returns the candidate quads of that same frame.
   const std::vector<DetectedQuad> &GetLastQuads() const { return m_Quads; }
 
-  // Selected blob extents for that same frame.
+  // Returns the selected blob extents of that same frame.
   const std::vector<MinMaxExtentsGpu> &GetLastSelectedExtents() const { return m_DoneExtents; }
 
  private:
@@ -76,10 +90,18 @@ class FramePipeline {
     bool ReversedBorder = false;
   };
 
+  // Starts one worker thread per slot.
   void Start();
+
+  // Runs the GPU passes of one slot as they are handed over, until the pipeline stops.
+  // WorkSlot: the slot this thread drives.
   void WorkerLoop(Slot &WorkSlot);
-  // Blocks until the slot's GPU pass finishes and swaps its results into done_*.
+  // Blocks until the slot's GPU pass finishes and moves its results into the m_Done members. Rethrows the pass's
+  // exception, dropping the frame.
+  // WorkSlot: a slot with a frame in flight.
   void HarvestInFlight(Slot &WorkSlot);
+
+  // Fits and decodes the harvested frame. Returns its detections, or null if there is none.
   const DetectionList *DecodeHarvested();
 
   QuadDecode &m_QuadDecode;

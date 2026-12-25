@@ -36,6 +36,8 @@ struct Config {
   std::vector<double> RoundMedianUs;
 };
 
+// Returns the middle element of the sorted values (the upper one of two), or 0 if there are none.
+// v: the values, in any order.
 double Median(std::vector<double> v) {
   std::sort(v.begin(), v.end());
   return v.empty() ? 0.0 : v[v.size() / 2];
@@ -43,6 +45,9 @@ double Median(std::vector<double> v) {
 
 }  // namespace
 
+// Records each variant, times the replays and prints the results. Returns 2 on an unknown argument; throws on failure.
+// Argc: the number of command line arguments.
+// pArgv: the options listed at the top of the file.
 int Run(int Argc, char **pArgv) {
   std::string Spv = BARRIER_PROBE_SPV;
   int Rounds = 7, Replays = 60, Family = -1;
@@ -131,6 +136,9 @@ int Run(int Argc, char **pArgv) {
   return 0;
 }
 
+// Calls Run() and reports any exception; returns 1 in that case, otherwise what Run() returns.
+// Argc: the number of command line arguments.
+// pArgv: the command line.
 int main(int Argc, char **pArgv) {
   try {
     return Run(Argc, pArgv);

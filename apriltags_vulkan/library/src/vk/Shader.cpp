@@ -9,6 +9,8 @@
 namespace vkat::vk {
 
 namespace {
+// Returns the contents of a file. Throws std::runtime_error if it cannot be opened.
+// Path: the file.
 std::vector<char> ReadFile(const std::string &Path) {
   std::ifstream File(Path, std::ios::ate | std::ios::binary);
   if (!File.is_open()) {

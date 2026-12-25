@@ -18,6 +18,9 @@ constexpr int kMaxGrid = 1024;                  // TotalWidth squared
 constexpr double kPi = 3.14159265358979323846;  // M_PI
 constexpr double kSingularEps = 1e-8;           // matd.h MATD_EPS
 
+// Returns a code word turned by a quarter turn (libapriltag's rotate90).
+// w: the code word.
+// NumBits: its length in bits.
 uint64_t Rotate90(uint64_t w, int NumBits) {
   int p = NumBits;
   uint64_t l = 0;
@@ -29,7 +32,9 @@ uint64_t Rotate90(uint64_t w, int NumBits) {
   return w & ((uint64_t{1} << NumBits) - 1);
 }
 
-// The 3x3 symmetric solve of the grey model: Cholesky, inverse of the lower factor, back substitution.
+// Computes the lower Cholesky factor of a symmetric 3x3 matrix, for the grey model's solve.
+// A: the matrix, row-major; only the upper triangle is read.
+// R: receives the factor.
 void Chol3(const double *A, double *R) {
   R[0] = std::sqrt(A[0]);
   R[3] = A[1] / R[0];
@@ -42,6 +47,9 @@ void Chol3(const double *A, double *R) {
   R[5] = 0;
 }
 
+// Inverts a lower triangular 3x3 matrix.
+// A: the matrix, row-major.
+// R: receives the lower triangle of the inverse; the rest is not written.
 void LowerInv3(const double *A, double *R) {
   R[0] = 1 / A[0];
   R[3] = -A[3] * R[0] / A[4];
@@ -51,6 +59,10 @@ void LowerInv3(const double *A, double *R) {
   R[8] = 1 / A[8];
 }
 
+// Solves the normal equations from the inverse of their Cholesky factor.
+// M: the inverse factor.
+// B: the right side.
+// R: receives the solution.
 void SolveWithInverse(const double *M, const double *B, double *R) {
   double Tmp[3];
   Tmp[0] = M[0] * B[0];
@@ -64,6 +76,10 @@ void SolveWithInverse(const double *M, const double *B, double *R) {
 // Upper triangle of J'J for the points (x, y), accumulated in order.
 struct NormalMatrix {
   double A[9] = {};
+
+  // Adds one point to the sums.
+  // x: its x.
+  // y: its y.
   void Add(double x, double y) {
     A[0] += x * x;
     A[1] += x * y;
@@ -74,7 +90,8 @@ struct NormalMatrix {
   }
 };
 
-// matd_plu()'s singular flag for a 3x3 matrix.
+// Returns matd_plu()'s singular flag for a 3x3 matrix.
+// a: the matrix, row-major.
 bool Singular3(const double *a) {
   double lu[3][3];
   for (int i = 0; i < 3; i++) {
@@ -105,7 +122,10 @@ bool Singular3(const double *a) {
   return Singular;
 }
 
-// Bilinear grey value at the pixel-edge coordinates (px, py); -1 if the 2x2 neighbourhood leaves the image.
+// Returns the bilinear grey value at a point, or -1 if the 2x2 neighbourhood leaves the image.
+// pImage: the image.
+// px: x in pixel-edge coordinates.
+// py: y likewise.
 inline double ValueForPixel(const Image *pImage, double px, double py) {
   const double fx = px - 0.5, fy = py - 0.5;
   int x1, x2, y1, y2;
@@ -135,6 +155,8 @@ constexpr int kRotations = 4;
 
 class FamilyTables {
  public:
+  // Builds the tables of a family; `ok` is false if it is not supported.
+  // f: the family; it must outlive the tables.
   explicit FamilyTables(const Family *f)
       : pFamily(f), w(f->WidthAtBorder), tw(f->TotalWidth), NumBits(static_cast<int>(f->NumBits)),
         MaxHamming(f->MaxHamming), Reversed(f->ReversedBorder) {
@@ -173,6 +195,8 @@ class FamilyTables {
   double RotCos[kRotations], RotSin[kRotations];
 
  private:
+  // Lists the border samples and the inverse factors of the full grey models. Returns false if the border width is not
+  // supported.
   bool BuildBorder() {
     if (w < 2 || w > kMaxCells) return false;
     const float wf = static_cast<float>(w);
@@ -209,6 +233,7 @@ class FamilyTables {
     return true;
   }
 
+  // Lays out the payload bits and their neighbours. Returns false if the grid or the bit count is not supported.
   bool BuildBits() {
     if (tw < 1 || tw * tw > kMaxGrid || NumBits < 1 || NumBits > 63) return false;
     const int MinCoord = (w - tw) / 2;
@@ -238,6 +263,7 @@ class FamilyTables {
     return true;
   }
 
+  // Buckets the codes by four bit blocks. Returns false if MaxHamming or a block size is not supported.
   bool BuildIndex() {
     if (MaxHamming < 0 || MaxHamming > 3) return false;
     int at = 0;
@@ -260,8 +286,13 @@ class FamilyTables {
 
 namespace {
 
-// Reads the border and payload cells of a quad with homography h; the code word goes to *rcode.
-// Returns the decision margin, or -1 (with *rcode 0) if the polarity is wrong.
+// Reads the border and payload cells of a quad. Returns the decision margin, or -1 (with *pRcodeOut 0) if the polarity
+// is wrong.
+// f: the family's tables.
+// Sharpening: weight of the sharpening kernel.
+// pImage: the frame.
+// h: the quad's homography, 9 values.
+// pRcodeOut: receives the code word.
 float SampleFamily(const FamilyTables &f, double Sharpening, const Image *pImage, const double *h,
                    uint64_t *pRcodeOut) {
   *pRcodeOut = 0;
@@ -333,11 +364,11 @@ float SampleFamily(const FamilyTables &f, double Sharpening, const Image *pImage
   double BitX[64], BitY[64];
   for (size_t k = 0; k < f.Bits.size(); ++k) Project(h, f.Bits[k].x, f.Bits[k].y, &BitX[k], &BitY[k]);
   for (size_t k = 0; k < f.Bits.size(); ++k) {
-    const FamilyTables::Bit &Bit = f.Bits[k];
+    const FamilyTables::Bit &BitValue = f.Bits[k];
     const double v = ValueForPixel(pImage, BitX[k], BitY[k]);
     if (v == -1) continue;
-    const double Thresh = ((cb[0] * Bit.x + cb[1] * Bit.y + cb[2]) + (cw[0] * Bit.x + cw[1] * Bit.y + cw[2])) / 2.0;
-    Values[Bit.Cell] = v - Thresh;
+    const double Thresh = ((cb[0] * BitValue.x + cb[1] * BitValue.y + cb[2]) + (cw[0] * BitValue.x + cw[1] * BitValue.y + cw[2])) / 2.0;
+    Values[BitValue.Cell] = v - Thresh;
     Finite = Finite && std::isfinite(Thresh);
   }
 
@@ -345,13 +376,13 @@ float SampleFamily(const FamilyTables &f, double Sharpening, const Image *pImage
   const int NumBits = f.NumBits;
   if (Finite) {
     for (int i = 0; i < NumBits; ++i) {
-      const FamilyTables::Bit &Bit = f.Bits[i];
+      const FamilyTables::Bit &BitValue = f.Bits[i];
       double s = 0;
-      if (Bit.Neighbour[0] >= 0) s += Values[Bit.Neighbour[0]] * -1;
-      if (Bit.Neighbour[1] >= 0) s += Values[Bit.Neighbour[1]] * -1;
-      s += Values[Bit.Cell] * 4;
-      if (Bit.Neighbour[2] >= 0) s += Values[Bit.Neighbour[2]] * -1;
-      if (Bit.Neighbour[3] >= 0) s += Values[Bit.Neighbour[3]] * -1;
+      if (BitValue.Neighbour[0] >= 0) s += Values[BitValue.Neighbour[0]] * -1;
+      if (BitValue.Neighbour[1] >= 0) s += Values[BitValue.Neighbour[1]] * -1;
+      s += Values[BitValue.Cell] * 4;
+      if (BitValue.Neighbour[2] >= 0) s += Values[BitValue.Neighbour[2]] * -1;
+      if (BitValue.Neighbour[3] >= 0) s += Values[BitValue.Neighbour[3]] * -1;
       Sharp[i] = s;
     }
   } else {
@@ -391,7 +422,13 @@ float SampleFamily(const FamilyTables &f, double Sharpening, const Image *pImage
   return fmin(WhiteScore / WhiteScoreCount, BlackScore / BlackScoreCount);
 }
 
-// The lowest-numbered code within MaxHamming bits of the word over the first rotation that has one.
+// Finds the lowest-numbered code within MaxHamming bits of the word, over the first rotation that has one. Returns
+// false, leaving the outputs unchanged, if there is none.
+// f: the family's tables.
+// Rcode: the word read.
+// pId: receives the tag id.
+// pHamming: receives the wrong bits.
+// pRotation: receives the quarter turns.
 bool Lookup(const FamilyTables &f, uint64_t Rcode, int *pId, int *pHamming, int *pRotation) {
   uint64_t r = Rcode;
   const uint64_t *pCodes = f.pFamily->pCodes;
@@ -580,6 +617,10 @@ struct Segment {
   double p[2], u[2], p1[2];
 };
 
+// Sets up a line segment with its unit direction.
+// s: the segment.
+// p0: one end.
+// p1: the other end.
 void InitSegment(Segment *s, const double p0[2], const double p1[2]) {
   s->p[0] = p0[0];
   s->p[1] = p0[1];
@@ -592,10 +633,16 @@ void InitSegment(Segment *s, const double p0[2], const double p1[2]) {
   s->p1[1] = p1[1];
 }
 
+// Returns the position of a point along a segment's direction, from its first end.
+// s: the segment.
+// q: the point.
 double Coordinate(const Segment &s, const double q[2]) {
   return (q[0] - s.p[0]) * s.u[0] + (q[1] - s.p[1]) * s.u[1];
 }
 
+// Returns whether two segments cross; parallel ones do not.
+// a: one segment.
+// b: the other.
 bool SegmentsIntersect(const Segment &a, const Segment &b) {
   const double m00 = a.u[0], m01 = -b.u[0], m10 = a.u[1], m11 = -b.u[1];
   const double Det = m00 * m11 - m01 * m10;
@@ -614,6 +661,9 @@ bool SegmentsIntersect(const Segment &a, const Segment &b) {
   return true;
 }
 
+// Returns whether any side of one quad crosses a side of another.
+// a: one quad's corners.
+// b: the other's.
 bool EdgesIntersect(const double a[4][2], const double b[4][2]) {
   for (int ia = 0; ia < 4; ia++) {
     Segment sa;
@@ -627,6 +677,9 @@ bool EdgesIntersect(const double a[4][2], const double b[4][2]) {
   return false;
 }
 
+// Returns whether a quad contains a point, by the winding number.
+// Poly: the corners.
+// q: the point.
 bool ContainsPoint(const double Poly[4][2], const double q[2]) {
   int LastQuadrant = 0;
   int QuadAcc = 0;
@@ -671,11 +724,17 @@ bool ContainsPoint(const double Poly[4][2], const double q[2]) {
   return (QuadAcc >= 2) || (QuadAcc <= -2);
 }
 
+// Computes a point inside a quad: the mean of its first three corners.
+// Poly: the corners.
+// p: receives the point.
 void InteriorPoint(const double Poly[4][2], double *p) {
   p[0] = (Poly[0][0] + Poly[1][0] + Poly[2][0]) / 3;
   p[1] = (Poly[0][1] + Poly[1][1] + Poly[2][1]) / 3;
 }
 
+// Returns whether two quads overlap.
+// a: one quad's corners.
+// b: the other's.
 bool Overlaps(const double a[4][2], const double b[4][2]) {
   if (EdgesIntersect(a, b)) return true;
   double p[2];
@@ -685,6 +744,10 @@ bool Overlaps(const double a[4][2], const double b[4][2]) {
   return ContainsPoint(b, p);
 }
 
+// Returns the preference so far or, if there is none, -1 if q0 is smaller, 1 if q1 is smaller and 0 if they are equal.
+// Pref: the preference so far.
+// q0: the first detection's value.
+// q1: the second's.
 int PreferSmaller(int Pref, double q0, double q1) {
   if (Pref) return Pref;
   if (q0 < q1) return -1;
@@ -692,7 +755,9 @@ int PreferSmaller(int Pref, double q0, double q1) {
   return 0;
 }
 
-// Removes entry i by moving the last one into its place.
+// Removes an entry by moving the last one into its place.
+// pList: the list.
+// i: index of the entry.
 void RemoveShuffle(DetectionList *pList, size_t i) {
   if (i + 1 < pList->size()) (*pList)[i] = pList->back();
   pList->pop_back();

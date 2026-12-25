@@ -14,9 +14,15 @@
 namespace {
 
 volatile std::sig_atomic_t g_Stop = 0;
+
+// Sets g_Stop so that the capture loop ends; the handler for SIGINT and SIGTERM.
 void HandleSignal(int) { g_Stop = 1; }
 
-// Dumps a greyscale frame as a binary PGM (P5) for visual checking.
+// Writes a greyscale frame as a binary PGM (P5) for visual checking.
+// Path: the file to write.
+// Grey: Width * Height bytes, row by row.
+// Width: in pixels.
+// Height: in pixels.
 void DumpPgm(const std::string &Path, const std::vector<uint8_t> &Grey, uint32_t Width,
             uint32_t Height) {
   std::ofstream f(Path, std::ios::binary);
@@ -24,7 +30,9 @@ void DumpPgm(const std::string &Path, const std::vector<uint8_t> &Grey, uint32_t
   f.write(reinterpret_cast<const char *>(Grey.data()), Grey.size());
 }
 
-// A positive integer argument up to 65535; throws std::invalid_argument otherwise.
+// Returns the value of a positive integer argument up to 65535; throws std::invalid_argument otherwise.
+// pName: the option's name, used in the error message.
+// Text: the argument's value.
 uint32_t ParsePositive(const char *pName, const std::string &Text) {
   size_t Used = 0;
   unsigned long Value = 0;
@@ -42,8 +50,11 @@ uint32_t ParsePositive(const char *pName, const std::string &Text) {
 
 }  // namespace
 
+// Captures frames from a V4L2 camera, detects tags and prints them until interrupted. Returns 1 on an error.
+// Argc: the number of command line arguments.
+// pArgv: --device, --width, --height, --family, --dump and --dump-every, each with a value.
 int main(int Argc, char **pArgv) {
-  std::string GpuDevice = "/dev/video0";
+  std::string DeviceName = "/dev/video0";
   uint32_t Width = 1280;
   uint32_t Height = 720;
   std::string FamilyName = "tag36h11";
@@ -58,7 +69,7 @@ int main(int Argc, char **pArgv) {
         return pArgv[++i];
       };
       if (Arg == "--device") {
-        GpuDevice = Next("--device");
+        DeviceName = Next("--device");
       } else if (Arg == "--width") {
         Width = ParsePositive("--width", Next("--width"));
       } else if (Arg == "--height") {
@@ -84,7 +95,7 @@ int main(int Argc, char **pArgv) {
 
   try {
     // The camera first: the detector is built for the size the driver actually negotiated.
-    vkat::V4l2Capture Capture(GpuDevice, Width, Height);
+    vkat::V4l2Capture Capture(DeviceName, Width, Height);
     if (Capture.GetWidth() != Width || Capture.GetHeight() != Height) {
       std::cerr << "Requested " << Width << "x" << Height << " but device negotiated "
                << Capture.GetWidth() << "x" << Capture.GetHeight() << "; adjust --width/--height."
@@ -101,7 +112,7 @@ int main(int Argc, char **pArgv) {
 
     std::vector<uint8_t> Grey;
     uint64_t FrameIndex = 0;
-    std::cout << "AprilTag Vulkan detector running on " << GpuDevice << " (" << Width << "x"
+    std::cout << "AprilTag Vulkan detector running on " << DeviceName << " (" << Width << "x"
              << Height << "), tag family " << FamilyName << ". Press Ctrl+C to stop."
              << std::endl;
 

@@ -21,6 +21,9 @@ struct MemoryRequest {
   bool Map;
 };
 
+// Returns the memory properties required and preferred for a kind, and whether to map it.
+// Ctx: the context, for its capabilities.
+// Kind: where the memory should live.
 MemoryRequest RequestFor(const Context &Ctx, MemoryKind Kind) {
   switch (Kind) {
     case MemoryKind::kDeviceLocal:
@@ -61,7 +64,7 @@ Buffer::Buffer(const Context &Ctx, VkDeviceSize Size, VkBufferUsageFlags Usage, 
     ~Cleanup() {
       if (pSelf != nullptr) pSelf->Destroy();
     }
-  } Cleanup{this};
+  } Guard{this};
   VkBufferCreateInfo BufferInfo{};
   BufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
   BufferInfo.size = m_Size;
@@ -105,13 +108,18 @@ Buffer::Buffer(const Context &Ctx, VkDeviceSize Size, VkBufferUsageFlags Usage, 
     m_HostCached = (Ctx.MemoryTypeFlags(TypeIndex) & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0;
     m_NonCoherentAtomSize = Ctx.GetCaps().NonCoherentAtomSize;
   }
-  Cleanup.pSelf = nullptr;
+  Guard.pSelf = nullptr;
 }
 
 Buffer::~Buffer() { Destroy(); }
 
 namespace {
 
+// Returns a new buffer, without memory, that external memory can be bound to. Throws DeviceError on failure.
+// Device: the logical device.
+// Size: size in bytes.
+// Usage: Vulkan buffer usage flags.
+// HandleType: the kind of external memory.
 VkBuffer CreateExternalBuffer(VkDevice Device, VkDeviceSize Size, VkBufferUsageFlags Usage,
                               VkExternalMemoryHandleTypeFlagBits HandleType) {
   VkExternalMemoryBufferCreateInfo External{};
@@ -128,6 +136,8 @@ VkBuffer CreateExternalBuffer(VkDevice Device, VkDeviceSize Size, VkBufferUsageF
   return NewBuffer;
 }
 
+// Returns the index of the lowest set bit, or UINT32_MAX if none is set.
+// Bits: the mask to search.
 uint32_t LowestSetBit(uint32_t Bits) {
   for (uint32_t i = 0; i < 32; ++i) {
     if (Bits & (1u << i)) return i;
@@ -249,9 +259,13 @@ Buffer &Buffer::operator=(Buffer &&Other) noexcept {
 }
 
 namespace {
-// Flush/invalidate need an offset aligned to nonCoherentAtomSize and a size that is a multiple of
-// it or VK_WHOLE_SIZE; the range is rounded outward. A range reaching the buffer's end takes
-// VK_WHOLE_SIZE, since the rounded size may pass the end of the allocation.
+// Returns the range to flush or invalidate, rounded outward to nonCoherentAtomSize. A range reaching the buffer's end
+// takes VK_WHOLE_SIZE, since the rounded size may pass the end of the allocation.
+// Memory: the allocation.
+// Offset: first byte accessed.
+// Bytes: number of bytes accessed.
+// Atom: nonCoherentAtomSize.
+// BufferSize: size of the buffer in bytes.
 VkMappedMemoryRange AlignedRange(VkDeviceMemory Memory, VkDeviceSize Offset, VkDeviceSize Bytes,
                                  VkDeviceSize Atom, VkDeviceSize BufferSize) {
   const VkDeviceSize AlignedOffset = (Offset / Atom) * Atom;

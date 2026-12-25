@@ -9,6 +9,7 @@ namespace vkat {
 namespace {
 
 // Skips whitespace and '#' comments in the PGM header.
+// in: the stream, positioned in the header.
 void SkipWhitespaceAndComments(std::istream &in) {
   for (;;) {
     int c = in.peek();
@@ -25,6 +26,9 @@ void SkipWhitespaceAndComments(std::istream &in) {
   }
 }
 
+// Reads the next integer of the PGM header. Returns false if there is none.
+// in: the stream, positioned in the header.
+// pValue: receives the integer.
 bool ReadHeaderToken(std::istream &in, int *pValue) {
   SkipWhitespaceAndComments(in);
   return static_cast<bool>(in >> *pValue);

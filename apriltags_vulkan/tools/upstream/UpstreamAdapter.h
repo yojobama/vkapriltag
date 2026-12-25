@@ -21,7 +21,8 @@ extern "C" {
 
 namespace upstream {
 
-// A new upstream family of the given name, or null.
+// Returns a new upstream family, or null if the name is unknown; free it with DestroyFamily().
+// pName: the family's name, such as tag36h11.
 inline apriltag_family_t *CreateFamily(const char *pName) {
   if (!std::strcmp(pName, "tag36h11")) return tag36h11_create();
   if (!std::strcmp(pName, "tag25h9")) return tag25h9_create();
@@ -34,6 +35,9 @@ inline apriltag_family_t *CreateFamily(const char *pName) {
   return nullptr;
 }
 
+// Destroys an upstream family; does nothing if it is null or the name is unknown.
+// f: the family.
+// pName: the name it was created with.
 inline void DestroyFamily(apriltag_family_t *f, const char *pName) {
   if (f == nullptr) return;
   if (!std::strcmp(pName, "tag36h11")) tag36h11_destroy(f);
@@ -46,7 +50,9 @@ inline void DestroyFamily(apriltag_family_t *f, const char *pName) {
   else if (!std::strcmp(pName, "tagCustom48h12")) tagCustom48h12_destroy(f);
 }
 
-// The family of an upstream detection set.
+// Returns an upstream detection as a vkat::Detection.
+// d: the upstream detection; H is copied only if it is present.
+// pFamily: the family to put in the result; may be null.
 inline vkat::Detection ToDetection(const apriltag_detection_t *d, const vkat::Family *pFamily = nullptr) {
   vkat::Detection Out;
   Out.pFamily = pFamily;
@@ -63,6 +69,9 @@ inline vkat::Detection ToDetection(const apriltag_detection_t *d, const vkat::Fa
   return Out;
 }
 
+// Returns a set of upstream detections as vkat::Detections, in the same order.
+// z: an array of apriltag_detection_t pointers.
+// pFamily: the family to put in each result; may be null.
 inline std::vector<vkat::Detection> ToDetections(const zarray_t *z, const vkat::Family *pFamily = nullptr) {
   std::vector<vkat::Detection> Out;
   for (int i = 0; i < zarray_size(z); ++i) {

@@ -15,19 +15,13 @@ namespace vkat {
 
 class GpuPolisher;
 
-// Decodes CPU-computed quad candidates (DetectedQuad from QuadDecode) into tags (a port of the `apriltag`
-// library's quad_decode_index and reconcile_detections, see OwnDecode): id, hamming distance, decision margin,
-// centre and homography-refined corners. If `RefineQuadEdges` is set, each quad is refined
-// (see RefineEdges) before decoding. Stops at 2D detection; pose is not computed here.
-// Quads are decoded in parallel over a WorkerPool and merged in quad order, so the output does
-// not depend on thread count.
 // The family's codes bucketed by each of four disjoint bit blocks: a code within three bits of a word
 // equals it exactly in at least one block, so only those buckets need checking.
 struct ThirdBitIndex {
   const Family *pFamily = nullptr;
   int Shift[4] = {};
   int Bits[4] = {};
-  std::vector<uint32_t> Start[4];  // bucket b of block k holds ids[k][start[k][b] .. start[k][b + 1])
+  std::vector<uint32_t> Start[4];  // bucket b of block k holds Ids[k][Start[k][b] .. Start[k][b + 1])
   std::vector<uint32_t> Ids[4];
 };
 
@@ -43,29 +37,49 @@ struct TagDecoderConfig {
   double DecodeSharpening = 0.25;  // weight of the sharpening kernel on the cell values
 };
 
+// Decodes CPU-computed quad candidates (DetectedQuad from QuadDecode) into tags (a port of the `apriltag`
+// library's quad_decode_index and reconcile_detections, see OwnDecode): id, hamming distance, decision margin,
+// centre and homography-refined corners. If `RefineQuadEdges` is set, each quad is refined
+// (see RefineEdges) before decoding. Stops at 2D detection; pose is not computed here.
+// Quads are decoded in parallel over a WorkerPool and merged in quad order, so the output does
+// not depend on thread count.
 class TagDecoder {
  public:
-  // `Config` is copied; its families must be supported (width at most 32 cells, at most 63 bits,
-  // max_hamming 0 to 3), else Decode() throws std::invalid_argument.
-  // `Decimation` must match DetectorConfig::decimation (it sets the edge refinement's search radius).
-  // `CpuThreads` is the total parallelism (0 = hardware_concurrency).
-  // Margin gate in grey levels (0 = off).
-  // `SmallTagRescue` is DetectorConfig::SmallTagRescue.
-  // `pPool`, if given, is used instead of a pool of its own (`CpuThreads` and `PoolOptions` are then
-  // ignored); share it only with stages that run one after another with this decoder.
+  // Makes a decoder. The families in Config must be supported (width at most 32 cells, at most 63 bits, MaxHamming 0 to
+  // 3), else Decode() throws std::invalid_argument.
+  // Config: families and settings; it is copied.
+  // Decimation: must match DetectorConfig::Decimation (it sets the edge refinement's search radius).
+  // CpuThreads: total parallelism (0 = hardware_concurrency).
+  // ProbeMargin: the margin gate in grey levels (0 = off).
+  // PoolOptions: options of the decoder's own worker pool.
+  // BackgroundThread: the decoder is used from a background thread, so its pool does not pin threads.
+  // SmallTagRescue: DetectorConfig::SmallTagRescue.
+  // pPool: used instead of a pool of its own (CpuThreads and PoolOptions are then ignored); share it only with stages
+  // that run one after another with this decoder. Null makes one.
   explicit TagDecoder(const TagDecoderConfig &Config, uint32_t Decimation = 1, uint32_t CpuThreads = 0,
                       float ProbeMargin = 0.0f, const WorkerPoolOptions &PoolOptions = WorkerPoolOptions(),
                       bool BackgroundThread = false, bool SmallTagRescue = false,
                       std::shared_ptr<WorkerPool> pPool = nullptr);
+
+  // Frees the decoder and the detections it returned.
   ~TagDecoder();
 
   TagDecoder(const TagDecoder &) = delete;
   TagDecoder &operator=(const TagDecoder &) = delete;
 
-  // Decodes `Quads` against the full-resolution greyscale frame. `ReversedBorder` must match the border
-  // polarity of the family (one polarity per run). Returns detections owned by this TagDecoder, valid
-  // until the next Decode() or destruction. The pointer overload takes a tightly packed frame.
+  // Decodes quads against the full-resolution greyscale frame. Returns detections owned by this TagDecoder, valid until
+  // the next Decode() or destruction. Throws std::invalid_argument for an unsupported family.
+  // Quads: the candidates.
+  // GreyImage: the frame.
+  // ReversedBorder: must match the border polarity of the family (one polarity per run).
   const DetectionList &Decode(const std::vector<DetectedQuad> &Quads, const Image &GreyImage, bool ReversedBorder);
+
+  // The same for a tightly packed frame.
+  // Quads: the candidates.
+  // pGreyFrame: Width * Height greyscale bytes.
+  // Width: in pixels.
+  // Height: in pixels.
+  // ReversedBorder: the family's border polarity.
   const DetectionList &Decode(const std::vector<DetectedQuad> &Quads, const uint8_t *pGreyFrame, uint32_t Width,
                               uint32_t Height, bool ReversedBorder);
 
@@ -82,34 +96,56 @@ class TagDecoder {
     double DecodeMs = 0.0;    // final quad_decode_index
     double BusyMsMax = 0.0;   // busiest thread; with BusyMsMean, the load imbalance
     double BusyMsMean = 0.0;  // over the threads that did any work
+
+    // Returns the time of the decode steps in milliseconds, summed over threads.
     double GetCpuMs() const {
       return ProbeMs + RefineMsDecoded + RefineMsRejected + DecodeMs;
     }
   };
+
+  // Returns the timings of the last profiled Decode(); the reference lasts as long as the decoder.
   const Stats &GetLastStats() const { return m_LastStats; }
 
   // Refines the candidates of crowded frames on the GPU as well. The frame passed to Decode() must be the one its
   // GpuDetector (SetRefiner) was last given; any other frame is refined on the CPU alone.
+  // pRefiner: the refiner; null turns it off.
   void SetGpuRefiner(std::shared_ptr<GpuRefiner> pRefiner) { m_pRefiner = std::move(pRefiner); }
 
   // Polishes the tags of frames with many of them on the GPU.
+  // pPolisher: the polisher; null turns it off.
   void SetGpuPolisher(std::shared_ptr<GpuPolisher> pPolisher) { m_pPolisher = std::move(pPolisher); }
 
-  // Whole-tag photometric polish of decoded tags (off by default).
+  // Turns the whole-tag photometric polish of decoded tags on or off (off by default).
+  // on: whether to polish.
   void SetPolish(bool on) { m_Polish = on; }
+
+  // Returns whether decoded tags are polished.
   bool IsPolish() const { return m_Polish; }
 
-  // Margin gate (off by default): quads whose unrefined decision margin is below this, or whose
-  // border polarity is wrong, skip refinement.
+  // Sets the margin gate: quads whose unrefined decision margin is below it, or whose border polarity is wrong, skip
+  // refinement.
+  // GreyLevels: the margin in grey levels; 0 turns the gate off.
   void SetProbeMargin(float GreyLevels) { m_ProbeMargin = GreyLevels; }
+
+  // Returns the margin gate in grey levels.
   float GetProbeMargin() const { return m_ProbeMargin; }
 
  private:
-  // Runs the decode steps on quads[i] on thread `Slot`; the detections go to m_PerQuad[i].
+  // Runs the decode steps on one quad; the detections go to m_PerQuad[i].
+  // Env: the frame's inputs and switches.
+  // q: the quad.
+  // i: its index in the frame's quads.
+  // Slot: the thread it runs on.
   void ProcessCandidate(const DecodeEnv &Env, const DetectedQuad &q, size_t i, unsigned Slot);
-  // The per-frame inputs and switches of a Decode() call; builds the third-bit index if it is stale.
+
+  // Returns the per-frame inputs and switches of a Decode() call, building the third-bit index if it is stale. Throws
+  // std::invalid_argument for an unsupported family.
+  // pImage: the frame.
+  // ReversedBorder: the border polarity.
+  // Timing: whether to time the steps.
   DecodeEnv MakeEnv(const Image *pImage, bool ReversedBorder, bool Timing);
-  // Sums the per-thread accumulators; WallMs is left for the caller.
+
+  // Returns the sums of the per-thread accumulators; WallMs is left for the caller.
   Stats SumSlotStats() const;
 
   TagDecoderConfig m_Config;

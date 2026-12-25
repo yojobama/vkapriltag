@@ -13,7 +13,7 @@
 namespace vkat {
 
 // Reusable per-blob-fit scratch. One instance per
-// WorkerPool slot, indexed by the `slot` ParallelFor passes to each task.
+// WorkerPool slot, indexed by the slot ParallelFor passes to each task.
 struct QuadFitScratch {
   std::vector<int32_t> px, py, pw;
   std::vector<std::pair<int32_t, int32_t>> HullPoints;
@@ -25,7 +25,8 @@ struct QuadFitScratch {
   size_t UnpackedBegin = 0, UnpackedN = SIZE_MAX;
 };
 
-// A worker pool sized and pinned as QuadDecode(config) would build its own.
+// Returns a worker pool sized and pinned as QuadDecode(Config) would build its own.
+// Config: CpuThreads and CpuBigCores.
 std::shared_ptr<WorkerPool> MakeWorkerPool(const DetectorConfig &Config);
 
 // CPU tail of the detector pipeline: cumulative sums, peak finding and the
@@ -33,21 +34,26 @@ std::shared_ptr<WorkerPool> MakeWorkerPool(const DetectorConfig &Config);
 // parallel on a worker pool; results are returned in blob order.
 class QuadDecode {
  public:
-  // config.cpu_threads 0 uses the whole CPU. `pPool` (see MakeWorkerPool) is
-  // shared with other stages that run one after another with this one; null builds its own.
+  // Builds the decoder; the quadfit setting overrides Config.FitMethod.
+  // Config: the detector's configuration.
+  // pPool: a pool (see MakeWorkerPool) shared with other stages that run one after another with this one; null builds
+  // its own.
   explicit QuadDecode(const DetectorConfig &Config, std::shared_ptr<WorkerPool> pPool = nullptr);
 
-  // Fits quads to the line-fit points and returns their corners in
-  // full-resolution (un-decimated) pixel coordinates.
+  // Fits quads to the line-fit points and returns their corners in full-resolution pixel coordinates, in blob order.
+  // LineFitPoints: the GPU's points, grouped by blob with ascending blob index.
   std::vector<DetectedQuad> Decode(std::span<const RawLineFitPoint> LineFitPoints) const;
 
+  // Returns the pool's thread count.
   unsigned GetThreads() const { return m_pPool->GetThreads(); }
 
-  // DP corner-seeding outcomes from the last Decode() (both 0 unless quad_fit_method == kDp).
+  // DP corner-seeding outcomes from the last Decode() (both 0 unless FitMethod == kDp).
   struct DpStats {
     uint32_t Attempts = 0;
     uint32_t Fallbacks = 0;
   };
+
+  // Returns the DP corner-seeding outcomes of the last Decode(), both 0 unless FitMethod == kDp.
   DpStats GetLastDpStats() const { return m_LastDpStats; }
 
  private:

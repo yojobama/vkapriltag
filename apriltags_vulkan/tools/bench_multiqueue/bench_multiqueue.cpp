@@ -32,6 +32,9 @@
 
 namespace {
 
+// Returns a new aligned block, or null on failure; free it with AlignedFree().
+// Alignment: in bytes, a power of two.
+// Bytes: the size, a multiple of Alignment.
 void *AlignedAlloc(size_t Alignment, size_t Bytes) {
 #ifdef _WIN32
   return _aligned_malloc(Bytes, Alignment);
@@ -40,6 +43,8 @@ void *AlignedAlloc(size_t Alignment, size_t Bytes) {
 #endif
 }
 
+// Frees a block from AlignedAlloc().
+// p: the block; may be null.
 void AlignedFree(void *p) {
 #ifdef _WIN32
   _aligned_free(p);
@@ -82,6 +87,8 @@ std::vector<int> g_ExpectedIds;
 bool g_HaveExpected = false;
 std::atomic<int> g_Mismatches{0};
 
+// Returns the detections' tag ids in ascending order.
+// Detections: the detections of one frame.
 std::vector<int> SortedIds(const vkat::DetectionList &Detections) {
   std::vector<int> Ids;
   for (const vkat::Detection &d : Detections) Ids.push_back(d.Id);
@@ -89,6 +96,8 @@ std::vector<int> SortedIds(const vkat::DetectionList &Detections) {
   return Ids;
 }
 
+// Keeps the first call's tag ids as the expected ones and counts later calls that differ in g_Mismatches. Thread-safe.
+// Detections: the detections of one frame.
 void CheckResult(const vkat::DetectionList &Detections) {
   const std::vector<int> Ids = SortedIds(Detections);
   std::lock_guard<std::mutex> Lock(g_ExpectedMutex);
@@ -102,6 +111,9 @@ void CheckResult(const vkat::DetectionList &Detections) {
 
 }  // namespace
 
+// Runs the streams and prints throughput and latency. Returns 0, 1 on an error or 2 if the detections ever differed.
+// Argc: the number of command line arguments.
+// pArgv: the options listed at the top of the file.
 int main(int Argc, char **pArgv) {
   std::string PgmPath, Mode = "per-stream";
   int Streams = 1, Iterations = 300, CpuThreads = 0, TagFamily = -1;

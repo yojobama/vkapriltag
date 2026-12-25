@@ -16,14 +16,18 @@ struct Family {
   int TotalWidth;
   bool ReversedBorder;
   uint32_t NumBits;
-  const uint32_t *pBitX;  // nbits entries: the cell of code bit k, from the corner of the border square
+  const uint32_t *pBitX;  // NumBits entries: the cell of code bit k, from the corner of the border square
   const uint32_t *pBitY;
   uint32_t h;  // minimum Hamming distance between any two codes
   int MaxHamming = 2;  // wrong bits the decode corrects, 0 to 3
 
-  // The built-in family called `name` (tag36h11, tag25h9, tag16h5, tagCircle21h7, tagCircle49h12,
-  // tagStandard41h12, tagStandard52h13 or tagCustom48h12), or null.
+  // Returns the built-in family of that name (tag36h11, tag25h9, tag16h5, tagCircle21h7, tagCircle49h12,
+  // tagStandard41h12, tagStandard52h13 or tagCustom48h12), or null. The family is static: the pointer stays valid for
+  // the whole program.
+  // Name: the family's name, matched exactly.
   static const Family *ByName(std::string_view Name);
+
+  // Returns every built-in family. The list and the families are static and stay valid for the whole program.
   static std::span<const Family *const> All();
 };
 

@@ -24,7 +24,9 @@
 namespace vkat {
 namespace {
 
-// libapriltag's rotate90() on an nbits-bit code word.
+// Returns a code word turned by a quarter turn (libapriltag's rotate90() on an nbits-bit word).
+// w: the code word.
+// NumBits: its length in bits.
 uint64_t Rotate90(uint64_t w, int NumBits) {
   int p = NumBits;
   uint64_t l = 0;
@@ -39,8 +41,10 @@ uint64_t Rotate90(uint64_t w, int NumBits) {
 // The sparsest code a family may have for a third corrected bit (minimum Hamming distance).
 constexpr uint32_t kMinThirdBitDistance = 9;
 
-// Whether the set bits of `Diff` (bit k from the most significant end is the family's k-th cell)
-// form one 8-connected group of cells.
+// Returns whether the set bits of Diff form one 8-connected group of cells; only the first eight set bits are looked
+// at.
+// f: the family, which places the bits in cells.
+// Diff: the wrong bits, bit k from the most significant end being the family's k-th cell.
 bool ErrorsConnected(const Family *f, uint64_t Diff) {
   int Cells[8], n = 0;
   for (int k = 0; k < static_cast<int>(f->NumBits) && n < 8; ++k) {
@@ -66,6 +70,9 @@ bool ErrorsConnected(const Family *f, uint64_t Diff) {
   return true;
 }
 
+// Fills the index of a family's codes by four bit blocks.
+// f: the family.
+// pIndex: receives the index.
 void BuildThirdBitIndex(const Family *f, ThirdBitIndex *pIndex) {
   pIndex->pFamily = f;
   int at = 0;
@@ -83,8 +90,12 @@ void BuildThirdBitIndex(const Family *f, ThirdBitIndex *pIndex) {
   }
 }
 
-// The one code of the family that `Rcode` matches, over the four rotations, with exactly three wrong
-// bits that touch (a finger, a cable or glare, not chance); false if there is none or two tie.
+// Finds the one code of the family that Rcode matches, over the four rotations, with exactly three wrong bits that
+// touch (a finger, a cable or glare, not chance). Returns false if there is none, two tie or a code is closer.
+// Index: the family's index.
+// Rcode: the code word read.
+// pId: receives the tag id.
+// pRotation: receives the quarter turns, 0 to 3.
 bool MatchThreeTouchingBits(const ThirdBitIndex &Index, uint64_t Rcode, int *pId, int *pRotation) {
   const Family *f = Index.pFamily;
   int Found = 0;
@@ -111,15 +122,17 @@ bool MatchThreeTouchingBits(const ThirdBitIndex &Index, uint64_t Rcode, int *pId
   return Found == 1;
 }
 
-// Whether the first family's codes are far enough apart for a third corrected bit to still leave a
-// wide gap to every other code.
+// Returns whether the family's codes are far enough apart for a third corrected bit to still leave a wide gap to every
+// other code.
+// pFirstFamily: the first registered family, or null (false).
 bool AllowsThirdBit(const Family *pFirstFamily) {
   return pFirstFamily != nullptr && pFirstFamily->h >= kMinThirdBitDistance;
 }
 
-// The most wrong bits worth correcting in a family (at most 2, upstream's default): the largest d
-// for which a random bit pattern lands within d bits of one of the family's codes, in any of the four
-// rotations, at most 0.5% of the time. tag16h5 gets 0 (3% at one bit), tag36h11 and tag25h9 get 2.
+// Returns the most wrong bits worth correcting in a family, at most 2 (upstream's default): the largest d for which a
+// random bit pattern lands within d bits of one of the family's codes, in any of the four rotations, at most 0.5% of
+// the time. tag16h5 gets 0, tag36h11 and tag25h9 get 2.
+// f: the family.
 int MaxCorrectedBits(const Family *f) {
   const double Patterns = std::ldexp(1.0, static_cast<int>(f->NumBits));
   int Best = 0;
@@ -138,7 +151,9 @@ int MaxCorrectedBits(const Family *f) {
 // quad has not been decoded or sampled yet.
 struct OwnedQuad {
   OwnedQuad() = default;
-  // A copy of `From` without a homography.
+
+  // Makes a copy of a quad without a homography.
+  // From: the quad.
   explicit OwnedQuad(const Quad &From) : q(From) {}
 
   Quad q = {};
@@ -146,7 +161,12 @@ struct OwnedQuad {
   bool HasH = false;
 };
 
-// The quad whose corners are the tag-coordinate points (us[k], vs[k]) projected through `h`.
+// Sets a quad's corners to tag-coordinate points projected through a homography.
+// h: the homography, 9 values.
+// us: the four x tag coordinates.
+// vs: the four y tag coordinates.
+// ReversedBorder: the quad's border polarity.
+// pOut: receives the quad.
 void QuadFromHomography(const double *h, const double us[4], const double vs[4], bool ReversedBorder,
                         Quad *pOut) {
   for (int k = 0; k < 4; ++k) {
@@ -158,20 +178,28 @@ void QuadFromHomography(const double *h, const double us[4], const double vs[4],
   pOut->ReversedBorder = ReversedBorder;
 }
 
-// The inner `WidthCells` cells of a (WidthCells + 2)-cell square whose homography is `h`.
+// Computes the inner WidthCells cells of a square of WidthCells + 2 cells.
+// h: the outer square's homography.
+// WidthCells: cells of the inner square.
+// ReversedBorder: the quad's border polarity.
+// pOut: receives the inner quad.
 void InnerQuad(const double *h, int WidthCells, bool ReversedBorder, Quad *pOut) {
   const double r = static_cast<double>(WidthCells) / (WidthCells + 2);
   const double us[4] = {-r, r, r, -r}, vs[4] = {-r, -r, r, r};  // quad_update_homographies' corners
   QuadFromHomography(h, us, vs, ReversedBorder, pOut);
 }
 
+// Returns nanoseconds as milliseconds.
+// ns: the time.
 double NsToMs(prof::Ns ns) { return static_cast<double>(ns) / 1.0e6; }
 
 }  // namespace
 
 namespace {
 
-// A decoder used from a background thread never pins threads.
+// Returns the pool options to use; a decoder used from a background thread never pins threads.
+// Configured: the options asked for.
+// BackgroundThread: whether the decoder runs on a background thread.
 WorkerPoolOptions ResolvePoolOptions(const WorkerPoolOptions &Configured, bool BackgroundThread) {
   WorkerPoolOptions o = Configured;
   if (BackgroundThread) o.BigCores = false;
@@ -220,14 +248,20 @@ namespace {
 // Splits a candidate's time into laps; every call is a no-op unless profiling is on.
 class StepClock {
  public:
+  // Starts the clock.
+  // on: whether to take times.
   explicit StepClock(bool on) : m_On(on), m_Start(on ? prof::NowNs() : 0), m_Mark(m_Start) {}
-  // Adds the milliseconds since the previous lap to *total.
+
+  // Adds the milliseconds since the previous lap to a total.
+  // pTotal: the total.
   void Lap(double *pTotal) {
     if (!m_On) return;
     const prof::Ns Now = prof::NowNs();
     *pTotal += NsToMs(Now - m_Mark);
     m_Mark = Now;
   }
+
+  // Returns the milliseconds since the clock started, or 0 if it is off.
   double SinceStartMs() const { return m_On ? NsToMs(prof::NowNs() - m_Start) : 0.0; }
 
  private:
@@ -235,8 +269,11 @@ class StepClock {
   prof::Ns m_Start, m_Mark;
 };
 
-// Decodes the quad against the families, adding each tag to `found` (only counting if null). Returns
-// the number of tags; `raw` receives the first family's raw sample.
+// Decodes a quad against the families. Returns the number of tags.
+// Env: the frame's inputs and switches.
+// CandidateQuad: the quad; receives its homography.
+// pFound: the tags are appended to it; null only counts them.
+// pRaw: receives the first family's raw sample; may be null.
 int DecodeQuad(const DecodeEnv &Env, OwnedQuad &CandidateQuad, DetectionList *pFound, own::RawSample *pRaw = nullptr) {
   own::DecodedTag Tags[own::Decoder::kMaxFamilies];
   const int n = Env.pOwn->Decode(CandidateQuad.q.p, CandidateQuad.q.ReversedBorder, Env.pImage, &CandidateQuad.h, pRaw, Tags);
@@ -250,6 +287,9 @@ int DecodeQuad(const DecodeEnv &Env, OwnedQuad &CandidateQuad, DetectionList *pF
 // A quad sampled as the decoder would, before it is refined: the code word read, the decision margin
 // and the homography built for it (null if the quad is degenerate).
 struct UnrefinedSample {
+  // Samples a quad as the decoder would.
+  // Env: the frame's inputs and switches.
+  // From: the quad.
   UnrefinedSample(const DecodeEnv &Env, const Quad &From) : CandidateQuad(From) {
     own::RawSample Raw;
     CandidateQuad.HasH = Env.pOwn->SampleCode(CandidateQuad.q.p, CandidateQuad.q.ReversedBorder, Env.pImage, &CandidateQuad.h, &Raw);
@@ -264,6 +304,11 @@ struct UnrefinedSample {
 
 // One quad candidate and the state its steps share.
 struct Candidate {
+  // Sets up the state of one candidate.
+  // Env: the frame's inputs and switches.
+  // Input: the quad to decode; referred to, not copied.
+  // pFound: receives its detections.
+  // pProbe: the thread's scratch list.
   Candidate(const DecodeEnv &Env, const DetectedQuad &Input, DetectionList *pFound, DetectionList *pProbe)
       : Input(Input), pFound(pFound), pProbe(pProbe), Clock(Env.Timing) {
     for (int k = 0; k < 4; ++k) {
@@ -284,8 +329,10 @@ struct Candidate {
   double ProbeMs = 0.0, RefineMs = 0.0, DecodeMs = 0.0;
 };
 
-// A coarse box is refitted to a quad from the full-resolution frame; false if it cannot be (or the
-// small tag rescue is off), which drops the candidate.
+// Refits a coarse box to a quad from the full-resolution frame. Returns false, which drops the candidate, if that fails
+// or the small tag rescue is off; other candidates are left unchanged.
+// Env: the frame's inputs and switches.
+// c: the candidate.
 bool NormaliseCandidate(const DecodeEnv &Env, Candidate &c) {
   if (!c.Input.Coarse) return true;
   double Fitted[4][2];
@@ -301,13 +348,17 @@ bool NormaliseCandidate(const DecodeEnv &Env, Candidate &c) {
   return true;
 }
 
-// The unrefined sample of the candidate's quad, taken on first use.
+// Returns the unrefined sample of the candidate's quad, taken on first use.
+// Env: the frame's inputs and switches.
+// c: the candidate.
 const UnrefinedSample &SharedSample(const DecodeEnv &Env, Candidate &c) {
   if (!c.Unrefined) c.Unrefined.emplace(Env, c.CandidateQuad.q);
   return *c.Unrefined;
 }
 
-// The margin gate: a candidate whose unrefined decision margin is below the gate is rejected.
+// Returns whether the margin gate rejects the candidate: its unrefined decision margin is below the gate.
+// Env: the frame's inputs and switches.
+// c: the candidate.
 bool MarginGateRejects(const DecodeEnv &Env, Candidate &c) {
   // The gate reads the first family only, so it needs exactly one registered.
   if (!(Env.ProbeMargin > 0.0f && Env.FamilyCount == 1 && Env.RefineQuadEdges)) return false;
@@ -316,8 +367,10 @@ bool MarginGateRejects(const DecodeEnv &Env, Candidate &c) {
   return Sample.Margin < Env.ProbeMargin;
 }
 
-// A border read below 22 of 28 dark cells, or fewer white payload cells than the sparsest code has
-// (less two cells of error correction), cannot be a tag. Unreadable quads are kept.
+// Returns whether a sample cannot be a tag: fewer than 22 of 28 border cells dark, or fewer white payload cells than
+// the sparsest code has (less two cells of error correction). Unreadable quads are kept.
+// Env: the frame's inputs and switches.
+// Sample: the quad's unrefined sample.
 bool SampleCannotDecode(const DecodeEnv &Env, const UnrefinedSample &Sample) {
   const bool SingleFamily = Env.FamilyCount == 1;
   bool Bad = false;
@@ -331,8 +384,10 @@ bool SampleCannotDecode(const DecodeEnv &Env, const UnrefinedSample &Sample) {
   return Bad;
 }
 
-// The border and dark checks on the unrefined quad. A quad is rejected only if its inner W cells also
+// Returns whether the border and dark checks reject the unrefined quad. It is rejected only if its inner W cells also
 // fail them, as that is what the grey margin retry decodes.
+// Env: the frame's inputs and switches.
+// c: the candidate.
 bool PreRefineRejects(const DecodeEnv &Env, Candidate &c) {
   const bool SingleFamily = Env.FamilyCount == 1;
   const bool CheckBorder = SingleFamily;
@@ -365,6 +420,8 @@ bool PreRefineRejects(const DecodeEnv &Env, Candidate &c) {
 }
 
 // Refines the quad's corners against the image, if edge refinement is on.
+// Env: the frame's inputs and switches.
+// c: the candidate.
 void RefineCandidate(const DecodeEnv &Env, Candidate &c) {
   if (!Env.RefineQuadEdges) return;
   VKA_PROF_SCOPE("tag.refine");
@@ -374,14 +431,18 @@ void RefineCandidate(const DecodeEnv &Env, Candidate &c) {
   c.Clock.Lap(&c.RefineMs);
 }
 
-// Decodes the quad into c.found.
+// Decodes the quad into c.pFound.
+// Env: the frame's inputs and switches.
+// c: the candidate.
 void DecodeCandidate(const DecodeEnv &Env, Candidate &c) {
   VKA_PROF_SCOPE("tag.decode");
   DecodeQuad(Env, c.CandidateQuad, c.pFound, &c.Raw);
 }
 
-// A grey quiet zone on a bright wall makes the quiet zone's outline the dark blob, so the quad is
-// the (W + 2) cell square: if it did not decode, try its inner W cells, once that decodes unrefined.
+// Tries the inner W cells of a quad that did not decode, once they decode unrefined: a grey quiet zone on a bright wall
+// makes the quad the (W + 2) cell square.
+// Env: the frame's inputs and switches.
+// c: the candidate.
 void TryInnerSquare(const DecodeEnv &Env, Candidate &c) {
   if (!(Env.RefineQuadEdges && c.pFound->empty() && c.CandidateQuad.HasH && Env.FamilyCount > 0)) {
     return;
@@ -394,8 +455,10 @@ void TryInnerSquare(const DecodeEnv &Env, Candidate &c) {
   DecodeQuad(Env, Inner, c.pFound);
 }
 
-// Moves a side whose border cells read white one cell in and refits; keeps the result if it decodes
-// the same tag with a darker border.
+// Moves a side whose border cells read white one cell in and refits; keeps the result if it decodes the same tag with a
+// darker border.
+// Env: the frame's inputs and switches.
+// c: the candidate.
 void TrySideOneOut(const DecodeEnv &Env, Candidate &c) {
   if (!(c.CandidateQuad.HasH && c.pFound->size() == 1 && Env.FamilyCount > 0)) return;
   const int w = Env.pFamily->WidthAtBorder;
@@ -430,8 +493,10 @@ void TrySideOneOut(const DecodeEnv &Env, Candidate &c) {
   c.pProbe->clear();
 }
 
-// A third corrected bit, accepted only when the three wrong cells touch: damage such as a finger
-// or glare is coherent, a chance match is scattered.
+// Accepts a third corrected bit only when the three wrong cells touch: damage such as a finger or glare is coherent, a
+// chance match is scattered.
+// Env: the frame's inputs and switches.
+// c: the candidate.
 void TryThirdBit(const DecodeEnv &Env, Candidate &c) {
   if (!(Env.RefineQuadEdges && c.pFound->empty() && AllowsThirdBit(Env.pFamily))) return;
   VKA_PROF_SCOPE("tag.thirdbit");
@@ -446,7 +511,9 @@ void TryThirdBit(const DecodeEnv &Env, Candidate &c) {
   c.pFound->push_back(own::Decoder::ToDetection(Tag));
 }
 
-// A small quad that did not decode: refit it from the full-resolution image and try again.
+// Refits a small quad that did not decode from the full-resolution image and tries again.
+// Env: the frame's inputs and switches.
+// c: the candidate.
 void TrySmallRescue(const DecodeEnv &Env, Candidate &c) {
   const DetectedQuad &in = c.Input;
   if (!(Env.SmallRescue && Env.Decimation > 1 && !in.Coarse && in.Gradient >= 60.0f && Env.RefineQuadEdges &&
@@ -471,6 +538,8 @@ void TrySmallRescue(const DecodeEnv &Env, Candidate &c) {
 }
 
 // Drops corrections beyond what the family can bear before they count as detections.
+// Env: the frame's inputs and switches.
+// c: the candidate.
 void ApplyFamilyLimits(const DecodeEnv &Env, Candidate &c) {
   for (int j = static_cast<int>(c.pFound->size()) - 1; j >= 0; --j) {
     const Detection &Det = (*c.pFound)[j];
@@ -481,7 +550,9 @@ void ApplyFamilyLimits(const DecodeEnv &Env, Candidate &c) {
   }
 }
 
-// Refits each detection's homography to every cell edge of its code.
+// Refits each detection's homography to every cell edge of its code, if polish is on.
+// Env: the frame's inputs and switches.
+// c: the candidate.
 void PolishFound(const DecodeEnv &Env, Candidate &c) {
   if (!Env.Polish) return;
   VKA_PROF_SCOPE("tag.polish");
@@ -494,6 +565,9 @@ void PolishFound(const DecodeEnv &Env, Candidate &c) {
 // How RunSteps ended.
 enum class Outcome { kDropped, kMarginGate, kPreCheck, kFinished };
 
+// Runs the decode steps on one candidate and returns how they ended.
+// Env: the frame's inputs and switches.
+// c: the candidate.
 Outcome RunSteps(const DecodeEnv &Env, Candidate &c) {
   if (!NormaliseCandidate(Env, c)) return Outcome::kDropped;
 
@@ -538,6 +612,15 @@ void TagDecoder::ProcessCandidate(const DecodeEnv &Env, const DetectedQuad &q, s
 
 namespace {
 
+// Returns the inputs and switches shared by the candidates of one frame.
+// Config: families and settings.
+// Decimation: the detector's decimation.
+// pImage: the frame; referred to.
+// ReversedBorder: the border polarity.
+// Timing: whether to time the steps.
+// pThirdIndex: the first family's third-bit index.
+// Switches: which optional steps run.
+// pOwnDecoder: a decoder refreshed with the families.
 DecodeEnv MakeDecodeEnv(const TagDecoderConfig &Config, int Decimation, const Image *pImage, bool ReversedBorder, bool Timing,
                         const ThirdBitIndex *pThirdIndex, const DecodeSwitches &Switches, const own::Decoder *pOwnDecoder) {
   DecodeEnv Env;
@@ -637,7 +720,7 @@ const DetectionList &TagDecoder::Decode(const std::vector<DetectedQuad> &Quads, 
   if (m_pRefiner != nullptr) m_pRefiner->SetRefined(Refined.load());
   if (Env.pPolisher != nullptr) Env.pPolisher->End(&Im, m_pPool.get());
 
-  // Merge in quad order over [0, quads.size()), as in the reset loop above.
+  // Merge in quad order over [0, Quads.size()), as in the reset loop above.
   for (size_t i = 0; i < Quads.size(); ++i) {
     m_Detections.insert(m_Detections.end(), m_PerQuad[i].begin(), m_PerQuad[i].end());
   }
@@ -667,6 +750,13 @@ namespace {
 
 // A candidate over the quad with the given corners, with its own scratch arrays.
 struct TestRun {
+  // Sets up the candidate; throws std::invalid_argument for an unsupported family.
+  // Config: families and settings.
+  // Decimation: the detector's decimation.
+  // pImage: the frame.
+  // Corners: the quad in pixels.
+  // ReversedBorder: the quad's border polarity.
+  // Switches: which optional steps run.
   TestRun(const TagDecoderConfig &Config, int Decimation, const Image *pImage, const double Corners[4][2],
           bool ReversedBorder, const DecodeSwitches &Switches) {
     if (!OwnDecoder.Refresh(Config.pFamilies, Config.DecodeSharpening)) {

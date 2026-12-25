@@ -33,13 +33,17 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+// Returns the milliseconds elapsed since a time.
+// t0: the start time.
 double MsSince(Clock::time_point t0) {
   return std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
 }
 
-// Cleans and invalidates the CPU data cache for [p, p + bytes) down to DRAM (arm64 EL0 `dc civac`),
-// for producers that fill a buffer through the CPU (such as uvcvideo) whose dma-buf exporter does
-// not implement begin/end_cpu_access.
+// Cleans and invalidates the CPU data cache for a range down to DRAM (arm64 EL0 `dc civac`), for producers that fill a
+// buffer through the CPU (such as uvcvideo) whose dma-buf exporter does not implement begin/end_cpu_access.
+// Does nothing on other architectures.
+// p: the start of the range.
+// Bytes: the length of the range.
 void FlushCpuCache(const void *p, size_t Bytes) {
 #if defined(__aarch64__)
   const uintptr_t Line = 64;
@@ -53,6 +57,9 @@ void FlushCpuCache(const void *p, size_t Bytes) {
 #endif
 }
 
+// Issues DMA_BUF_IOCTL_SYNC on a dma-buf, ignoring failure.
+// fd: the dma-buf file descriptor.
+// Flags: the DMA_BUF_SYNC_* flags.
 void SyncDmaBuf(int fd, uint64_t Flags) {
   dma_buf_sync Sync{};
   Sync.flags = Flags;
@@ -63,6 +70,8 @@ void SyncDmaBuf(int fd, uint64_t Flags) {
 // not depend on it.
 using Quads = std::vector<vkat::DetectedQuad>;
 
+// Returns a copy of the quads sorted by the first corner's x, then y.
+// q: the quads.
 Quads SortedQuads(const Quads &q) {
   Quads Out = q;
   std::sort(Out.begin(), Out.end(), [](const auto &a, const auto &b) {
@@ -71,6 +80,9 @@ Quads SortedQuads(const Quads &q) {
   return Out;
 }
 
+// Returns whether two sets hold the same quads, in any order, with corners equal to within 0.001.
+// x: one set.
+// y: the other set.
 bool SameQuads(const Quads &x, const Quads &y) {
   if (x.size() != y.size()) return false;
   const Quads a = SortedQuads(x), b = SortedQuads(y);
@@ -87,6 +99,10 @@ bool SameQuads(const Quads &x, const Quads &y) {
 // Decimation for every detector this tool creates (--decimation).
 uint32_t g_Decimation = 2;
 
+// Returns the detector configuration for a frame size and tag family, with g_Decimation.
+// w: the frame width in pixels.
+// h: the frame height in pixels.
+// tf: the tag family.
 vkat::DetectorConfig MakeConfig(uint32_t w, uint32_t h, const vkat::Family *tf) {
   vkat::DetectorConfig Config;
   Config.Width = w;
@@ -98,6 +114,8 @@ vkat::DetectorConfig MakeConfig(uint32_t w, uint32_t h, const vkat::Family *tf) 
   return Config;
 }
 
+// Returns the file descriptor of a new dma-buf from the system dma-heap, or -1 on failure.
+// Bytes: the buffer's size.
 int AllocHeap(size_t Bytes) {
   int Heap = open("/dev/dma_heap/system", O_RDWR | O_CLOEXEC);
   if (Heap < 0) return -1;
@@ -109,6 +127,12 @@ int AllocHeap(size_t Bytes) {
   return r < 0 ? -1 : static_cast<int>(Alloc.fd);
 }
 
+// Compares Detect() on a copied frame with Detect() on an imported dma-heap buffer holding the same image, and prints
+// timings. Returns 0 if the quads always match, 2 if not and 1 on a failure.
+// Pgm: the image to load.
+// Iterations: the number of timed iterations, after 5 untimed ones.
+// tf: the tag family.
+// Yuyv: whether the dma-buf holds the image as YUYV rather than grey.
 int RunHeap(const std::string &Pgm, int Iterations, const vkat::Family *tf, bool Yuyv) {
   std::vector<uint8_t> Grey;
   uint32_t w = 0, h = 0;
@@ -142,7 +166,7 @@ int RunHeap(const std::string &Pgm, int Iterations, const vkat::Family *tf, bool
   const vkat::DetectorConfig Config = MakeConfig(w, h, tf);
   vkat::GpuDetector Detector(Ctx, Config);
   const vkat::QuadDecode QuadDecoder(Config);
-  if (!Ctx.GetCaps().HasExternalMemoryDmaBuffer) {
+  if (!Ctx.GetCaps().HasExternalMemoryDmaBuf) {
     std::cerr << "device lacks dma-buf import\n";
     return 1;
   }
@@ -179,6 +203,15 @@ struct CamBuf {
   int Dmabuf = -1;
 };
 
+// Compares Detect() on copied luma with Detect() on the imported capture buffer of each camera frame, and prints
+// timings. Returns 0 if the quads always match, 2 if not, 3 if the import fails and 1 on other failures.
+// Dev: the camera's device path.
+// WantW: the requested width in pixels.
+// WantH: the requested height in pixels.
+// Frames: the number of timed frames, after 5 untimed ones.
+// tf: the tag family.
+// SyncMode: before the GPU reads a buffer: 1 ends a dma-buf sync, 2 starts and ends one, 3 flushes the CPU cache; other
+// values do nothing.
 int RunCamera(const std::string &Dev, uint32_t WantW, uint32_t WantH, int Frames,
               const vkat::Family *tf, int SyncMode) {
   const int fd = open(Dev.c_str(), O_RDWR);
@@ -244,7 +277,7 @@ int RunCamera(const std::string &Dev, uint32_t WantW, uint32_t WantH, int Frames
   const vkat::DetectorConfig Config = MakeConfig(w, h, tf);
   vkat::GpuDetector Detector(Ctx, Config);
   const vkat::QuadDecode QuadDecoder(Config);
-  if (!Ctx.GetCaps().HasExternalMemoryDmaBuffer) {
+  if (!Ctx.GetCaps().HasExternalMemoryDmaBuf) {
     std::cerr << "device lacks dma-buf import\n";
     return 1;
   }
@@ -326,6 +359,9 @@ int RunCamera(const std::string &Dev, uint32_t WantW, uint32_t WantH, int Frames
 
 }  // namespace
 
+// Runs the camera test or, without --camera, the dma-heap test. Returns the test's result, or 1 on a usage error.
+// Argc: the number of command line arguments.
+// pArgv: the options listed at the top of the file, and --yuyv and --sync.
 int main(int Argc, char **pArgv) {
   std::string Pgm, Camera;
   int Iterations = 200, Frames = 60, SyncMode = 1;
@@ -363,8 +399,10 @@ int main(int Argc, char **pArgv) {
   if (!SetupTagFamily(&tf, "tag36h11")) return 1;
   struct FamilyOwner {
     const vkat::Family *tf;
+
+    // Tears down the tag family.
     ~FamilyOwner() { TeardownTagFamily(&tf, "tag36h11"); }
-  } FamilyOwner{tf};
+  } Owner{tf};
   try {
     if (!Camera.empty()) return RunCamera(Camera, Width, Height, Frames, tf, SyncMode);
     if (!Pgm.empty()) return RunHeap(Pgm, Iterations, tf, YuyvHeap);

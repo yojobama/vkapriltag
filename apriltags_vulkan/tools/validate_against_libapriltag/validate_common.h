@@ -36,7 +36,10 @@ struct ProfileOptions {
   bool PrintSummary = false;
   std::string TracePath;
 
+  // Returns whether a summary or a trace was requested.
   bool IsEnabled() const { return PrintSummary || !TracePath.empty(); }
+
+  // Turns profiling on if it was requested; warns instead if profiling is not built in.
   void Begin() const {
     if (!IsEnabled()) return;
 #if VKAPRILTAG_PROFILING
@@ -48,7 +51,8 @@ struct ProfileOptions {
   }
 };
 
-// The per-quad CPU-tail breakdown from TagDecoder::Stats (last Decode()).
+// Prints the per-quad CPU-tail breakdown of the last Decode(); nothing if it had no quads.
+// s: the decoder's statistics.
 inline void PrintTagDecodeStats(const vkat::TagDecoder::Stats &s) {
   if (s.Quads == 0) return;
   const double Refine = s.RefineMsDecoded + s.RefineMsRejected;
@@ -65,8 +69,8 @@ inline void PrintTagDecodeStats(const vkat::TagDecoder::Stats &s) {
             << " ms" << std::endl;
 }
 
-// Prints the span summary and writes the trace, as requested. Call once the instrumented work has
-// finished.
+// Prints the span summary and writes the trace, as requested. Call once the instrumented work has finished.
+// Opt: what was requested.
 inline void FinishProfile(const ProfileOptions &Opt) {
   if (!Opt.IsEnabled() || !prof::Enabled()) return;
   if (Opt.PrintSummary) {
@@ -83,8 +87,9 @@ inline void FinishProfile(const ProfileOptions &Opt) {
   }
 }
 
-// Prints the per-dispatch GPU span breakdown and the gaps between spans.
-// Returns the summed span time, used to report the residual against the host-observed submit+wait cost.
+// Prints the per-dispatch GPU span breakdown and the gaps between spans. Returns the summed span time in milliseconds,
+// used to report the residual against the host-observed submit+wait cost, or 0 if there is no breakdown.
+// Profile: the detector's last profile.
 inline double PrintGpuStageBreakdown(const vkat::GpuDetector::DetectProfile &Profile) {
   if (!Profile.HasGpuStageBreakdown) {
     std::cout << "  (per-dispatch GPU span breakdown unavailable; "
@@ -119,6 +124,8 @@ inline double PrintGpuStageBreakdown(const vkat::GpuDetector::DetectProfile &Pro
 }
 
 // Prints the host's own cost of driving the GPU.
+// Profile: the detector's last profile.
+// GpuSpanTotal: the summed GPU span time in milliseconds.
 inline void PrintHostSubmissionCost(const vkat::GpuDetector::DetectProfile &Profile,
                                     double GpuSpanTotal) {
   std::cout << "  Host-side submission cost (last iteration): begin=" << Profile.CpuBeginMs
@@ -136,6 +143,8 @@ struct DetectionInfo {
   double p[4][2] = {};
 };
 
+// Returns the id and corners of each detection, sorted by id.
+// Detections: the detections of one frame.
 inline std::vector<DetectionInfo> ExtractDetections(const DetectionList &Detections) {
   std::vector<DetectionInfo> Out;
   for (const Detection &Det : Detections) {
@@ -153,6 +162,8 @@ inline std::vector<DetectionInfo> ExtractDetections(const DetectionList &Detecti
   return Out;
 }
 
+// Returns the ids in the order given, which is ascending for the result of ExtractDetections().
+// Detections: the detections.
 inline std::vector<int> SortedIds(const std::vector<DetectionInfo> &Detections) {
   std::vector<int> Ids;
   Ids.reserve(Detections.size());
@@ -160,6 +171,9 @@ inline std::vector<int> SortedIds(const std::vector<DetectionInfo> &Detections) 
   return Ids;
 }
 
+// Prints a labelled list of ids.
+// pLabel: the text before the list.
+// Ids: the ids.
 inline void PrintIds(const char *pLabel, const std::vector<int> &Ids) {
   std::cout << pLabel << ": [";
   for (size_t i = 0; i < Ids.size(); ++i) {
@@ -177,6 +191,9 @@ struct CornerComparison {
   double MaxRms = 0.0;   // worst single tag's per-corner RMS
 };
 
+// Compares the corners of the tags present in both lists.
+// Ours: our detections, sorted by id.
+// Ref: the reference's detections, sorted by id.
 inline CornerComparison CompareCorners(const std::vector<DetectionInfo> &Ours,
                                        const std::vector<DetectionInfo> &Ref) {
   CornerComparison Result;
@@ -212,6 +229,8 @@ struct Stats {
   double Best = 0.0, Median = 0.0, Worst = 0.0;
 };
 
+// Returns the smallest, median (the upper one of two) and largest value; all 0 if there are none.
+// Values: the values, in any order.
 inline Stats ComputeStats(std::vector<double> Values) {
   Stats s;
   if (Values.empty()) return s;
@@ -244,13 +263,16 @@ struct ImageMetrics {
   bool IdsMatch = false;
   CornerComparison Corners;
 
-  // DP corner-seeding counters; both 0 when config.quad_fit_method is the default kPeaks.
+  // DP corner-seeding counters; both 0 when DetectorConfig::FitMethod is kPeaks.
   // DpFallbacks/DpAttempts is the fraction of blobs where the combinatorial search ran anyway.
   uint32_t DpAttempts = 0;
   uint32_t DpFallbacks = 0;
 };
 
-// Appends one CSV row, writing the header first if `Path` doesn't exist yet. Fields are not escaped.
+// Appends one CSV row, writing the header first if the file does not exist yet. Fields are not escaped.
+// Only warns if the file cannot be opened.
+// Path: the CSV file.
+// m: the row's values.
 inline void AppendCsvRow(const std::string &Path, const ImageMetrics &m) {
   const bool WriteHeader = !std::ifstream(Path).good();
   std::ofstream f(Path, std::ios::app);
@@ -285,6 +307,10 @@ inline void AppendCsvRow(const std::string &Path, const ImageMetrics &m) {
 // with GpuDetector::ImportHostFrame; GetAllocBytes() is the size to pass.
 class AlignedFrame {
  public:
+  // Makes the aligned copy; throws std::bad_alloc if it cannot be allocated.
+  // pSrc: the frame's pixels.
+  // Bytes: the frame's size.
+  // Alignment: in bytes, a power of two.
   AlignedFrame(const uint8_t *pSrc, size_t Bytes, size_t Alignment) {
     m_AllocBytes = (Bytes + Alignment - 1) / Alignment * Alignment;
 #ifdef _WIN32
@@ -296,6 +322,8 @@ class AlignedFrame {
     std::memset(m_pData, 0, m_AllocBytes);
     std::memcpy(m_pData, pSrc, Bytes);
   }
+
+  // Frees the copy.
   ~AlignedFrame() {
 #ifdef _WIN32
     _aligned_free(m_pData);
@@ -306,7 +334,10 @@ class AlignedFrame {
   AlignedFrame(const AlignedFrame &) = delete;
   AlignedFrame &operator=(const AlignedFrame &) = delete;
 
+  // Returns the copy.
   uint8_t *data() const { return m_pData; }
+
+  // Returns the allocation's size in bytes, a multiple of the alignment.
   size_t GetAllocBytes() const { return m_AllocBytes; }
 
  private:
@@ -314,8 +345,10 @@ class AlignedFrame {
   size_t m_AllocBytes = 0;
 };
 
-// Largest corner distance, in pixels, between each quad in `a` and its nearest quad in `b`
+// Returns the largest corner distance, in pixels, between each quad in one list and its nearest quad in the other
 // (order-insensitive: the GPU does not emit quads in a fixed order). Negative if the counts differ.
+// a: the quads to check.
+// b: the quads to check against.
 inline double MaxQuadDeviation(const std::vector<vkat::DetectedQuad> &a,
                                const std::vector<vkat::DetectedQuad> &b) {
   if (a.size() != b.size()) return -1.0;
@@ -334,9 +367,11 @@ inline double MaxQuadDeviation(const std::vector<vkat::DetectedQuad> &a,
   return Worst;
 }
 
-// Appends frame `Index`'s quads to `Out` sorted by corner values at full precision, so dumps can be
-// diffed between runs.
-// Writes one line per decoded tag, sorted by id then centre, with every value at full precision.
+// Writes an "F <index> <count>" line, then one line per decoded tag, sorted by id then centre, with every value at full
+// precision.
+// Out: the stream to append to.
+// Index: the frame number.
+// Detections: the frame's detections.
 inline void DumpDetections(std::ostream &Out, int Index, const DetectionList &Detections) {
   std::vector<const Detection *> pDetections;
   for (const Detection &Det : Detections) pDetections.push_back(&Det);
@@ -356,6 +391,10 @@ inline void DumpDetections(std::ostream &Out, int Index, const DetectionList &De
   }
 }
 
+// Appends a frame's quads sorted by corner values at full precision, so dumps can be diffed between runs.
+// Out: the stream to append to.
+// Index: the frame number.
+// Quads: the frame's quads.
 inline void DumpCanonicalQuads(std::ostream &Out, int Index,
                                std::vector<vkat::DetectedQuad> Quads) {
   std::sort(Quads.begin(), Quads.end(),
@@ -372,8 +411,18 @@ inline void DumpCanonicalQuads(std::ostream &Out, int Index,
   }
 }
 
-// Frame ingest A/B: detects from `pPlain` (copied each frame) and `pImported` (zero-copy) in ABBA
-// order and compares quads with the first copy-path frame; returns the number of differing frames.
+// Frame ingest A/B: detects from a copied and an imported frame in ABBA order, prints timings, and compares quads
+// with the first copy-path frame. Returns the number of frames whose quad count differed.
+// Detector: the GPU detector, with pImported already imported.
+// QuadDecoder: makes the quads.
+// DecodeStage: decodes them.
+// pPlain: the frame that is copied on each Detect().
+// pImported: the frame that is read in place.
+// Width: the frame width in pixels.
+// Height: the frame height in pixels.
+// ReversedBorder: whether the tags' borders are reversed.
+// Iterations: frames in each leg of a round.
+// Rounds: the number of ABBA rounds, after 50 untimed frames per path.
 inline int RunIngestAb(vkat::GpuDetector &Detector,
                        vkat::QuadDecode &QuadDecoder,
                        vkat::TagDecoder &DecodeStage, const uint8_t *pPlain,

@@ -16,9 +16,9 @@
 
 namespace vkat {
 
-CpuThreshold::CpuThreshold(const Settings &ThresholdSettings) : m_S(ThresholdSettings) {
-  m_Dw = m_S.Width / m_S.Decimation;
-  m_Dh = m_S.Height / m_S.Decimation;
+CpuThreshold::CpuThreshold(const Settings &ThresholdSettings) : m_Settings(ThresholdSettings) {
+  m_Dw = m_Settings.Width / m_Settings.Decimation;
+  m_Dh = m_Settings.Height / m_Settings.Decimation;
   m_Bw = (m_Dw + 3) / 4;
   m_Bh = (m_Dh + 3) / 4;
   m_Stride = (m_Dw + 63) / 64 * 64;
@@ -32,7 +32,7 @@ CpuThreshold::CpuThreshold(const Settings &ThresholdSettings) : m_S(ThresholdSet
 void CpuThreshold::DecimateRows(const uint8_t *pGrey, uint8_t *pDecimated, uint32_t y0, uint32_t y1) {
   if (y0 >= y1) return;
   uint8_t *pRows = m_Pixels.data() + size_t(y0) * m_Stride;
-  CpuDecimate(pGrey + size_t(y0) * m_S.Decimation * m_S.Width, m_S.Width, (y1 - y0) * m_S.Decimation, m_S.Decimation, m_S.Box,
+  CpuDecimate(pGrey + size_t(y0) * m_Settings.Decimation * m_Settings.Width, m_Settings.Width, (y1 - y0) * m_Settings.Decimation, m_Settings.Decimation, m_Settings.Box,
               false, pRows, m_Stride);
   if (m_Stride == m_Dw) {
     std::memcpy(pDecimated + size_t(y0) * m_Dw, pRows, size_t(y1 - y0) * m_Dw);
@@ -104,7 +104,7 @@ void CpuThreshold::CountRanges(uint32_t First, uint32_t Last, uint32_t *pHistogr
 }
 
 uint32_t CpuThreshold::ContrastFloor(uint32_t Bands) const {
-  if (m_S.FloorScaleTenths == 0) return m_S.MinWhiteBlackDiff;
+  if (m_Settings.FloorScaleTenths == 0) return m_Settings.MinWhiteBlackDiff;
   const uint32_t Blocks = m_Bw * m_Bh, Step = std::max(1u, Blocks / 2048u), Sampled = (Blocks + Step - 1) / Step;
   std::array<uint32_t, 256> Histogram{};
   for (uint32_t k = 0; k < Bands; ++k) {
@@ -118,7 +118,7 @@ uint32_t CpuThreshold::ContrastFloor(uint32_t Bands) const {
       break;
     }
   }
-  return std::min(255u, std::max(m_S.MinWhiteBlackDiff, (Median * m_S.FloorScaleTenths + 9) / 10));
+  return std::min(255u, std::max(m_Settings.MinWhiteBlackDiff, (Median * m_Settings.FloorScaleTenths + 9) / 10));
 }
 
 uint32_t CpuThreshold::ThresholdBand(const Output &Out, uint32_t Floor, uint32_t First, uint32_t Last,
@@ -218,7 +218,7 @@ void CpuThreshold::Run(const uint8_t *pGrey, const Output &Out, WorkerPool *pPoo
   m_Masks.resize(size_t(Bands) * m_Stride);
   Each([&](uint32_t k) {
     DecimateBand(pGrey, Out.pDecimated, Start(k), Start(k + 1));
-    if (m_S.FloorScaleTenths != 0) CountRanges(Start(k), Start(k + 1), m_Histograms.data() + size_t(k) * 256);
+    if (m_Settings.FloorScaleTenths != 0) CountRanges(Start(k), Start(k + 1), m_Histograms.data() + size_t(k) * 256);
   });
   const uint32_t Floor = ContrastFloor(Bands), CellsX = m_Stride / 64;
   m_Listed.assign(Bands, 0);

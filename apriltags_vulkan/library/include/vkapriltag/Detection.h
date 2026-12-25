@@ -13,8 +13,8 @@ namespace vkat {
 struct Detection {
   const Family *pFamily = nullptr;
   int Id = 0;
-  int Hamming = 0;  // wrong bits corrected
-  float DecisionMargin = 0.0f;
+  int Hamming = 0;              // wrong bits corrected
+  float DecisionMargin = 0.0f;  // how clearly the bits read, in grey levels from the threshold
   double H[9] = {};
   double c[2] = {};
   double p[4][2] = {};

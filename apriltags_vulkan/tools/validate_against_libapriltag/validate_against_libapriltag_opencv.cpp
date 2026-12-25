@@ -47,6 +47,10 @@ using vkat::validate::Stats;
 
 namespace {
 
+// Prints the best time and, with more than one iteration, the median and worst.
+// pLabel: the stage's name.
+// s: the times in milliseconds.
+// Iterations: the number of repetitions measured.
 void PrintStats(const char *pLabel, const Stats &s, int Iterations) {
   std::cout << "  " << pLabel << ": best=" << s.Best << " ms";
   if (Iterations > 1) std::cout << ", median=" << s.Median << " ms, worst=" << s.Worst << " ms";
@@ -55,13 +59,17 @@ void PrintStats(const char *pLabel, const Stats &s, int Iterations) {
 
 }  // namespace
 
+// Runs both detectors on each image and compares their tag ids and corners. Returns 0 if everything matches and 1 on a
+// mismatch or error; may throw.
+// Argc: the number of command line arguments.
+// pArgv: the options given in the usage message.
 int Run(int Argc, char **pArgv) {
   std::string LoadPath;
   std::string FamilyName = "tag36h11";
   std::string CsvPath;
   // Repeats the whole pipeline (GPU + QuadDecoder + tag_decode) and reports best/median timings.
   int Iterations = 1;
-  // Matches DetectorConfig::decimation's default; kept equal to pTdRef->quad_decimate below.
+  // Matches DetectorConfig::Decimation's default; kept equal to pTdRef->quad_decimate below.
   uint32_t Decimation = 2;
   ProfileOptions ProfileOpt;
   // Runs the copy-vs-import frame ingest A/B (needs --iterations of a few hundred to be meaningful).
@@ -386,9 +394,9 @@ int Run(int Argc, char **pArgv) {
       Metrics.UfIterations = Profile.UfIterations;
       Metrics.UfConverged = Profile.UfConverged;
       {
-        const vkat::QuadDecode::DpStats DpStats = QuadDecoder.GetLastDpStats();
-        Metrics.DpAttempts = DpStats.Attempts;
-        Metrics.DpFallbacks = DpStats.Fallbacks;
+        const vkat::QuadDecode::DpStats Stats = QuadDecoder.GetLastDpStats();
+        Metrics.DpAttempts = Stats.Attempts;
+        Metrics.DpFallbacks = Stats.Fallbacks;
       }
 
       std::cout << Quads.size() << " candidate quad(s) from the Vulkan pipeline." << std::endl;
@@ -534,6 +542,9 @@ int Run(int Argc, char **pArgv) {
   return 0;
 }
 
+// Calls Run() and reports any exception; returns 1 in that case, otherwise what Run() returns.
+// Argc: the number of command line arguments.
+// pArgv: the command line.
 int main(int Argc, char **pArgv) {
   try {
     return Run(Argc, pArgv);

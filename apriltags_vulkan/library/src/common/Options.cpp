@@ -117,6 +117,7 @@ const OptionDescriptor kTable[] = {
      "Tags the GPU polishes per frame; 0 balances them against the CPU."},
 };
 
+// Returns the map from each setting's name to its row in kTable, built on first use.
 const std::unordered_map<std::string_view, size_t> &Index() {
   static const std::unordered_map<std::string_view, size_t> s_Index = [] {
     std::unordered_map<std::string_view, size_t> m;
@@ -131,18 +132,22 @@ struct Overrides {
   std::mutex Mutex;
   std::optional<std::string> Values[std::size(kTable)];
 };
+
+// Returns the process-wide overrides.
 Overrides &TheOverrides() {
   static Overrides s_Overrides;
   return s_Overrides;
 }
 
+// Returns the row of a setting in kTable. Throws std::logic_error if the name is not registered.
+// pName: the name of the setting.
 size_t IndexOf(const char *pName) {
   const auto it = Index().find(pName);
   if (it == Index().end()) throw std::logic_error(std::string("setting is not in the options registry: ") + pName);
   return it->second;
 }
 
-// The process environment as "NAME=value" strings, null-terminated; may itself be null.
+// Returns the process environment as a null-terminated array of "NAME=value" strings; the array may itself be null.
 char **ProcessEnvironment() {
 #if defined(_WIN32)
   return _environ;

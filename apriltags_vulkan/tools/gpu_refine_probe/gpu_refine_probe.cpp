@@ -21,15 +21,23 @@
 #include <vector>
 
 namespace {
+// Ends the program with a message if a Vulkan call does not return VK_SUCCESS.
+// x: the call.
 #define VK(x) do { const VkResult r_ = (x); if (r_ != VK_SUCCESS) { std::fprintf(stderr, "%s: %d\n", #x, r_); std::exit(1); } } while (0)
 
+// Returns the steady clock's time in microseconds.
 double Now() { return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+// Returns the middle element of the sorted values (the upper one of two), or 0 if there are none.
+// v: the values, in any order.
 double Median(std::vector<double> v) { std::sort(v.begin(), v.end()); return v.empty() ? 0 : v[v.size() / 2]; }
 
 struct QuadIn { float p[4][2], Reversed, Pad; };
 struct QuadOut { float p[4][2], Delta, ok, Shrink, Pad; };
 struct Dump { int32_t w, h, Dec, Cells; std::vector<uint8_t> Grey; std::vector<double> Quads; size_t n; };
 
+// Returns the contents of a dump file, in the layout described at the top of the file.
+// pPath: the file to read.
 Dump Load(const char *pPath) {
   std::ifstream f(pPath, std::ios::binary);
   Dump d{};
@@ -48,6 +56,11 @@ VkDevice g_Dev;
 VkPhysicalDeviceMemoryProperties g_Mem;
 
 struct Buf { VkBuffer b; VkDeviceMemory m; void *p; VkDeviceSize n; };
+
+// Allocates memory of the first type that the resource allows and that has the wanted properties; ends the program if
+// there is none.
+// r: the resource's memory requirements.
+// Want: the property flags needed.
 VkDeviceMemory Alloc(VkMemoryRequirements r, VkMemoryPropertyFlags Want) {
   for (uint32_t t = 0; t < g_Mem.memoryTypeCount; ++t) {
     if ((r.memoryTypeBits >> t & 1) == 0 || (g_Mem.memoryTypes[t].propertyFlags & Want) != Want) continue;
@@ -59,6 +72,10 @@ VkDeviceMemory Alloc(VkMemoryRequirements r, VkMemoryPropertyFlags Want) {
   std::fprintf(stderr, "no memory type\n");
   std::exit(1);
 }
+
+// Returns a new host-visible, mapped buffer usable as a storage buffer and transfer source.
+// n: the size in bytes.
+// Want: further memory property flags.
 Buf MakeBuf(VkDeviceSize n, VkMemoryPropertyFlags Want) {
   Buf b{};
   b.n = n;
@@ -75,6 +92,12 @@ Buf MakeBuf(VkDeviceSize n, VkMemoryPropertyFlags Want) {
 }
 
 struct Img { VkImage i; VkImageView v; void *p; VkDeviceSize Pitch; };
+
+// Returns a new R8 sampled image with its view. A linear one is host-visible and mapped (p, Pitch); an optimal one
+// can be copied into and is not mapped.
+// w: the width in pixels.
+// h: the height in pixels.
+// Linear: whether to use linear tiling.
 Img MakeImg(int w, int h, bool Linear) {
   Img g{};
   VkImageCreateInfo c{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -109,7 +132,10 @@ Img MakeImg(int w, int h, bool Linear) {
   return g;
 }
 
-// RefineEdges.cpp GrowQuad.
+// Moves each side of a quad outwards, as GrowQuad in RefineEdges.cpp does. Stops early if two adjacent sides are
+// parallel.
+// q: the four corners in pixels, changed in place.
+// d: the distance in pixels.
 void Grow(float q[4][2], double d) {
   double cx = 0, cy = 0, px[4], py[4], dx[4], dy[4];
   for (int k = 0; k < 4; ++k) cx += 0.25 * q[k][0], cy += 0.25 * q[k][1];
@@ -130,6 +156,9 @@ void Grow(float q[4][2], double d) {
 }
 }  // namespace
 
+// Times the refinement passes for each image source and each dump, and prints the results.
+// Argc: the number of command line arguments.
+// pArgv: SPV_DIR, iterations, gap_us and the dump files, as described at the top of the file.
 int main(int Argc, char **pArgv) {
   const std::string Dir = pArgv[1];
   const int Iterations = std::atoi(pArgv[2]), Gap = std::atoi(pArgv[3]);

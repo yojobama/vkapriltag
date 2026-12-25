@@ -25,7 +25,12 @@ enum class ErrorCode {
 // Every failure the library reports.
 class Error : public std::runtime_error {
  public:
+  // Makes an error with a code and a text; what() returns the text.
+  // Code: the kind of failure.
+  // Message: what went wrong, for a person to read.
   Error(ErrorCode Code, const std::string &Message) : std::runtime_error(Message), m_Code(Code) {}
+
+  // Returns the kind of failure.
   ErrorCode GetCode() const { return m_Code; }
 
  private:
@@ -60,18 +65,26 @@ struct DeviceOptions {
 
 class Device {
  public:
+  // Opens a Vulkan device. Detectors share it through the returned pointer, and it is closed when the last owner lets
+  // go. Throws Error if no suitable device can be opened.
+  // DeviceSettings: which device to take and how it will be used.
   static std::shared_ptr<Device> Create(const DeviceOptions &DeviceSettings = DeviceOptions());
+
+  // Closes the Vulkan device.
   ~Device();
   Device(const Device &) = delete;
   Device &operator=(const Device &) = delete;
 
-  // The device's name and type, for example "AMD Radeon RX 9060 XT (discrete GPU, Vulkan 1.4.359)".
+  // Returns the device's name, type and limits, for example "AMD Radeon RX 9060 XT (discrete GPU, Vulkan 1.4.359)".
   std::string Describe() const;
 
   struct Impl;
+
+  // Returns the device's internal state, for the library's own use. The reference is valid as long as the Device.
   Impl &GetImpl() { return *m_pImpl; }
 
  private:
+  // Makes a device with no Vulkan context yet; use Create().
   Device();
   std::unique_ptr<Impl> m_pImpl;
 };
@@ -137,44 +150,69 @@ struct Result {
 // each with its own or a shared queue.
 class Detector {
  public:
-  // Opens its own device.
+  // Makes a detector on a device of its own. Throws Error: kInvalidArgument for an option out of range, kUnsupported
+  // for a combination the library or the device cannot do, kDevice if Vulkan fails.
+  // Options: the frame size, tag families and features; they are copied.
   explicit Detector(const DetectorOptions &Options);
-  // Runs on a device that other detectors share.
+
+  // Makes a detector on a device that other detectors may share. Throws as the constructor above.
+  // Options: the frame size, tag families and features; they are copied.
+  // pDevice: the shared device, which the detector keeps alive; null opens one.
   Detector(const DetectorOptions &Options, std::shared_ptr<Device> pDevice);
+
+  // Finishes any work in flight and frees the detector. The Result references it returned become invalid.
   ~Detector();
   Detector(const Detector &) = delete;
   Detector &operator=(const Detector &) = delete;
 
-  // Detects the tags of one frame of tightly packed 8-bit greyscale (width * height bytes), or of rows `Stride`
-  // bytes apart when `Stride` is not 0 (at least `width`; they are copied). The result stays valid until the next call.
-  // kPipelined reads a tightly packed frame in place: keep it unchanged until `PipelineDepth` further calls of
-  // Detect() or Flush() have returned, or the detector is destroyed. The other modes are done with it on return.
+  // Detects the tags of one frame of 8-bit greyscale. The returned reference lasts as long as the detector; its
+  // contents are replaced by the next Detect(), DetectCopy() or Flush(). Throws Error: kInvalidArgument for a null
+  // frame or a bad stride, otherwise the kind of the failure; in kPipelined a failure on an earlier frame is thrown by
+  // a later call.
+  // kPipelined reads a tightly packed frame in place: keep it unchanged until `PipelineDepth` further calls of Detect()
+  // or Flush() have returned, or the detector is destroyed. The other modes are done with it on return.
+  // pGrey: the first pixel of the top row, or the pointer or key of an imported frame.
+  // Stride: bytes from one row to the next, at least `Width`; 0 means tightly packed (Width * Height bytes). Rows with
+  // another stride are copied. Must be 0 for an imported YUYV frame.
   const Result &Detect(const uint8_t *pGrey, size_t Stride = 0);
-  // The same, but the frame may be changed or freed as soon as the call returns, in every mode.
+
+  // The same as Detect(), but the frame may be changed or freed as soon as the call returns, in every mode.
+  // pGrey: as for Detect().
+  // Stride: as for Detect().
   const Result &DetectCopy(const uint8_t *pGrey, size_t Stride = 0);
 
-  // kPipelined: finishes the oldest frame in flight and returns its detections; with none left the result is empty and
-  // not `Ready`, so call it until then to drain every frame. Other modes: the last result.
+  // In kPipelined, finishes the oldest frame in flight and returns its detections; with none left the result is empty
+  // and not `Ready`, so call it until then to drain every frame. In the other modes returns the last result. The
+  // reference is as for Detect(). Throws Error if the frame fails.
   const Result &Flush();
 
-  // Experimental: on a device whose imported memory is not coherent the GPU may read old pixels; use Detect() if in doubt.
-  // Reads this frame buffer in place instead of copying it: `Bytes` at least width * height, and `pMemory` and `Bytes`
-  // aligned as the device requires. Later calls to Detect() with the same pointer use the import. The buffer must
-  // outlive the detector.
+  // Imports a frame buffer so that later calls of Detect() with the same pointer read it in place instead of copying
+  // it. The buffer must outlive the detector. Throws Error: kInvalidArgument if it is null or too small, kUnsupported
+  // in a multi-level detector or if the device cannot import it.
+  // This is experimental: on a device whose imported memory is not coherent the GPU may read old pixels; use Detect()
+  // without importing if in doubt.
+  // pMemory: the first pixel of a tightly packed greyscale frame, aligned as the device requires.
+  // Bytes: size of the buffer, at least Width * Height and a multiple of the device's alignment.
   void ImportHostFrame(const uint8_t *pMemory, size_t Bytes);
-  // The same for a dma-buf file descriptor; `pKey` is the buffer's mapping, readable by the CPU, later passed to Detect().
-  // `Yuyv` marks packed YUYV frames without row padding (`Bytes` at least 2 * width * height), of which only the luma is
-  // read; kTracking does not take them.
+
+  // The same for a dma-buf, which the GPU reads through its file descriptor. Also throws Error (kUnsupported) for a
+  // YUYV frame in kTracking.
+  // pKey: the CPU-readable mapping of the buffer, later passed to Detect(); keep it mapped while it is used.
+  // DmabufFd: the dma-buf's file descriptor; the library duplicates it, so the caller still owns and closes it.
+  // Bytes: size of the buffer, at least Width * Height, or 2 * Width * Height for YUYV.
+  // Yuyv: the buffer holds packed YUYV without row padding, of which only the luma is read.
   void ImportDmaBufFrame(const uint8_t *pKey, int DmabufFd, size_t Bytes, bool Yuyv = false);
 
-  // Forgets the tracks of kTracking mode (for example after a scene cut).
+  // Forgets the tracks of kTracking mode (for example after a scene cut). Does nothing in the other modes.
   void Reset();
 
-  // The frame size this detector was made for.
+  // Returns the frame width, in pixels, this detector was made for.
   uint32_t GetWidth() const;
+
+  // Returns the frame height, in pixels, this detector was made for.
   uint32_t GetHeight() const;
 
-  // A one-line description of the device and the buffers.
+  // Returns a description of the device and of the buffer sizes.
   std::string Describe() const;
 
   struct Impl;

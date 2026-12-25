@@ -44,51 +44,170 @@ constexpr double kReach = 1.6;
 
 #if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
 using V4 = __m128;
+
+// Returns a in all four lanes.
+// a: the value.
 inline V4 VSet(float a) { return _mm_set1_ps(a); }
+
+// Returns four floats loaded from memory.
+// p: four values, no alignment needed.
 inline V4 VLoad(const float *p) { return _mm_loadu_ps(p); }
+
+// Stores the four lanes.
+// p: room for four values.
+// v: the lanes.
 inline void VStore(float *p, V4 v) { _mm_storeu_ps(p, v); }
+
+// Returns the lane-wise sum.
+// a, b: the terms.
 inline V4 VAdd(V4 a, V4 b) { return _mm_add_ps(a, b); }
+
+// Returns the lane-wise difference a - b.
+// a, b: the operands.
 inline V4 VSub(V4 a, V4 b) { return _mm_sub_ps(a, b); }
+
+// Returns the lane-wise product.
+// a, b: the factors.
 inline V4 VMul(V4 a, V4 b) { return _mm_mul_ps(a, b); }
+
+// Returns the lane-wise quotient a / b.
+// a, b: dividend and divisor.
 inline V4 VDiv(V4 a, V4 b) { return _mm_div_ps(a, b); }
+
+// Returns the lane-wise smaller value.
+// a, b: the values.
 inline V4 VMin(V4 a, V4 b) { return _mm_min_ps(a, b); }
+
+// Returns the lane-wise larger value.
+// a, b: the values.
 inline V4 VMax(V4 a, V4 b) { return _mm_max_ps(a, b); }
+
+// Returns the lane-wise square root.
+// a: the values.
 inline V4 VSqrt(V4 a) { return _mm_sqrt_ps(a); }
+
+// Returns Acc + a * b per lane.
+// Acc: the term added.
+// a, b: the factors.
 inline V4 VMulAdd(V4 Acc, V4 a, V4 b) { return _mm_add_ps(Acc, _mm_mul_ps(a, b)); }
-// Comparisons give masks of all ones or zeros per lane.
+
+// Returns a mask per lane, all ones where a >= b and zero elsewhere.
+// a, b: the values compared.
 inline V4 VGe(V4 a, V4 b) { return _mm_cmpge_ps(a, b); }
+
+// Returns the bitwise and.
+// a, b: the operands.
 inline V4 VAnd(V4 a, V4 b) { return _mm_and_ps(a, b); }
+
+// Returns the bitwise or.
+// a, b: the operands.
 inline V4 VOr(V4 a, V4 b) { return _mm_or_ps(a, b); }
-inline V4 VAndNot(V4 Mask, V4 a) { return _mm_andnot_ps(Mask, a); }  // a where the mask is clear, else 0
+
+// Returns a where the mask is clear, else 0.
+// Mask: all ones or zero per lane.
+// a: the values.
+inline V4 VAndNot(V4 Mask, V4 a) { return _mm_andnot_ps(Mask, a); }
+
+// Returns one bit per lane of a mask, lane 0 lowest.
+// Mask: all ones or zero per lane.
 inline int VBits(V4 Mask) { return _mm_movemask_ps(Mask); }
+
+// Returns the values rounded towards zero.
+// a: the values.
 inline V4 VTrunc(V4 a) { return _mm_cvtepi32_ps(_mm_cvttps_epi32(a)); }
+
+// Stores the values as integers, rounded towards zero.
+// p: room for four integers.
+// a: the values.
 inline void VStoreInt(int *p, V4 a) { _mm_storeu_si128(reinterpret_cast<__m128i *>(p), _mm_cvttps_epi32(a)); }
+
+// Transposes a 4 x 4 block in place.
+// a, b, c, d: its rows.
 inline void VTranspose(V4 *a, V4 *b, V4 *c, V4 *d) { _MM_TRANSPOSE4_PS(*a, *b, *c, *d); }
 #elif defined(__aarch64__) || defined(_M_ARM64)
 using V4 = float32x4_t;
+
+// Returns a in all four lanes.
+// a: the value.
 inline V4 VSet(float a) { return vdupq_n_f32(a); }
+
+// Returns four floats loaded from memory.
+// p: four values, no alignment needed.
 inline V4 VLoad(const float *p) { return vld1q_f32(p); }
+
+// Stores the four lanes.
+// p: room for four values.
+// v: the lanes.
 inline void VStore(float *p, V4 v) { vst1q_f32(p, v); }
+
+// Returns the lane-wise sum.
+// a, b: the terms.
 inline V4 VAdd(V4 a, V4 b) { return vaddq_f32(a, b); }
+
+// Returns the lane-wise difference a - b.
+// a, b: the operands.
 inline V4 VSub(V4 a, V4 b) { return vsubq_f32(a, b); }
+
+// Returns the lane-wise product.
+// a, b: the factors.
 inline V4 VMul(V4 a, V4 b) { return vmulq_f32(a, b); }
+
+// Returns the lane-wise quotient a / b.
+// a, b: dividend and divisor.
 inline V4 VDiv(V4 a, V4 b) { return vdivq_f32(a, b); }
+
+// Returns the lane-wise smaller value.
+// a, b: the values.
 inline V4 VMin(V4 a, V4 b) { return vminq_f32(a, b); }
+
+// Returns the lane-wise larger value.
+// a, b: the values.
 inline V4 VMax(V4 a, V4 b) { return vmaxq_f32(a, b); }
+
+// Returns the lane-wise square root.
+// a: the values.
 inline V4 VSqrt(V4 a) { return vsqrtq_f32(a); }
+
+// Returns Acc + a * b per lane.
+// Acc: the term added.
+// a, b: the factors.
 inline V4 VMulAdd(V4 Acc, V4 a, V4 b) { return vfmaq_f32(Acc, a, b); }
-// Comparisons give masks of all ones or zeros per lane.
+
+// Returns a mask per lane, all ones where a >= b and zero elsewhere.
+// a, b: the values compared.
 inline V4 VGe(V4 a, V4 b) { return vreinterpretq_f32_u32(vcgeq_f32(a, b)); }
+
+// Returns the bitwise and.
+// a, b: the operands.
 inline V4 VAnd(V4 a, V4 b) { return vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(a), vreinterpretq_u32_f32(b))); }
+
+// Returns the bitwise or.
+// a, b: the operands.
 inline V4 VOr(V4 a, V4 b) { return vreinterpretq_f32_u32(vorrq_u32(vreinterpretq_u32_f32(a), vreinterpretq_u32_f32(b))); }
-// a where the mask is clear, else 0
+
+// Returns a where the mask is clear, else 0.
+// Mask: all ones or zero per lane.
+// a: the values.
 inline V4 VAndNot(V4 Mask, V4 a) { return vreinterpretq_f32_u32(vbicq_u32(vreinterpretq_u32_f32(a), vreinterpretq_u32_f32(Mask))); }
+
+// Returns one bit per lane of a mask, lane 0 lowest.
+// Mask: all ones or zero per lane.
 inline int VBits(V4 Mask) {
   static const uint32_t kBit[4] = {1, 2, 4, 8};
   return static_cast<int>(vaddvq_u32(vandq_u32(vreinterpretq_u32_f32(Mask), vld1q_u32(kBit))));
 }
+
+// Returns the values rounded towards zero.
+// a: the values.
 inline V4 VTrunc(V4 a) { return vrndq_f32(a); }
+
+// Stores the values as integers, rounded towards zero.
+// p: room for four integers.
+// a: the values.
 inline void VStoreInt(int *p, V4 a) { vst1q_s32(p, vcvtq_s32_f32(a)); }
+
+// Transposes a 4 x 4 block in place.
+// a, b, c, d: its rows.
 inline void VTranspose(V4 *a, V4 *b, V4 *c, V4 *d) {
   const float32x4x2_t ab = vtrnq_f32(*a, *b), cd = vtrnq_f32(*c, *d);
   *a = vcombine_f32(vget_low_f32(ab.val[0]), vget_low_f32(cd.val[0]));
@@ -100,38 +219,106 @@ inline void VTranspose(V4 *a, V4 *b, V4 *c, V4 *d) {
 struct V4 {
   float v[4];
 };
+
+// Returns the vector of f(0) to f(3).
+// f: gives the value of a lane.
 template <typename F>
 inline V4 VEach(F f) { return V4{{f(0), f(1), f(2), f(3)}}; }
+
+// Returns a lane of a mask: all ones or zero.
+// b: whether the lane is set.
 inline float MaskOf(bool b) { return std::bit_cast<float>(b ? 0xFFFFFFFFu : 0u); }
+
+// Returns the bit pattern of a float.
+// f: the float.
 inline uint32_t BitsOf(float f) { return std::bit_cast<uint32_t>(f); }
+
+// Returns a in all four lanes.
+// a: the value.
 inline V4 VSet(float a) { return V4{{a, a, a, a}}; }
+
+// Returns four floats loaded from memory.
+// p: four values, no alignment needed.
 inline V4 VLoad(const float *p) { return V4{{p[0], p[1], p[2], p[3]}}; }
+
+// Stores the four lanes.
+// p: room for four values.
+// v: the lanes.
 inline void VStore(float *p, V4 v) { std::copy(v.v, v.v + 4, p); }
+
+// Returns the lane-wise sum.
+// a, b: the terms.
 inline V4 VAdd(V4 a, V4 b) { return VEach([&](int l) { return a.v[l] + b.v[l]; }); }
+
+// Returns the lane-wise difference a - b.
+// a, b: the operands.
 inline V4 VSub(V4 a, V4 b) { return VEach([&](int l) { return a.v[l] - b.v[l]; }); }
+
+// Returns the lane-wise product.
+// a, b: the factors.
 inline V4 VMul(V4 a, V4 b) { return VEach([&](int l) { return a.v[l] * b.v[l]; }); }
+
+// Returns the lane-wise quotient a / b.
+// a, b: dividend and divisor.
 inline V4 VDiv(V4 a, V4 b) { return VEach([&](int l) { return a.v[l] / b.v[l]; }); }
+
+// Returns the lane-wise smaller value.
+// a, b: the values.
 inline V4 VMin(V4 a, V4 b) { return VEach([&](int l) { return a.v[l] < b.v[l] ? a.v[l] : b.v[l]; }); }
+
+// Returns the lane-wise larger value.
+// a, b: the values.
 inline V4 VMax(V4 a, V4 b) { return VEach([&](int l) { return a.v[l] > b.v[l] ? a.v[l] : b.v[l]; }); }
+
+// Returns the lane-wise square root.
+// a: the values.
 inline V4 VSqrt(V4 a) { return VEach([&](int l) { return std::sqrt(a.v[l]); }); }
+
+// Returns Acc + a * b per lane.
+// Acc: the term added.
+// a, b: the factors.
 inline V4 VMulAdd(V4 Acc, V4 a, V4 b) { return VEach([&](int l) { return Acc.v[l] + a.v[l] * b.v[l]; }); }
-// Comparisons give masks of all ones or zeros per lane.
+
+// Returns a mask per lane, all ones where a >= b and zero elsewhere.
+// a, b: the values compared.
 inline V4 VGe(V4 a, V4 b) { return VEach([&](int l) { return MaskOf(a.v[l] >= b.v[l]); }); }
+
+// Returns the bitwise and.
+// a, b: the operands.
 inline V4 VAnd(V4 a, V4 b) { return VEach([&](int l) { return std::bit_cast<float>(BitsOf(a.v[l]) & BitsOf(b.v[l])); }); }
+
+// Returns the bitwise or.
+// a, b: the operands.
 inline V4 VOr(V4 a, V4 b) { return VEach([&](int l) { return std::bit_cast<float>(BitsOf(a.v[l]) | BitsOf(b.v[l])); }); }
-// a where the mask is clear, else 0
+
+// Returns a where the mask is clear, else 0.
+// Mask: all ones or zero per lane.
+// a: the values.
 inline V4 VAndNot(V4 Mask, V4 a) {
   return VEach([&](int l) { return std::bit_cast<float>(~BitsOf(Mask.v[l]) & BitsOf(a.v[l])); });
 }
+
+// Returns one bit per lane of a mask, lane 0 lowest.
+// Mask: all ones or zero per lane.
 inline int VBits(V4 Mask) {
   int Bits = 0;
   for (int l = 0; l < 4; ++l) Bits |= static_cast<int>(BitsOf(Mask.v[l]) >> 31) << l;
   return Bits;
 }
+
+// Returns the values rounded towards zero.
+// a: the values.
 inline V4 VTrunc(V4 a) { return VEach([&](int l) { return static_cast<float>(static_cast<int>(a.v[l])); }); }
+
+// Stores the values as integers, rounded towards zero.
+// p: room for four integers.
+// a: the values.
 inline void VStoreInt(int *p, V4 a) {
   for (int l = 0; l < 4; ++l) p[l] = static_cast<int>(a.v[l]);
 }
+
+// Transposes a 4 x 4 block in place.
+// a, b, c, d: its rows.
 inline void VTranspose(V4 *a, V4 *b, V4 *c, V4 *d) {
   const V4 m[4] = {*a, *b, *c, *d};
   V4 *const pOut[4] = {a, b, c, d};
@@ -139,13 +326,27 @@ inline void VTranspose(V4 *a, V4 *b, V4 *c, V4 *d) {
 }
 #endif
 
+// Returns the lane-wise reciprocal.
+// a: the values.
 inline V4 VRecip(V4 a) { return VDiv(VSet(1.0f), a); }
 #if defined(__aarch64__) || defined(_M_ARM64)
-// acc + a * b[k] and acc + a * b.
+// Returns Acc + a * b[k] per lane.
+// Acc: the term added.
+// a: the first factor.
+// b: holds the second factor in lane k.
 template <int k>
 inline V4 VMulAddLane(V4 Acc, V4 a, V4 b) { return vfmaq_laneq_f32(Acc, a, b, k); }
+
+// Returns Acc + a * b per lane.
+// Acc: the term added.
+// a: the vector factor.
+// b: the scalar factor.
 inline V4 VMulAddN(V4 Acc, V4 a, float b) { return vfmaq_n_f32(Acc, a, b); }
 #else
+// Returns Acc + a * b[k] per lane.
+// Acc: the term added.
+// a: the first factor.
+// b: holds the second factor in lane k.
 template <int k>
 inline V4 VMulAddLane(V4 Acc, V4 a, V4 b) {
 #if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
@@ -154,10 +355,18 @@ inline V4 VMulAddLane(V4 Acc, V4 a, V4 b) {
   return VMulAdd(Acc, a, VSet(b.v[k]));
 #endif
 }
+
+// Returns Acc + a * b per lane.
+// Acc: the term added.
+// a: the vector factor.
+// b: the scalar factor.
 inline V4 VMulAddN(V4 Acc, V4 a, float b) { return VMulAdd(Acc, a, VSet(b)); }
 #endif
 
-// Stores the lanes chosen by `Bits` side by side; writes all four places.
+// Stores the chosen lanes side by side; writes all four places.
+// to: room for four values.
+// v: the lanes.
+// Bits: one bit per lane, set for those chosen.
 inline void VPackStore(float *to, V4 v, int Bits) {
 #if defined(__aarch64__) || defined(_M_ARM64)
   vst1q_f32(to, vreinterpretq_f32_u8(vqtbl1q_u8(vreinterpretq_u8_f32(v), vld1q_u8(kPack.Order[Bits]))));
@@ -173,31 +382,50 @@ inline void VPackStore(float *to, V4 v, int Bits) {
 
 // Whether a mask is set in every lane.
 #if defined(__aarch64__) || defined(_M_ARM64)
+// Returns whether a mask is set in every lane.
+// Mask: all ones or zero per lane.
 inline bool VAll(V4 Mask) { return vminvq_u32(vreinterpretq_u32_f32(Mask)) != 0; }
 #else
+// Returns whether a mask is set in every lane.
+// Mask: all ones or zero per lane.
 inline bool VAll(V4 Mask) { return VBits(Mask) == 15; }
 #endif
 
+// Returns the sum of the four lanes.
+// v: the lanes.
 inline double VSum(V4 v) {
   float t[4];
   VStore(t, v);
   return (static_cast<double>(t[0]) + t[1]) + (static_cast<double>(t[2]) + t[3]);
 }
-// The sums over the lanes of four vectors.
+
+// Returns in lane l the sum of the lanes of the l-th vector.
+// a, b, c, d: the four vectors.
 inline V4 VSum4(V4 a, V4 b, V4 c, V4 d) {
   VTranspose(&a, &b, &c, &d);
   return VAdd(VAdd(a, b), VAdd(c, d));
 }
+
+// Returns a where the mask is set and b elsewhere.
+// Mask: all ones or zero per lane.
+// a, b: the two choices.
 inline V4 VSelect(V4 Mask, V4 a, V4 b) { return VOr(VAnd(Mask, a), VAndNot(Mask, b)); }
 // The floor for values above -60, as a float; lower values give -60.
 #if defined(__aarch64__) || defined(_M_ARM64)
+// Returns the floor of values above -60, as floats; lower values give -60.
+// a: the values.
 inline V4 VFloor(V4 a) { return vrndmq_f32(VMax(a, VSet(-60.0f))); }
 #else
+// Returns the floor of values above -60, as floats; lower values give -60.
+// a: the values.
 inline V4 VFloor(V4 a) { return VSub(VTrunc(VAdd(VMax(a, VSet(-60.0f)), VSet(64.0f))), VSet(64.0f)); }
 #endif
 
-// The standard normal distribution and density at z, clamped to [-4, 4]: Abramowitz and Stegun 26.2.17, with
+// Evaluates the standard normal distribution and density at z, clamped to [-4, 4]: Abramowitz and Stegun 26.2.17, with
 // exp(-z^2 / 2) as the 16th power of a sixth-order series.
+// z: the arguments.
+// pCdf: receives the distribution.
+// pPdf: receives the density.
 inline void Normal(V4 z, V4 *pCdf, V4 *pPdf) {
   z = VMin(VMax(z, VSet(-4.0f)), VSet(4.0f));
   const V4 h = VMul(VMul(z, z), VSet(-1.0f / 32.0f));
@@ -225,6 +453,8 @@ struct NormalTable {
   static constexpr int kSteps = 32;
   static constexpr int kN = 8 * kSteps + 2;
   float Cdf[kN], Pdf[kN];
+
+  // Fills the tables.
   NormalTable() {
     for (int i = 0; i < kN; ++i) {
       const double z = -4.0 + static_cast<double>(i) / kSteps;
@@ -237,6 +467,10 @@ struct NormalTable {
 };
 const NormalTable kNormal;
 
+// Looks up the standard normal distribution and density, interpolating linearly.
+// z: the argument, clamped to the table's range.
+// pCdf: receives the distribution.
+// pPdf: receives the density.
 inline void Lut(float z, float *pCdf, float *pPdf) {
   float t = (z + 4.0f) * NormalTable::kSteps;
   t = std::min(std::max(t, 0.0f), 8.0f * NormalTable::kSteps - 0.001f);
@@ -246,12 +480,18 @@ inline void Lut(float z, float *pCdf, float *pPdf) {
   *pPdf = kNormal.Pdf[i] + f * (kNormal.Pdf[i + 1] - kNormal.Pdf[i]);
 }
 
-// The cell boundaries lo + 1, lo + 2, ... of one axis seen from four positions u with blur width s: the share of the blur
-// below each, and its derivatives with respect to u and s.
+// The cell boundaries lo + 1, lo + 2, ... of one axis seen from four positions u with blur width s: the share of the
+// blur below each, and its derivatives with respect to u and s.
 struct Boundaries {
   V4 Share[kMaxC], du[kMaxC], ds[kMaxC];
 };
 
+// Evaluates Count boundaries of one axis at four positions.
+// u: the positions, in cells.
+// s: blur width, in cells.
+// lo: cell below the first boundary, which is at lo + 1.
+// Count: number of boundaries, at most kMaxC.
+// b: receives the shares, and with Deriv the derivatives (not set otherwise, except for boundaries out of reach).
 template <bool Deriv>
 inline void BoundaryEval(V4 u, float s, int lo, int Count, Boundaries *b) {
   const V4 Zero = VSet(0.0f), One = VSet(1.0f);
@@ -272,6 +512,8 @@ inline void BoundaryEval(V4 u, float s, int lo, int Count, Boundaries *b) {
   }
 }
 
+// Returns the floor as an integer; values below -60 give -60.
+// x: the value.
 inline int FloorI(float x) { return static_cast<int>(std::max(x, -60.0f) + 64.0f) - 64; }
 
 struct Fit {
@@ -288,6 +530,8 @@ struct Fit {
   std::vector<int8_t> i0, j0;
   std::vector<uint8_t> nu, nv;
   std::vector<float> A, B, C;  // black (plus half the unknown), white (plus half the unknown), outside coverage
+
+  // Empties the working set; the grid and the frame are kept.
   void Clear() {
     n = 0;
     std::fill(GroupEnd, GroupEnd + 3, 0);
@@ -305,16 +549,27 @@ struct Fit {
   }
 };
 
+// Returns the class of a cell.
+// f: holds the grid.
+// Row, Col: the cell, from -1 to Width for the outside ring.
 inline int ClassOf(const Fit &f, int Row, int Col) { return f.Cls[Row + 1][Col + 1]; }
 
 struct Mapping {
   double g[8];  // normalised pixel -> cell: u = (g0 x + g1 y + g2) / w, v = (g3 x + g4 y + g5) / w, w = g6 x + g7 y + 1
 };
 
+// Maps a normalised pixel to cell coordinates.
+// m: the mapping.
+// x, y: the normalised pixel.
+// u, v: receive the cell coordinates.
+// w: receives the denominator.
 inline void Project(const Mapping &m, double x, double y, double *u, double *v, double *w) {
   geom::ProjectHomography(m.g, 1.0, x, y, u, v, w);
 }
 
+// Inverts a 3x3 matrix. Returns false, leaving Out unchanged, if it is singular.
+// a: row-major matrix.
+// Out: receives the row-major inverse.
 bool Invert3(const double a[9], double Out[9]) {
   const double Det = geom::Det3(a);
   if (std::fabs(Det) < 1e-300) return false;
@@ -322,12 +577,19 @@ bool Invert3(const double a[9], double Out[9]) {
   return true;
 }
 
-// The cell-to-normalised-pixel matrix of a mapping (the inverse of g, with g22 = 1).
+// Computes the cell-to-normalised-pixel matrix of a mapping (the inverse of g, with g22 = 1). Returns false if it is
+// singular.
+// m: the mapping.
+// Out: receives the row-major matrix.
 bool CellToNormalised(const Mapping &m, double Out[9]) {
   const double a[9] = {m.g[0], m.g[1], m.g[2], m.g[3], m.g[4], m.g[5], m.g[6], m.g[7], 1.0};
   return Invert3(a, Out);
 }
 
+// Gives the corners of the W x W cell square in normalised pixels, in the order (0,0), (W,0), (W,W), (0,W) in cells.
+// m: the mapping; assumed invertible.
+// Width: W, in cells.
+// xy: receives the corners.
 void CellCorners(const Mapping &m, int Width, double xy[4][2]) {
   double Inv[9];
   CellToNormalised(m, Inv);
@@ -350,7 +612,12 @@ struct Params {
   double Smax = 8;                 // upper bound of the Gaussian blur widths
 };
 
-// Local scale of the mapping at a normalised pixel: cells per pixel along u and v.
+// Computes the cell position and the local scale of the mapping at a normalised pixel.
+// m: the mapping.
+// x, y: the normalised pixel.
+// Scale: image pixels per normalised unit.
+// u, v: receive the cell coordinates.
+// gu, gv: receive cells per image pixel along u and v.
 inline void LocalScale(const Mapping &m, double x, double y, double Scale, double *u, double *v, double *gu, double *gv) {
   double w;
   Project(m, x, y, u, v, &w);
@@ -370,6 +637,13 @@ struct BoxInfo {
   int Thin = 1;
 };
 
+// Finds the tag's bounding box in the image, its largest cell-per-pixel scale and the lattice step that keeps the
+// working set near or below Limit pixels.
+// f: gives the width, centre and scale.
+// Map: the mapping.
+// Limit: most pixels wanted.
+// pImage: the image, for its size.
+// b: receives the result.
 void ComputeBox(const Fit &f, const Mapping &Map, int Limit, const Image *pImage, BoxInfo *b) {
   const int W = f.Width;
   double Inv[9];
@@ -400,7 +674,12 @@ void ComputeBox(const Fit &f, const Mapping &Map, int Limit, const Image *pImage
   b->Thin = std::max(1, static_cast<int>(0.45 * b->Area / std::max(Limit, 1)));
 }
 
-// A sparse sample of pixels beside the class-changing cell edges, for the blur scan.
+// Takes a sparse sample of pixels beside the class-changing cell edges, for the blur scan.
+// pScan: receives the sample, with the grid and frame of f.
+// f: gives the grid, centre and scale.
+// Map: the mapping.
+// CellPx: cell size in pixels.
+// pImage: the image.
 void BuildScan(Fit *pScan, const Fit &f, const Mapping &Map, double CellPx, const Image *pImage) {
   const int W = f.Width;
   pScan->Clear();
@@ -413,7 +692,7 @@ void BuildScan(Fit *pScan, const Fit &f, const Mapping &Map, double CellPx, cons
   for (int AxisIndex = 0; AxisIndex < 2; ++AxisIndex) {
     for (int Line = 0; Line <= W; ++Line) {
       for (int Pos = 0; Pos < W; ++Pos) {
-        // Class on the low and high side of the unit edge at `line` beside position pos.
+        // Class on the low and high side of the unit edge at `Line` beside position Pos.
         const int lo = AxisIndex == 0 ? f.Cls[Pos + 1][Line] : f.Cls[Line][Pos + 1];
         const int hi = AxisIndex == 0 ? f.Cls[Pos + 1][Line + 1] : f.Cls[Line + 1][Pos + 1];
         if (lo == hi || lo == 3 || hi == 3) continue;
@@ -487,6 +766,8 @@ void BuildScan(Fit *pScan, const Fit &f, const Mapping &Map, double CellPx, cons
 struct ClassTable {
   bool Mixed[256];
   uint8_t Group[256];
+
+  // Fills both tables.
   ClassTable() {
     for (int Code = 0; Code < 256; ++Code) {
       Mixed[Code] = Code != (Code & 3) * 0x55 && (Code & (Code >> 1) & 0x55) == 0;
@@ -496,26 +777,32 @@ struct ClassTable {
 };
 const ClassTable kClasses;
 
-// The working set directly: pixels whose window (HalfWindowPx) touches more than one known cell class and no
-// unknown cell, on the lattice of `box.Thin`, with the cell window of each pixel frozen for ReachPx.
-void BuildFit(Fit *f, const Mapping &Map, double HalfWindowPx, double ReachPx, const BoxInfo &BlobBox, const Image *pImage) {
+// Builds the working set: pixels whose window touches more than one known cell class and no unknown cell, on the
+// lattice of Bounds.Thin, with the cell window of each pixel frozen.
+// f: receives the pixels; its grid, centre and scale must be set.
+// Map: the mapping.
+// HalfWindowPx: half width of the window that selects pixels, in pixels.
+// ReachPx: half width of the frozen cell window, in pixels.
+// Bounds: from ComputeBox.
+// pImage: the image.
+void BuildFit(Fit *f, const Mapping &Map, double HalfWindowPx, double ReachPx, const BoxInfo &Bounds, const Image *pImage) {
   const int W = f->Width;
   f->n = 0;
-  if (BlobBox.x1 < BlobBox.x0 || BlobBox.y1 < BlobBox.y0) return;
+  if (Bounds.x1 < Bounds.x0 || Bounds.y1 < Bounds.y0) return;
   const float g0 = static_cast<float>(Map.g[0]), g1 = static_cast<float>(Map.g[1]), g2 = static_cast<float>(Map.g[2]);
   const float g3 = static_cast<float>(Map.g[3]), g4 = static_cast<float>(Map.g[4]), g5 = static_cast<float>(Map.g[5]);
   const float g6 = static_cast<float>(Map.g[6]), g7 = static_cast<float>(Map.g[7]);
   const float InvScale = static_cast<float>(1.0 / f->Scale);
   const float hw = static_cast<float>(HalfWindowPx);
   const float Reach = static_cast<float>(ReachPx);
-  const float Rmax = hw * static_cast<float>(BlobBox.Gmax) * 1.02f;
+  const float Rmax = hw * static_cast<float>(Bounds.Gmax) * 1.02f;
   const float Ext = 0.8f, Lim = static_cast<float>(W) + Ext;
   const float Cxf = static_cast<float>(f->cx), Cyf = static_cast<float>(f->cy);
-  const int k = BlobBox.Thin;
+  const int k = Bounds.Thin;
   const int lr = std::max(1, static_cast<int>(std::lround(k * 0.382)));
-  const int x0 = BlobBox.x0, x1 = BlobBox.x1;
+  const int x0 = Bounds.x0, x1 = Bounds.x1;
   const int Width = (x1 - x0) / k + 2;
-  const size_t Cap = static_cast<size_t>(BlobBox.y1 - BlobBox.y0 + 1) * static_cast<size_t>(Width) + 4;  // read in fours
+  const size_t Cap = static_cast<size_t>(Bounds.y1 - Bounds.y0 + 1) * static_cast<size_t>(Width) + 4;  // read in fours
   const auto Grow = [Cap](auto &v) {
     if (v.size() < Cap) v.resize(Cap);
   };
@@ -569,14 +856,14 @@ void BuildFit(Fit *f, const Mapping &Map, double HalfWindowPx, double ReachPx, c
   }
   const V4 Clear = VSet(1.0f - 2.0f * Rmax);
   const double CellLo = -Ext, CellHi = Lim;
-  for (int py = BlobBox.y0; py <= BlobBox.y1; ++py) {
+  for (int py = Bounds.y0; py <= Bounds.y1; ++py) {
     const uint8_t *pRow = pImage->pData + static_cast<size_t>(py) * pImage->Stride;
     const float y = (static_cast<float>(py) + 0.5f - Cyf) * InvScale;
     const V4 a0 = VSet(g1 * y + g2), b0 = VSet(g4 * y + g5), c0 = VSet(g7 * y + 1.0f);
     const int Off = ((-(py * lr)) % k + k) % k;
     const int Xfirst = x0 + (((Off - x0) % k) + k) % k;
     if (Xfirst > x1) continue;
-    // The row's part inside the four lines u, v = -ext and u, v = lim, with a pixel to spare; `Inside` is exact.
+    // The row's part inside the four lines u, v = -Ext and u, v = Lim, with a pixel to spare; `Inside` is exact.
     double From = -1e9, to = 1e9;
     const double yd = y, wd = Map.g[7] * yd + 1.0;
     for (int Side = 0; Side < 4; ++Side) {
@@ -711,7 +998,10 @@ void BuildFit(Fit *f, const Mapping &Map, double HalfWindowPx, double ReachPx, c
   f->n = Out;
 }
 
-// Fixes each pixel's column and row window for blur widths up to SigmaPx.
+// Fixes each pixel's column and row window for blur widths up to SigmaPx and puts every pixel in the ModelPass group.
+// f: the working set.
+// SigmaPx: largest blur width, in pixels.
+// ExtraPx: added to the reach, in pixels.
 void Freeze(Fit *f, double SigmaPx, double ExtraPx = 0) {
   const int W = f->Width;
   std::fill(f->GroupEnd, f->GroupEnd + 3, 0);
@@ -751,6 +1041,8 @@ void Freeze(Fit *f, double SigmaPx, double ExtraPx = 0) {
 struct CornerTable {
   float Black[256][4], White[256][4];
   float OneAxis[2][256][4];  // classes that change along u only or v only: black at share 0, its slope, and white's
+
+  // Fills the tables.
   CornerTable() {
     static const float kBlack[4] = {1, 0, 0, 0.5f}, kWhite[4] = {0, 1, 0, 0.5f};
     for (int Code = 0; Code < 256; ++Code) {
@@ -779,7 +1071,13 @@ const CornerTable kCorners;
 constexpr int kAxisColumns[2][6] = {{0, 1, 2, 6, 7, 8}, {3, 4, 5, 6, 7, 9}};
 constexpr int kAllColumns[kMaxJ] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
 
-// PlainModel for pixels whose classes change along one axis only (0: u, 1: v), with the columns of kAxisColumns.
+// Does what PlainModel does for pixels whose classes change along one axis only (Axis 0: u, 1: v), with the columns of
+// kAxisColumns. Writes up to three pixels past the end.
+// f: the working set; A, B and C receive the coverages.
+// p: the parameters.
+// Begin, End: the pixels, End excluded.
+// Jb: receives the derivatives, End - Begin per column; not used without Deriv.
+// js: distance from one column of Jb to the next, in values.
 template <bool Deriv, int Axis>
 void OneAxisModel(Fit *f, const Params &p, int Begin, int End, float *Jb, size_t js) {
   const V4 One = VSet(1.0f), Zero = VSet(0.0f);
@@ -824,8 +1122,13 @@ void OneAxisModel(Fit *f, const Params &p, int Begin, int End, float *Jb, size_t
   }
 }
 
-// The model at the plain pixels begin to end - 1, four at a time: class coverages and, with Deriv, the derivatives of
-// the base prediction as ModelPass gives them. Writes up to three pixels past the end.
+// Evaluates the model at plain pixels, four at a time: class coverages and, with Deriv, the derivatives of the base
+// prediction as ModelPass gives them. Writes up to three pixels past the end.
+// f: the working set; A, B and C receive the coverages.
+// p: the parameters.
+// Begin, End: the pixels, End excluded.
+// Jb: receives the derivatives; not used without Deriv.
+// js: distance from one column of Jb to the next, in values.
 template <bool Deriv>
 void PlainModel(Fit *f, const Params &p, int Begin, int End, float *Jb, size_t js) {
   const V4 One = VSet(1.0f);
@@ -880,8 +1183,14 @@ void PlainModel(Fit *f, const Params &p, int Begin, int End, float *Jb, size_t j
   }
 }
 
-// The model at the pixels begin to end - 1, for any window: class coverages and, with Deriv, the derivatives of the
-// base prediction (levels p.lev, unknown cells at the mid-level) with respect to the parameters, in columns of js.
+// Evaluates the model at pixels with any window: class coverages and, with Deriv, the derivatives of the base
+// prediction (levels p.Lev, unknown cells at the mid-level) with respect to the parameters. Box selects the motion blur
+// model.
+// f: the working set; A, B and C receive the coverages.
+// p: the parameters.
+// Begin, End: the pixels, End excluded.
+// Jb: receives the derivatives, one column per parameter; not used without Deriv.
+// js: distance from one column of Jb to the next, in values.
 template <bool Box, bool Deriv>
 void ModelPass(Fit *f, const Params &p, int Begin, int End, float *Jb, size_t js) {
   const float g0 = static_cast<float>(p.Map.g[0]), g1 = static_cast<float>(p.Map.g[1]), g2 = static_cast<float>(p.Map.g[2]);
@@ -1137,7 +1446,11 @@ void ModelPass(Fit *f, const Params &p, int Begin, int End, float *Jb, size_t js
   }
 }
 
-// The group that holds pixel `at`: 0 to 2 as in GroupEnd, 3 for ModelPass; *end is where it stops.
+// Returns the group that holds a pixel: 0 to 2 as in GroupEnd, 3 for ModelPass.
+// f: the working set.
+// p: the parameters; the motion model has group 3 only.
+// at: the pixel.
+// pEnd: receives the end of the group.
 inline int GroupAt(const Fit &f, const Params &p, int at, int *pEnd) {
   for (int k = 0; k < 3 && !p.Box; ++k) {
     if (at < f.GroupEnd[k]) {
@@ -1149,7 +1462,13 @@ inline int GroupAt(const Fit &f, const Params &p, int at, int *pEnd) {
   return 3;
 }
 
-// The model at the pixels begin to end - 1 of one group.
+// Evaluates the model at pixels of one group.
+// f: the working set.
+// p: the parameters.
+// Group: from GroupAt.
+// Begin, End: the pixels, End excluded.
+// pCols: receives the derivatives with Deriv.
+// js: distance from one column of pCols to the next, in values.
 template <bool Deriv>
 inline void RunModel(Fit *f, const Params &p, int Group, int Begin, int End, float *pCols = nullptr, size_t js = 0) {
   if (p.Box) ModelPass<true, Deriv>(f, p, Begin, End, pCols, js);
@@ -1159,7 +1478,9 @@ inline void RunModel(Fit *f, const Params &p, int Group, int Begin, int End, flo
   else ModelPass<false, Deriv>(f, p, Begin, End, pCols, js);
 }
 
-// The class coverages at every pixel.
+// Computes the class coverages at every pixel.
+// f: the working set.
+// p: the parameters.
 inline void Coverage(Fit *f, const Params &p) {
   for (int Begin = 0, End = 0; Begin < f->n; Begin = End) {
     const int Group = GroupAt(*f, p, Begin, &End);
@@ -1167,7 +1488,10 @@ inline void Coverage(Fit *f, const Params &p) {
   }
 }
 
-// Freeze for a scan: if no window is wider than two cells, sets all pixels up for PlainModel, which is faster.
+// Freezes a scan: if no window is wider than two cells, sets all pixels up for PlainModel, which is faster; otherwise
+// calls Freeze.
+// f: the scan's pixels.
+// SigmaPx: blur width, in pixels.
 void FreezeScan(Fit *f, double SigmaPx) {
   const V4 Reach = VSet(static_cast<float>(kReach * SigmaPx)), Low = VSet(-1.0f), High = VSet(static_cast<float>(f->Width)), One = VSet(1.0f);
   for (int Idx = 0; Idx < f->n; Idx += 4) {
@@ -1197,7 +1521,11 @@ void FreezeScan(Fit *f, double SigmaPx) {
   f->GroupEnd[2] = f->n;
 }
 
-// Linear least squares for the three levels at fixed mapping and blur, from the model pass. Returns the SSE.
+// Fits the three levels by linear least squares at fixed mapping and blur, from the model pass. Returns false, leaving
+// p unchanged, if the system is singular.
+// f: the working set with its coverages.
+// p: its Lev receives the levels.
+// pSse: if given, receives the sum of squared errors.
 bool FitLevels(const Fit &f, Params *p, double *pSse = nullptr) {
   double Ata[3][3] = {}, Atb[3] = {}, yy = 0;
   static const float kLane[4] = {0, 1, 2, 3};
@@ -1249,7 +1577,10 @@ bool FitLevels(const Fit &f, Params *p, double *pSse = nullptr) {
   return true;
 }
 
-// The median absolute residual of the current model over every third pixel (a cheap robust scale).
+// Returns the median absolute residual of the current model over every third pixel (a cheap robust scale), 0 with no
+// pixels.
+// f: the working set with its coverages.
+// p: the parameters.
 double MedianAbsResidual(const Fit &f, const Params &p) {
   thread_local std::vector<float> g_Res;
   g_Res.clear();
@@ -1268,8 +1599,11 @@ struct Accum {
   double Jtr[kMaxT];
 };
 
-// Adds the dot products of four columns with four others, over n8 pixels (a multiple of 8), to out. With Upper the two
-// sets are the same and only the products of a column with itself and later ones are taken.
+// Takes the dot products of four columns with four others. With Upper the two sets are the same and only the products
+// of a column with itself and later ones are taken.
+// a, b: the two sets of columns.
+// n8: pixels per column, a multiple of 8.
+// Out: receives the products, row for a and column for b.
 template <bool Upper>
 inline void DotTile(const float *const a[4], const float *const b[4], int n8, float Out[4][4]) {
 #if defined(__aarch64__) || defined(_M_ARM64)
@@ -1340,8 +1674,13 @@ inline void DotTile(const float *const a[4], const float *const b[4], int n8, fl
 #endif
 }
 
-// Evaluates the model at p and accumulates the Huber cost and, with `WithNormal`, the normal equations of the geometry,
-// blur, level and illumination slope parameters over the weighted residuals.
+// Evaluates the model and accumulates the Huber cost and, with WithNormal, the normal equations of the geometry, blur,
+// level and illumination slope parameters over the weighted residuals.
+// f: the working set; its coverages are overwritten.
+// p: the parameters.
+// Kcut: Huber threshold, in grey levels.
+// WithNormal: whether Jtj and Jtr are wanted.
+// pAcc: receives the sums.
 void Evaluate(Fit *f, const Params &p, double Kcut, bool WithNormal, Accum *pAcc) {
   const int n = f->n;
   const int ng = p.Box ? 11 : 10;
@@ -1454,7 +1793,9 @@ void Evaluate(Fit *f, const Params &p, double Kcut, bool WithNormal, Accum *pAcc
   }
 }
 
-// Applies a solved step to the parameters.
+// Applies a solved step to the parameters, keeping the blur within its limits.
+// pDelta: the step, in the order of the normal equations.
+// q: the parameters, changed in place.
 void ApplyStep(const double *pDelta, Params *q) {
   for (int k = 0; k < 8; ++k) q->Map.g[k] += pDelta[k];
   int ng = 10;
@@ -1477,8 +1818,13 @@ void ApplyStep(const double *pDelta, Params *q) {
   q->ly += pDelta[ng + 4];
 }
 
-bool SolveStep(const Accum &Cur, bool BlobBox, double Lambda, double *pDelta) {
-  const int nt = (BlobBox ? 11 : 10) + 5;
+// Solves the damped normal equations for a step. Returns false if they are singular.
+// Cur: the normal equations.
+// WithBox: whether the motion model is in use, which has one more parameter.
+// Lambda: damping, relative to the diagonal.
+// pDelta: receives the step.
+bool SolveStep(const Accum &Cur, bool WithBox, double Lambda, double *pDelta) {
+  const int nt = (WithBox ? 11 : 10) + 5;
   double a[kMaxT][kMaxT], b[kMaxT];
   for (int r = 0; r < nt; ++r) {
     const double Diag = std::max(Cur.Jtj[r][r], 1e-9);
@@ -1489,8 +1835,15 @@ bool SolveStep(const Accum &Cur, bool BlobBox, double Lambda, double *pDelta) {
   return geom::SolveGauss(nt, a, b, pDelta);
 }
 
-// Levenberg-Marquardt over the geometry and blur; returns the final cost and leaves the best
-// parameters in *p. Stops when the corners move less than `Tol` pixels.
+// Runs Levenberg-Marquardt over the geometry, blur and levels; returns the final cost and leaves the best parameters in
+// p. Stops when the corners move less than Tol.
+// f: the working set.
+// p: the starting parameters, updated.
+// Kcut: Huber threshold, in grey levels.
+// MaxIter: most iterations.
+// Tol: corner movement, in pixels.
+// Width: tag width in cells.
+// pInitialCost: if given, receives the cost at the start.
 double Optimise(Fit *f, Params *p, double Kcut, int MaxIter, double Tol, int Width, double *pInitialCost = nullptr) {
   Accum Cur, Trial;
   Evaluate(f, *p, Kcut, true, &Cur);
@@ -1544,7 +1897,11 @@ struct Prepared {
   double CellPx, Window, Reach;
 };
 
-// Sets up the fit from the detection and estimates the blur and levels from a sparse sample.
+// Sets up the fit from a detection and estimates the blur and levels from a sparse sample. Returns false if the tag is
+// unsupported or unsuited to the fit.
+// pImage: the full-resolution image.
+// pDetection: the detection.
+// pOut: receives the set-up; its pFit is thread-local storage, reused by the next call.
 bool Prepare(const Image *pImage, const Detection *pDetection, Prepared *pOut) {
   const Family *pFam = pDetection->pFamily;
   if (pFam == nullptr || pFam->ReversedBorder) return false;
@@ -1601,10 +1958,10 @@ bool Prepare(const Image *pImage, const Detection *pDetection, Prepared *pOut) {
   CellCorners(p.Map, W, pOut->StartCorners);
 
   const int Limit = kMaxFitPixels;
-  BoxInfo &BlobBox = pOut->Box;
-  BlobBox = BoxInfo();
-  ComputeBox(g_Fit, p.Map, Limit, pImage, &BlobBox);
-  const int Thin = BlobBox.Thin;
+  BoxInfo &Bounds = pOut->Box;
+  Bounds = BoxInfo();
+  ComputeBox(g_Fit, p.Map, Limit, pImage, &Bounds);
+  const int Thin = Bounds.Thin;
   BuildScan(&g_Scan, g_Fit, p.Map, CellPx, pImage);
   if (g_Scan.n < 40) return false;
   const double Candidates[] = {0.7, 1.2, 2.0, 3.5};
@@ -1659,7 +2016,7 @@ bool Prepare(const Image *pImage, const Detection *pDetection, Prepared *pOut) {
   double Window = std::min(kWindowMultiple * BestS + 0.3 + kBlurExtra * std::max(0.0, BestS - 1.2), 0.75 * CellPx + 0.5);
   Window = std::max(Window, kMinWindow);
   const double ReachS = std::min(kMaxBlurMultiple * BestS, 8.0);
-  if (BestS >= 1.2) BlobBox.Thin = std::max(BlobBox.Thin, 2);
+  if (BestS >= 1.2) Bounds.Thin = std::max(Bounds.Thin, 2);
   p.Smax = ReachS;
   pOut->pFit = &g_Fit;
   pOut->CellPx = CellPx;
@@ -1668,7 +2025,15 @@ bool Prepare(const Image *pImage, const Detection *pDetection, Prepared *pOut) {
   return true;
 }
 
-// Writes the fitted mapping to the detection, unless a corner moved too far.
+// Writes the fitted mapping to the detection. Returns false, leaving it unchanged, if the mapping is singular or a
+// corner is not finite or moved too far.
+// Map: the fitted mapping.
+// W: tag width in cells.
+// cx, cy: image position of the normalised origin.
+// Scale: image pixels per normalised unit.
+// CellPx: cell size in pixels.
+// StartCorners: corners before the fit, in normalised pixels.
+// pDetection: its H, c and p are updated.
 bool Finish(const Mapping &Map, int W, double cx, double cy, double Scale, double CellPx, const double StartCorners[4][2], Detection *pDetection) {
   const double hw = 0.5 * W;
   double Corners[4][2];
@@ -1706,7 +2071,11 @@ bool Finish(const Mapping &Map, int W, double cx, double cy, double Scale, doubl
   return true;
 }
 
-// Chooses the pixels and fits them.
+// Chooses the pixels and fits them, with a motion blur model as well when the blur is wide. Returns false, leaving the
+// detection unchanged, if there are too few pixels or the fit is rejected.
+// pImage: the full-resolution image.
+// pPrepared: from Prepare; its parameters are updated.
+// pDetection: the detection to update.
 bool Solve(const Image *pImage, Prepared *pPrepared, Detection *pDetection) {
   Fit &PolishData = *pPrepared->pFit;
   Params &p = pPrepared->p;
@@ -1816,30 +2185,30 @@ bool PreparePolish(const Image *pImage, const Detection *pDetection, PolishTask 
   if (!Prepare(pImage, pDetection, &PreparedFit)) return false;
   const Fit &PolishData = *PreparedFit.pFit;
   const Params &p = PreparedFit.p;
-  const BoxInfo &BlobBox = PreparedFit.Box;
+  const BoxInfo &Bounds = PreparedFit.Box;
   // Both windows must stay below one cell, so that a pixel sees at most one boundary per axis.
-  const double Widest = std::max(PreparedFit.Window, PreparedFit.Reach) * BlobBox.Gmax * 1.02;
-  if (2 * Widest >= 1 || p.s[0] > 1.4 || BlobBox.x1 < BlobBox.x0 || BlobBox.y1 < BlobBox.y0) return false;
-  PolishTask::Gpu &g = pTask->GpuTimes;
+  const double Widest = std::max(PreparedFit.Window, PreparedFit.Reach) * Bounds.Gmax * 1.02;
+  if (2 * Widest >= 1 || p.s[0] > 1.4 || Bounds.x1 < Bounds.x0 || Bounds.y1 < Bounds.y0) return false;
+  PolishTask::Gpu &g = pTask->GpuTask;
   g = PolishTask::Gpu();
   for (int k = 0; k < 8; ++k) g.g[k] = static_cast<float>(p.Map.g[k]);
-  g.cx = static_cast<float>(PolishData.cx - BlobBox.x0);
-  g.cy = static_cast<float>(PolishData.cy - BlobBox.y0);
+  g.cx = static_cast<float>(PolishData.cx - Bounds.x0);
+  g.cy = static_cast<float>(PolishData.cy - Bounds.y0);
   g.Scale = static_cast<float>(PolishData.Scale);
   g.HalfWindow = static_cast<float>(PreparedFit.Window);
   g.Reach = static_cast<float>(PreparedFit.Reach);
-  g.Widest = static_cast<float>(PreparedFit.Window * BlobBox.Gmax * 1.02);
+  g.Widest = static_cast<float>(PreparedFit.Window * Bounds.Gmax * 1.02);
   g.Smax = static_cast<float>(p.Smax);
   g.Sigma = static_cast<float>(p.s[0]);
   g.Tol = static_cast<float>(kTolerance);
   g.Cells = PolishData.Width;
   g.Iterations = kIterations;
-  g.x0 = BlobBox.x0;
-  g.y0 = BlobBox.y0;
-  g.Columns = BlobBox.x1 - BlobBox.x0 + 1;
-  g.Rows = BlobBox.y1 - BlobBox.y0 + 1;
-  g.Thin = BlobBox.Thin;
-  g.Shift = std::max(1, static_cast<int>(std::lround(BlobBox.Thin * 0.382)));
+  g.x0 = Bounds.x0;
+  g.y0 = Bounds.y0;
+  g.Columns = Bounds.x1 - Bounds.x0 + 1;
+  g.Rows = Bounds.y1 - Bounds.y0 + 1;
+  g.Thin = Bounds.Thin;
+  g.Shift = std::max(1, static_cast<int>(std::lround(Bounds.Thin * 0.382)));
   for (int k = 0; k < kPad * kPad; ++k) g.Cls[k / 16] |= static_cast<uint32_t>(PolishData.Cls[k / kPad][k % kPad]) << (2 * (k % 16));
   pTask->cx = PolishData.cx;
   pTask->cy = PolishData.cy;
@@ -1855,7 +2224,7 @@ PolishOutcome FinishPolish(const PolishTask &Task, const PolishFit &FittedTask, 
   if (FittedTask.n < 40 || !(FittedTask.Cost <= FittedTask.StartCost)) return PolishOutcome::kRejected;
   Mapping Map;
   for (int k = 0; k < 8; ++k) Map.g[k] = FittedTask.p[k];
-  return Finish(Map, Task.GpuTimes.Cells, Task.cx, Task.cy, Task.Scale, Task.CellPx, Task.StartCorners, pDetection) ? PolishOutcome::kPolished
+  return Finish(Map, Task.GpuTask.Cells, Task.cx, Task.cy, Task.Scale, Task.CellPx, Task.StartCorners, pDetection) ? PolishOutcome::kPolished
                                                                                                           : PolishOutcome::kRejected;
 }
 

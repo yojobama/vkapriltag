@@ -14,7 +14,6 @@ uint32_t NextPow2(uint32_t v) {
   return v + 1;
 }
 
-// Largest power of two <= v (v is raised to 1).
 uint32_t PrevPow2(uint32_t v) {
   v = std::max(v, 1u);
   return NextPow2(v / 2 + 1);

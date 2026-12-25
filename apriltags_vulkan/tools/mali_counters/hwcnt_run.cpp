@@ -9,6 +9,10 @@
 #include <cstdio>
 #include <vector>
 
+// Runs a command and prints each counter's value. Returns the command's exit status, or 1 to 4 on a usage, GPU, sampler
+// or command failure.
+// Argc: the number of command line arguments.
+// pArgv: the command to run and its arguments.
 int main(int Argc, char **pArgv) {
   if (Argc < 2) {
     std::fprintf(stderr, "usage: hwcnt_run cmd [args...]\n");

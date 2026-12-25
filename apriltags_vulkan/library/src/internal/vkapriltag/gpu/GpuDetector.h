@@ -30,13 +30,12 @@ namespace vkat {
 
 class GpuRefiner;
 
-
 // A detected quad's corners in full-resolution pixel coordinates.
 struct DetectedQuad {
   double p[4][2];
   // Only the bounding box of a small blob that did not fit a quad; TagDecoder refits it at full resolution.
   bool Coarse = false;
-  // Mean edge gradient of the blob; set only with small_tag_rescue.
+  // Mean edge gradient of the blob; set only with SmallTagRescue.
   float Gradient = 0.0f;
 };
 
@@ -73,9 +72,9 @@ class GpuDetector {
     // Work dispatched this frame.
     uint32_t BoundaryPoints = 0;  // compacted QBPoints this frame
     uint32_t RawBlobs = 0;        // distinct (rep0, rep1) pairs this frame
-    // Boundary points hash_group.comp could not place within max_probes; dropped from grouping.
+    // Boundary points hash_group.comp could not place within MaxProbes; dropped from grouping.
     uint32_t HashProbeDrops = 0;
-    // Blobs that passed select_blobs.comp but found no slot because more than max_blobs qualified.
+    // Blobs that passed select_blobs.comp but found no slot because more than MaxBlobs qualified.
     // Which are dropped depends on GPU scheduling, so detections are then not reproducible.
     uint32_t SelectedBlobDrops = 0;
     // Selected blobs of more than 65,536 points (kLargeSortCap); they stay unsorted, so their quads
@@ -83,7 +82,7 @@ class GpuDetector {
     uint32_t OversizedSortBlobs = 0;
     uint32_t UfIterations = 0;  // labelling passes until convergence
     uint32_t Submits = 0;       // queue submissions this frame
-    bool UfConverged = true;    // false if max_uf_iterations was hit
+    bool UfConverged = true;    // false if MaxUfIterations was hit
 
     // Per-span GPU timing from vkCmdWriteTimestamp pairs; populated only when timestamps are
     // supported and enabled. GpuStageMs[i] is 0 for a span skipped this frame.
@@ -136,83 +135,137 @@ class GpuDetector {
       false,  // sort -> readback_copy (submit 4)
   };
 
+  // Builds the pipeline for one frame geometry, submitting on the context's default lane. Throws std::invalid_argument
+  // on a configuration that cannot work and UnsupportedError on a frame the device cannot dispatch.
+  // Ctx: the Vulkan context, which must outlive the detector.
+  // Config: the detector's configuration.
   GpuDetector(vk::Context &Ctx, const DetectorConfig &Config);
-  // As above, submitting through `lane`, which must outlive the detector.
+
+  // The same, submitting through a given lane.
+  // Ctx: the Vulkan context, which must outlive the detector.
+  // QueueLane: the lane to submit on; it must outlive the detector.
+  // Config: the detector's configuration.
   GpuDetector(vk::Context &Ctx, vk::Lane &QueueLane, const DetectorConfig &Config);
-  // As above, and when the frame is staged (discrete GPUs) the upload copy runs on `pTransferLane`
-  // (a transfer-only queue) and the first compute submission waits for it.
+
+  // The same, and when the frame is staged (discrete GPUs) the upload copy runs on a transfer-only queue and the first
+  // compute submission waits for it.
+  // Ctx: the Vulkan context, which must outlive the detector.
+  // QueueLane: the compute lane; it must outlive the detector.
+  // pTransferLane: the transfer lane, or null to copy on the compute lane.
+  // Config: the detector's configuration.
   GpuDetector(vk::Context &Ctx, vk::Lane &QueueLane, vk::Lane *pTransferLane,
               const DetectorConfig &Config);
+
+  // Stops the keep-alive thread and frees the recorded command buffers and the upload semaphore.
   ~GpuDetector();
 
-  // Runs the GPU pipeline on one greyscale frame; results land in LastSelectedExtents and
-  // LastLineFitPoints.
+  // Runs the GPU pipeline on one greyscale frame; results land in LastSelectedExtents and LastLineFitPoints.
+  // pGreyFrame: the packed 8-bit frame of width * height bytes, or the pointer or key of an imported buffer.
   void Detect(const uint8_t *pGreyFrame);
 
-  // Submits a short burst of trivial dispatches now, so the GPU is awake for a frame about to
-  // arrive. Safe to call from any thread; does nothing unless the pre-warm helper exists (see
-  // prewarm_lead_us and keepalive_ms).
+  // Submits a short burst of trivial dispatches now, so the GPU is awake for a frame about to arrive. Safe to call from
+  // any thread; does nothing unless the pre-warm helper exists (see PrewarmLeadUs and KeepaliveMs).
   void Prewarm();
-  // For callers that skip Detect() on some frames (see TrackingDetector): NoteFrame() records the
-  // arrival of a frame that does not use the GPU, ExpectGpuFrame() arms the predictive burst for the
-  // next frame, and SetAutoPrewarm(false) stops Detect() arming it.
+
+  // Records the arrival of a frame that does not use the GPU, for callers that skip Detect() on some frames (see
+  // TrackingDetector).
   void NoteFrame();
+
+  // Arms the predictive pre-warm burst for the next frame.
   void ExpectGpuFrame();
-  // Threads that share the host's decimation of a large frame; without a pool Detect()'s caller does it alone.
-  // The pool must be free whenever Detect() runs. Call it before the first frame.
+
+  // Returns the lane the detector submits its compute work on.
   vk::Lane &GetLane() const { return m_Lane; }
+
+  // Sets the threads that share the host's decimation of a large frame; without a pool Detect()'s caller does it alone.
+  // Call it before the first frame.
+  // pPool: the pool, which must be free whenever Detect() runs.
   void SetDecimationPool(std::shared_ptr<WorkerPool> pPool) { m_pDecimationPool = std::move(pPool); }
-  // Hands each frame to `pRefiner` while the GPU works on it (see TagDecoder::SetGpuRefiner).
+
+  // Sets the refiner that each frame is handed to while the GPU works on it (see TagDecoder::SetGpuRefiner).
+  // pRefiner: the refiner, or null for none.
   void SetRefiner(std::shared_ptr<GpuRefiner> pRefiner) { m_pRefiner = std::move(pRefiner); }
+
+  // Sets whether Detect() arms the predictive pre-warm burst.
+  // Enabled: false stops Detect() arming it.
   void SetAutoPrewarm(bool Enabled) { m_AutoPrewarm.store(Enabled, std::memory_order_relaxed); }
 
-  // Registers an external frame buffer so Detect(key) reads it in place, without the upload copy.
-  // The buffer holds the packed 8-bit frame, `Bytes` >= width * height, and must outlive the
-  // detector. Host pointer: `pMemory` and `Bytes` aligned to caps().min_host_pointer_alignment (the
-  // pointer is also the key). dma-buf: `pKey` is any unique pointer the caller later passes to
-  // Detect; the descriptor is duplicated.
+  // Registers an external frame buffer so that Detect(pMemory) reads it in place, without the upload copy.
+  // pMemory: the packed 8-bit frame, aligned to GetCaps().MinHostPointerAlignment; it is also the key and must outlive
+  // the detector.
+  // Bytes: the buffer's size, at least width * height, with the same alignment.
   void ImportHostFrame(const uint8_t *pMemory, size_t Bytes);
-  // With `Yuyv`, the buffer is a packed YUYV frame (2 bytes per pixel, no row padding) and only its
-  // luma is read.
+
+  // Registers a dma-buf as a frame buffer that Detect(pKey) reads in place.
+  // pKey: any unique pointer the caller later passes to Detect().
+  // DmabufFd: the dma-buf's descriptor, which is duplicated.
+  // Bytes: the buffer's size, at least width * height; the buffer must outlive the detector.
+  // Yuyv: the buffer is a packed YUYV frame (2 bytes per pixel, no row padding) and only its luma is read.
   void ImportDmaBufFrame(const uint8_t *pKey, int DmabufFd, size_t Bytes, bool Yuyv = false);
 
+  // Returns the configuration with automatic and derived values filled in.
   const DetectorConfig &GetConfig() const { return m_Config; }
+
+  // Returns the timings and counts of the last Detect().
   const DetectProfile &GetLastProfile() const { return m_LastProfile; }
 
-  // Total device memory allocated for the pipeline's buffers, and a one-line sizing summary.
+  // Returns the bytes of device memory allocated for the pipeline's buffers.
   uint64_t GetDeviceBytes() const { return m_DeviceBytes; }
+
+  // Returns a one-line summary of the sizing: frame, capacities, memory and upload and readback paths.
   std::string DescribeSizing() const;
 
  private:
+  // Allocates every buffer and completes the plan from where the buffers ended up.
   void CreateBuffers();
+
+  // Builds the pipeline of every stage the plan enables.
   void CreatePipelines();
 
-
-  // Copies a device counter into the shared counter staging buffer and reads
-  // it back after the submission retires.
+  // Records a copy of a 4-byte device counter into the shared counter staging buffer, to be read after the submission
+  // retires.
+  // Cmd: the command buffer being recorded.
+  // Counter: the buffer whose first word is copied.
+  // Slot: the destination slot, in 4-byte units.
   void RecordCounterCopy(VkCommandBuffer Cmd, const vk::Buffer &Counter, uint32_t Slot);
-  // Non-const: adds its cost to m_LastProfile.
-  // Marks every slot as not written; called before each submission.
+
+  // Marks every counter slot as not written; called before each submission.
   void ArmCounterSlots();
-  // A slot the last submission wrote; throws DeviceError if it did not.
+
+  // Returns a counter the last submission wrote, adding the cost to m_LastProfile. Throws DeviceError if it was not
+  // written.
+  // Slot: the slot, in 4-byte units.
   uint32_t ReadCounterSlot(uint32_t Slot);
 
-  // Wrappers for m_Lane.BeginCommands()/SubmitAndWait() that add host-side cost to m_LastProfile.
+  // Returns m_Lane.BeginCommands(), adding the host-side cost to m_LastProfile.
   VkCommandBuffer BeginTimedCommands();
+
+  // Submits and waits, adding the host-side cost to m_LastProfile.
+  // Cmd: the recorded command buffer.
   void SubmitTimedAndWait(VkCommandBuffer Cmd);
-  // Detect() without its cleanup; after a throw, DropPendingWait() consumes a signalled upload
+
+  // Does the work of Detect() without its cleanup; after a throw, DropPendingWait() consumes a signalled upload
   // semaphore so the next frame's copy can signal it again.
+  // pGreyFrame: as for Detect().
   void DetectFrame(const uint8_t *pGreyFrame);
+
+  // Decimates and thresholds the frame on the CPU into mapped device memory.
+  // pGreyFrame: the full-resolution frame.
   void UploadThresholded(const uint8_t *pGreyFrame);
+
+  // Decimates the frame on the CPU into the mapped decimated buffer.
+  // pGreyFrame: the full-resolution frame.
   void UploadDecimated(const uint8_t *pGreyFrame);
   std::shared_ptr<GpuRefiner> m_pRefiner;
   const uint8_t *m_pRefinerFrame = nullptr;  // the frame to hand over at the next submission
   std::shared_ptr<WorkerPool> m_pDecimationPool;
-  std::unique_ptr<CpuThreshold> m_pCpuThreshold;  // with m_Plan.cpu_threshold
+  std::unique_ptr<CpuThreshold> m_pCpuThreshold;  // with m_Plan.CpuThreshold
+
+  // Consumes the upload semaphore if a submission still has to wait for it.
   void DropPendingWait() noexcept;
 
-  // Grows the readback staging buffer if needed (never shrinks, so steady
-  // state performs no allocation).
+  // Grows the readback staging buffer if needed; it never shrinks, so steady state performs no allocation.
+  // Bytes: the size required.
   void EnsureReadbackCapacity(VkDeviceSize Bytes);
 
   vk::Context &m_Context;
@@ -229,9 +282,9 @@ class GpuDetector {
   uint32_t m_DecimatedHeight = 0;
   uint32_t m_BlockWidth = 0;
   uint32_t m_BlockHeight = 0;
-  uint32_t m_InteriorWidth = 0;   // decimated_width - 2
-  uint32_t m_InteriorHeight = 0;  // decimated_height - 2
-  uint32_t m_DenseQbpCount = 0;   // 4 * interior_width * interior_height
+  uint32_t m_InteriorWidth = 0;   // m_DecimatedWidth - 2
+  uint32_t m_InteriorHeight = 0;  // m_DecimatedHeight - 2
+  uint32_t m_DenseQbpCount = 0;   // 4 * m_InteriorWidth * m_InteriorHeight
   uint32_t m_QbpCapacity = 0;     // upper bound after compaction
   uint32_t m_IpointCapacity = 0;  // upper bound on selected points
 
@@ -239,7 +292,6 @@ class GpuDetector {
 
   // --- Buffers (device-local, long-lived, sized once at construction) ---
   vk::Buffer m_GreyBuffer, m_DecimatedBuffer;
-  // True when the threshold and sort stages read m_GreyBuffer as the decimated image.
   vk::Buffer m_MinmaxUnfilteredBuffer, m_MinmaxFilteredBuffer;
   vk::Buffer m_ContrastFloorBuffer, m_ActiveCellsBuffer, m_CellListBuffer, m_CellArgsBuffer;
   vk::Buffer m_ThresholdedBuffer;
@@ -251,6 +303,9 @@ class GpuDetector {
   // canonical array (see common.glsl's ExtentsSlot).
   static constexpr uint32_t kExtentsCopies = 8;
   static constexpr uint32_t kPrivateExtentsBlobs = 4096;
+
+  // Returns the number of entries of the extents buffer, private copies included.
+  // MaxRawBlobs: the cap on the raw blob count.
   static uint32_t ExtentsSlotCount(uint32_t MaxRawBlobs) {
     return MaxRawBlobs +
            (kExtentsCopies - 1) * std::min(kPrivateExtentsBlobs, MaxRawBlobs);
@@ -258,7 +313,7 @@ class GpuDetector {
   vk::Buffer m_ExtentsBuffer;
   vk::Buffer m_SelectedExtentsBuffer, m_SelectedCounterBuffer, m_RemapBuffer, m_PointsTotalBuffer;
   vk::Buffer m_IndexPointsBuffer;
-  // Inclusive scan of per-blob point counts (max_blobs entries): each blob's base offset into m_IndexPointsBuffer.
+  // Inclusive scan of per-blob point counts (MaxBlobs entries): each blob's base offset into m_IndexPointsBuffer.
   vk::Buffer m_BlobPointOffsetsBuffer;
   // Written by sort_points_local.comp (sort fused with line-fit moments).
   vk::Buffer m_LineFitPointsBuffer;
@@ -269,13 +324,13 @@ class GpuDetector {
   // m_BlobCursorBuffer: per-selected-blob output cursor for scatter_index_points.comp.
   vk::Buffer m_HashOwnerBuffer, m_PointSlotBuffer, m_SlotDenseBuffer, m_BlobCursorBuffer;
   vk::Buffer m_RawBlobCounterBuffer;
-  // Points hash_group.comp couldn't place within max_probes - see
+  // Points hash_group.comp couldn't place within MaxProbes - see
   // DetectProfile::HashProbeDrops.
   vk::Buffer m_HashDropCounterBuffer;
   // Blobs sort_points_local.comp had to pass through unsorted - see
   // DetectProfile::OversizedSortBlobs.
   vk::Buffer m_OversizedSortCounterBuffer;
-  // Blobs of more than local_sort_split_ points and their indirect dispatch args (see
+  // Blobs of more than LocalSortSplit points and their indirect dispatch args (see
   // sort_points_local_body.glsl), and their sorted runs.
   vk::Buffer m_LargeSortBuffer, m_SortScratchBuffer, m_SortBinsBuffer;
   uint32_t m_HashTableSize = 0;
@@ -292,29 +347,22 @@ class GpuDetector {
   vk::Buffer m_CounterStaging;
   vk::Buffer m_ReadbackStaging;
   VkDeviceSize m_ReadbackCapacity = 0;
-  // True when m_LineFitPointsBuffer is host-visible and cached, so it is read in place.
-  // True when the last three submissions are recorded as one (requires both direct-read paths).
-  // True when each labelling chunk's last uf_compress is predicated on m_UfChangedBuffer with
-  // VK_EXT_conditional_rendering; otherwise uf_compress.comp's honour_changed_flag guard applies.
-  // True when a second uf_merge checks that the labelling converged (the uf_verify setting); one
-  // merge pass joins every component, so by default the frame trusts it.
-  // True when reduce_extents_hash_atomic64_x4.comp is the reduction shader; select_blobs.comp then
-  // unbiases gx_sum/gy_sum.
-  // True when the extents reduction takes 4 points per thread (reduce_extents_hash_x4.comp, reduce_extents_hash_atomic64_x4.comp).
   // Backs LastLineFitPoints only on the staging path.
   std::vector<RawLineFitPoint> m_LinefitScratch;
 
-  // Scan chain for the per-blob point-offset assignment (sized to m_Config.max_blobs).
-  // sort_points_local.comp's workgroup thread count.
-  // Blobs of up to this many points (a power of two) are sorted whole in shared memory; larger
-  // ones in runs of this length by several workgroups, then placed by one ranking pass.
-  // Rank-merge run length (a power of two) and the largest blob ranked in one pass (0 disables);
-  // The sort_rank_all setting overrides the latter.
-
   // --- Pipelines (one per Stage, built from the stage table) ---
   std::array<vk::ComputePipeline, kNumStages> m_Pl;
+
+  // Returns the pipeline of a stage.
+  // StageId: the stage.
   vk::ComputePipeline &Pl(Stage StageId) { return m_Pl[static_cast<size_t>(StageId)]; }
+
+  // The same for a const detector.
+  // StageId: the stage.
   const vk::ComputePipeline &Pl(Stage StageId) const { return m_Pl[static_cast<size_t>(StageId)]; }
+
+  // Returns the buffer that plays a role in the stage table, or a null handle for kCount.
+  // Role: the role.
   VkBuffer Handle(Buf Role) const;
   struct ImportedFrame {
     const uint8_t *pKey = nullptr;
@@ -322,26 +370,25 @@ class GpuDetector {
     vk::ComputePipeline Decimate;
   };
   std::vector<ImportedFrame> m_ImportedFrames;
+
+  // Builds the decimation pipeline that reads an imported buffer and keeps both.
+  // pKey: the pointer Detect() recognises the frame by.
+  // HostBuffer: the imported buffer.
+  // Yuyv: it holds packed YUYV rather than grey.
   void AddImportedFrame(const uint8_t *pKey, vk::Buffer HostBuffer, bool Yuyv);
-  // With 8-bit storage: decimate and block_minmax in one pass (uploaded frames, decimation above 1),
-  // and block_filter and threshold in one pass.
-  // Run starts from a workgroup max-scan, so no compression precedes the merge (single-merge only).
-  // With count_runs_: counts blob sizes per run piece and points piece starts at their roots, in
-  // place of uf_compress_count; blob_diff then finds a root in two hops.
-  // True when uf_merge_pl_ is uf_merge_x4_u8.comp (4 pixels per thread).
-  // Rows per band for a two-phase merge (see RecordMerge); 0 merges in one pass.
-  // Records uf_init_scan and uf_count_runs.
+
+  // Records uf_init_scan.
+  // Cmd: the command buffer being recorded.
   void RecordInitScan(VkCommandBuffer Cmd);
+
+  // Records uf_count_runs.
+  // Cmd: the command buffer being recorded.
   void RecordCountRuns(VkCommandBuffer Cmd);
-  // Records uf_merge, in one pass or in two with merge_band_.
+
+  // Records uf_merge, in one pass or, with MergeBand, in two.
+  // Cmd: the command buffer being recorded.
+  // Barrier: the barrier after the last dispatch.
   void RecordMerge(VkCommandBuffer Cmd, vk::BarrierKind Barrier = vk::BarrierKind::kCompute);
-  // Also performs the atomic compaction of boundary points.
-  // uf_compress plus uf_final's count, for the last real compression of the first attempt.
-  // Builds m_IndirectArgsBuffer from m_RawBlobCounterBuffer.
-
-
-
-  // Per-blob point base-offset assignment and the segmented local sort.
 
   DetectProfile m_LastProfile;
   uint64_t m_DeviceBytes = 0;
@@ -397,42 +444,111 @@ class GpuDetector {
   };
   // Detect() is the shared prologue (upload) followed by one of the two flows below.
   struct FrameStart;
+
+  // Runs the frame as one submission, then continues the labelling and reruns the tail if it had not converged.
+  // Frame: what DetectFrame() learnt about the frame.
+  // Chunk: labelling iterations of the first attempt.
   void DetectFused(const FrameStart &Frame, uint32_t Chunk);
+
+  // Runs the frame for devices without host-visible, cached readbacks: dispatches are sized from counts read between
+  // submissions, so it records every frame.
+  // pGreyFrame: as for Detect().
   void DetectUnfused(const uint8_t *pGreyFrame);
 
-  // Pure recording. The head is shared by every flow: timestamp reset, upload copy, counter clears,
-  // decimate and threshold, the first labelling chunk, and the convergence-flag copy.
+  // Records the start of a frame, shared by every flow: timestamp reset, upload copy, counter clears, decimate and
+  // threshold, the first labelling chunk and the convergence-flag copy.
+  // Cmd: the command buffer being recorded.
+  // pImported: the imported frame to read, or null for the uploaded one.
+  // Chunk: labelling iterations of the chunk.
   void RecordFrameHead(VkCommandBuffer Cmd, const ImportedFrame *pImported, uint32_t Chunk);
-  // Decimation, block min/max, block filter and threshold.
+
+  // Records decimation, block minima and maxima, block filter and threshold; nothing when the CPU thresholded the
+  // frame.
+  // Cmd: the command buffer being recorded.
+  // pImported: the imported frame to read, or null for the uploaded one.
   void RecordThreshold(VkCommandBuffer Cmd, const ImportedFrame *pImported);
+
+  // Records some labelling iterations, clearing the convergence flag before the last merge.
+  // Cmd: the command buffer being recorded.
+  // Iterations: the number of merge passes.
+  // TrailingCompress: false makes the last merge a verification merge with nothing after it.
   void RecordUfChunk(VkCommandBuffer Cmd, uint32_t Iterations, bool TrailingCompress = true);
-  // The fused tail: blob sizes through line-fit moments; `Speculative` stops blob_diff acting on
-  // unconverged labels.
   // How the group, extents, select and scatter dispatches are sized: fixed grids, indirect from device counts,
   // or by the host from the boundary-point count.
   enum class TailGrid { kLean, kIndirect, kHost };
+
+  // Records the passes that group the boundary points by (rep0, rep1), reduce the extents, select the blobs, assign the
+  // point offsets and scatter the points.
+  // Cmd: the command buffer being recorded.
+  // Grid: how the dispatches are sized: fixed grids, indirect from device counts, or by the host.
+  // QbpCount: the boundary-point count; read only with TailGrid::kHost.
   void RecordGroupSelectScatter(VkCommandBuffer Cmd, TailGrid Grid, uint32_t QbpCount);
+
+  // Records the fused tail: blob sizes through line-fit moments.
+  // Cmd: the command buffer being recorded.
+  // Speculative: the labels may be unconverged, which stops blob_diff acting on them.
   void RecordFusedTail(VkCommandBuffer Cmd, bool Speculative);
+
+  // Records the zeroing of the running point total and the sort's group count, setting its y and z to 1, for
+  // select_blobs' offsets (lean tail bit 2); nothing without that bit.
+  // Cmd: the command buffer being recorded.
   void RecordLeanOffsetsClear(VkCommandBuffer Cmd);
+
+  // Records an unconditional flattening of Parent[]; the retry path needs a flat forest after a discarded attempt.
+  // Cmd: the command buffer being recorded.
   void RecordFlatten(VkCommandBuffer Cmd);
-  // Records the per-blob sort and, when split, the run sort and merge rounds for large blobs.
+
+  // Records the sort of each blob's points by angle (sort_points_local_body.glsl). Without the counting sort, large
+  // blobs (sort_runs.glsl) are sorted in runs by several workgroups, then each point is placed by one thread.
+  // Cmd: the command buffer being recorded.
+  // NumSelectedBlobs: the blob count; used only without CountFromBuffer.
+  // CountFromBuffer: dispatches indirectly from the count on the device.
   void RecordSort(VkCommandBuffer Cmd, uint32_t NumSelectedBlobs, bool CountFromBuffer);
+
+  // Records more labelling iterations and the copy of the convergence flag.
+  // Cmd: the command buffer being recorded.
+  // Iterations: the number of merge passes.
   void RecordUfContinuation(VkCommandBuffer Cmd, uint32_t Iterations);
+
+  // Records the zeroing of the buffers the discarded tail dirtied and reruns the tail; the head has no per-span
+  // timestamps on this frame.
+  // Cmd: the command buffer being recorded.
   void RecordTailRerun(VkCommandBuffer Cmd);
 
-  // Return the command buffer for each kind: replayed from the cache, or recorded now.
+  // Returns the command buffer of the first attempt, replayed from the cache or recorded now.
+  // pImported: the imported frame to read, or null for the uploaded one.
+  // Chunk: labelling iterations.
   Submission FirstAttempt(const ImportedFrame *pImported, uint32_t Chunk);
-  // A persistent command buffer filled by `RecordCommands`, freed again if recording throws.
+
+  // Returns a new persistent command buffer, freeing it again if recording throws.
+  // RecordCommands: records its contents.
   VkCommandBuffer RecordPersistent(const std::function<void(VkCommandBuffer)> &RecordCommands);
+
+  // Returns the command buffer that continues the labelling, replayed or recorded now.
+  // Iterations: the number of merge passes.
   Submission Continuation(uint32_t Iterations);
+
+  // Returns the command buffer that reruns the tail, replayed or recorded now.
   Submission TailRerun();
+
+  // Returns a cached command buffer, or a null handle.
+  // Kind: what it records.
+  // pKey: the imported frame's key, or null.
+  // n: chunk size or iteration count.
   VkCommandBuffer FindRecorded(RecordingKind Kind, const uint8_t *pKey, uint32_t n) const;
-  // Submits and waits; adds the host-side cost to m_LastProfile.
+
+  // Submits and waits, adding the host-side cost to m_LastProfile; hands the frame to the refiner with a persistent
+  // buffer.
+  // s: the command buffer to submit.
   void SubmitTimed(const Submission &s);
 
-  // Everything after the last submission of a fused frame: counter reads, host views of the
-  // readback buffers, the profile and the GPU-timestamp spans.
+  // Completes a fused frame after its last submission: counter reads, host views of the readback buffers, the profile
+  // and the GPU timestamp spans.
+  // Frame: what DetectFrame() learnt about the frame.
+  // Submitted: when the last submission returned.
   void FinishFused(const FrameStart &Frame, std::chrono::steady_clock::time_point Submitted);
+
+  // Reads the frame's GPU timestamps into m_LastProfile and the trace; nothing without timestamps.
   void CollectGpuTimings();
   enum GpuStageSpan {
     kSpanClear = 0,
@@ -453,8 +569,12 @@ class GpuDetector {
   static_assert(static_cast<size_t>(kNumGpuStageSpans) == kNumGpuStages,
                 "GpuStageSpan and kNumGpuStages disagree about the span count");
 
-  // WriteTimestamp() index for a span's start/end - 2 slots per span.
+  // Returns the WriteTimestamp() index of a span's start; there are two slots per span.
+  // s: the span.
   static constexpr uint32_t SpanStart(GpuStageSpan s) { return static_cast<uint32_t>(s) * 2; }
+
+  // Returns the WriteTimestamp() index of a span's end.
+  // s: the span.
   static constexpr uint32_t SpanEnd(GpuStageSpan s) { return static_cast<uint32_t>(s) * 2 + 1; }
 
  public:

@@ -13,13 +13,17 @@ struct QuadShape {
   double cx, cy, Side;
 };
 
+// Returns the centre and mean side of a quad.
+// q: the quad.
 QuadShape ShapeOf(const DetectedQuad &q) {
   QuadShape s{0, 0, geom::MeanSide(q.p)};
   geom::QuadCentre(q.p, &s.cx, &s.cy);
   return s;
 }
 
-// Whether two quads outline the same tag: centres within a third of a side, sides within a quarter.
+// Returns whether two quads outline the same tag: centres within a third of a side, sides within a quarter.
+// a: one quad's shape.
+// b: the other's.
 bool SameTag(const QuadShape &a, const QuadShape &b) {
   const double Side = std::max(a.Side, b.Side);
   return std::hypot(a.cx - b.cx, a.cy - b.cy) < Side / 3.0 && std::fabs(a.Side - b.Side) < Side / 4.0;

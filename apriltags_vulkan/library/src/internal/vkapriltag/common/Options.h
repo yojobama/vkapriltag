@@ -35,52 +35,94 @@ struct OptionDescriptor {
   const char *pDoc;     // one line
 };
 
-// Every registered setting, grouped by category.
+// Returns every registered setting, grouped by category.
 std::span<const OptionDescriptor> OptionTable();
+
+// Returns the name of a setting's value type as shown in the switch reference.
+// Type: the value type; an unlisted value gives an empty string.
 const char *OptionTypeName(OptionType Type);
+
+// Returns the heading of a setting category.
+// Category: the category; an unlisted value gives an empty string.
 const char *OptionCategoryName(OptionCategory Category);
+
+// Returns the words for how a setting relates to its configuration field.
+// Precedence: the relation; an unlisted value gives an empty string.
 const char *OptionPrecedenceName(OptionPrecedence Precedence);
 
-// The switch reference as markdown: a table of environment variables and one of internal settings.
+// Returns the switch reference as markdown: a table of environment variables and one of internal settings.
 std::string OptionsMarkdown();
 
 class Options {
  public:
-  // The environment variables plus the overrides.
+  // Returns a copy of the environment variables with the overrides applied.
   static Options Current();
-  // Sets a registered setting for the whole process, or removes the override if `pValue` is null. Thread safe.
+
+  // Sets or removes the override of a registered setting for the whole process. Thread safe.
+  // pName: the registered name of the setting; an unknown one throws std::logic_error.
+  // pValue: the value text; null removes the override.
   static void Override(const char *pName, const char *pValue);
 
-  // Set, even to an empty string.
+  // Returns true if the setting is set, even to an empty string.
+  // pName: the registered name of the setting.
   bool Has(const char *pName) const;
-  // Set: true unless the first character is '0' (an empty value is true); unset: `Fallback`.
+
+  // Returns true if the set value does not start with '0' (an empty value is true).
+  // pName: the registered name of the setting.
+  // Fallback: returned when the setting is unset.
   bool Bool(const char *pName, bool Fallback) const;
-  // Set, non-empty and not starting with '0'.
+
+  // Returns true if the value is set, non-empty and does not start with '0'.
+  // pName: the registered name of the setting.
   bool Flag(const char *pName) const;
-  // Set: atoi of the value; unset: `Fallback`.
+
+  // Returns atoi of the value.
+  // pName: the registered name of the setting.
+  // Fallback: returned when the setting is unset.
   int Int(const char *pName, int Fallback) const;
-  // Set: strtol / strtoul of the value (base 10, no error check).
+
+  // Returns strtol of the value (base 10, no error check), or nothing when unset.
+  // pName: the registered name of the setting.
   std::optional<long> Long(const char *pName) const;
+
+  // Returns strtoul of the value (base 10, no error check), or nothing when unset.
+  // pName: the registered name of the setting.
   std::optional<unsigned long> ULong(const char *pName) const;
-  // Set: atof of the value; unset: `Fallback`.
+
+  // Returns atof of the value.
+  // pName: the registered name of the setting.
+  // Fallback: returned when the setting is unset.
   double Float(const char *pName, double Fallback) const;
-  // Unset or empty: nothing. Otherwise the integer, or throws std::runtime_error if malformed.
+
+  // Returns the value as an integer, or nothing when unset or empty. Throws std::runtime_error if it is malformed or
+  // out of range.
+  // pName: the registered name of the setting.
   std::optional<int> StrictInt(const char *pName) const;
-  // "<w>x<h>" with both positive; nothing if unset or malformed.
+
+  // Returns the width and height of a "<w>x<h>" value with both positive, or nothing if unset or malformed.
+  // pName: the registered name of the setting.
   std::optional<std::pair<uint32_t, uint32_t>> WxH(const char *pName) const;
-  // Index in `Values` of the exact value, or -1 (unset or not listed).
+
+  // Returns the index in `Values` of the exact value, or -1 when unset or not listed.
+  // pName: the registered name of the setting.
+  // Values: the accepted value texts.
   int Choice(const char *pName, std::initializer_list<const char *> Values) const;
-  // The raw value if set.
+
+  // Returns the raw value, or nothing when unset.
+  // pName: the registered name of the setting.
   std::optional<std::string> String(const char *pName) const;
 
  private:
+  // Returns the stored value of a setting; empty when unset.
+  // pName: the registered name of the setting; an unknown one throws std::logic_error.
   const std::optional<std::string> &Raw(const char *pName) const;
   std::vector<std::optional<std::string>> m_Values;
 };
 
-// The APRILTAG_VK_ and APRILTAG_CPU_ variables of the process environment that are not registered.
+// Returns the names of the APRILTAG_VK_ and APRILTAG_CPU_ variables of the process environment that are not registered.
 std::vector<std::string> IgnoredEnvironmentVariables();
-// Prints one line naming them to stderr, the first time it finds any.
+
+// Prints one line naming the unregistered variables to stderr, the first time it finds any.
 void WarnIgnoredEnvironmentVariables();
 
 }  // namespace vkat

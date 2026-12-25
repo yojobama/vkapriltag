@@ -17,7 +17,13 @@ namespace vkat {
 
 namespace {
 
-// Box mean of one output row for any decimation: column sums first, then each output's row of sums.
+// Writes one output row of box means for any decimation: column sums first, then each output's row of sums.
+// pSrc: the first source row of the block row.
+// Stride: bytes from one source row to the next.
+// d: the decimation; used when D is 0.
+// Count: number of output pixels.
+// pCols: working space for Count * d column sums.
+// pOut: receives Count bytes.
 template <uint32_t D>
 void BoxRowSums(const uint8_t *pSrc, uint32_t Stride, uint32_t d, uint32_t Count, uint16_t *pCols, uint8_t *pOut) {
   const uint32_t n = Count * d;
@@ -39,6 +45,11 @@ void BoxRowSums(const uint8_t *pSrc, uint32_t Stride, uint32_t d, uint32_t Count
 constexpr size_t kPrefetchBytes = 512;  // how far ahead of the source rows BoxRow2 reads
 #endif
 
+// Writes the start of one row of 2x2 box means with SIMD. Returns how many outputs it wrote, 0 without SIMD.
+// pSrc: the first of the two source rows.
+// Stride: bytes from one source row to the next.
+// Count: number of output pixels.
+// pOut: receives the means.
 uint32_t BoxRow2(const uint8_t *pSrc, uint32_t Stride, uint32_t Count, uint8_t *pOut) {
   uint32_t i = 0;
 #if VKA_DECIMATE_NEON
@@ -81,6 +92,11 @@ uint32_t BoxRow2(const uint8_t *pSrc, uint32_t Stride, uint32_t Count, uint8_t *
   return i;
 }
 
+// The same for 4x4 box means.
+// pSrc: the first of the four source rows.
+// Stride: bytes from one source row to the next.
+// Count: number of output pixels.
+// pOut: receives the means.
 uint32_t BoxRow4(const uint8_t *pSrc, uint32_t Stride, uint32_t Count, uint8_t *pOut) {
   uint32_t i = 0;
 #if VKA_DECIMATE_NEON
@@ -117,6 +133,13 @@ uint32_t BoxRow4(const uint8_t *pSrc, uint32_t Stride, uint32_t Count, uint8_t *
   return i;
 }
 
+// Writes one output row of box means for any decimation.
+// pSrc: the first source row of the block row.
+// Stride: bytes from one source row to the next.
+// d: the decimation.
+// Count: number of output pixels.
+// pOut: receives Count bytes.
+// Sums: working space, resized as needed.
 void BoxRow(const uint8_t *pSrc, uint32_t Stride, uint32_t d, uint32_t Count, uint8_t *pOut, std::vector<uint16_t> &Sums) {
   uint32_t Done = 0;
   if (d == 2u) {
@@ -137,6 +160,11 @@ void BoxRow(const uint8_t *pSrc, uint32_t Stride, uint32_t d, uint32_t Count, ui
   }
 }
 
+// Writes one output row by taking every d-th pixel of a source row.
+// pSrc: the source row.
+// d: the decimation.
+// Count: number of output pixels.
+// pOut: receives Count bytes.
 void CopyRow(const uint8_t *pSrc, uint32_t d, uint32_t Count, uint8_t *pOut) {
   uint32_t i = 0;
 #if VKA_DECIMATE_NEON

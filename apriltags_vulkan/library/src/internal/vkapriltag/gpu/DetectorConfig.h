@@ -52,19 +52,19 @@ struct DetectorConfig {
   uint32_t MaxTagPixels = 0;
 
   // Averages each decimation block instead of copying its top-left pixel (decimation above 1).
-  // Setting override: BoxDecimate=0|1
+  // Setting override: box_decimate=0|1
   bool BoxDecimate = true;
 
   // Milliseconds between the one-thread dispatches that keep the GPU awake between frames while
   // frames are arriving; 0 disables, a negative value picks 6 on integrated GPUs and 0 elsewhere.
-  // Setting override: KeepaliveMs=<ms>
+  // Setting override: keepalive_ms=<ms>
   int KeepaliveMs = -1;
 
   // Predictive pre-warm: learns the frame period from Detect() calls and submits a short burst of
   // trivial dispatches this many microseconds before the next frame is due, only while the cadence
   // is regular. 0 disables; a negative value picks 3000. Prewarm()
   // works whenever this is non-zero or KeepaliveMs is positive.
-  // Setting override: PrewarmLeadUs=<us>
+  // Setting override: prewarm_lead_us=<us>
   int PrewarmLeadUs = -1;
 
   // Bounding-box aspect ratio cap (max(w,h)/min(w,h)) applied in select_blobs.comp; 0 disables.
@@ -92,7 +92,7 @@ struct DetectorConfig {
   uint32_t MaxRawBlobs = 65536;
   // Ceiling on blobs surviving selection. 0 sizes it from the frame (scaled with
   // width*height/decimation^2, clamped to MaxRawBlobs). Too small a value makes detections
-  // depend on GPU scheduling (DetectProfile::selected_blob_drops).
+  // depend on GPU scheduling (DetectProfile::SelectedBlobDrops).
   uint32_t MaxBlobs = 0;
 
   // Upper bound on boundary points kept per frame. 0 sizes for the dense worst case (4 points
@@ -106,7 +106,7 @@ struct DetectorConfig {
   // thread. 0 = std::thread::hardware_concurrency(), 1 = fully serial.
   uint32_t CpuThreads = 0;
 
-  // CPU tail worker pool options (see WorkerPoolOptions).
+  // The BigCores option of the CPU tail worker pool (see WorkerPoolOptions).
   bool CpuBigCores = true;
 
   // Refines part of the candidates of crowded frames on the GPU (integrated GPUs, synchronous mode).
@@ -118,6 +118,7 @@ struct DetectorConfig {
   // Detects completion by polling a flag or an event instead of waiting on a fence; unset picks from the device.
   std::optional<bool> PollForCompletion;
 
+  // Returns the options of the CPU tail worker pool that this configuration asks for.
   WorkerPoolOptions PoolOptions() const {
     WorkerPoolOptions o;
     o.BigCores = CpuBigCores;

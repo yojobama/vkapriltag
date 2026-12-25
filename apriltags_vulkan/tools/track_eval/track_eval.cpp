@@ -29,13 +29,16 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+// Returns the value at a quantile of the sorted values, by nearest rank, or 0 if there are none.
+// v: the values, in any order.
+// q: the quantile, 0 to 1.
 double Percentile(std::vector<double> v, double q) {
   if (v.empty()) return 0.0;
   std::sort(v.begin(), v.end());
   return v[std::min(v.size() - 1, static_cast<size_t>(q * static_cast<double>(v.size() - 1) + 0.5))];
 }
 
-// User plus kernel CPU seconds of this process.
+// Returns the user plus kernel CPU seconds of this process.
 double ProcessCpuSeconds() {
 #ifdef _WIN32
   FILETIME Create, Exit, Kernel, User;
@@ -52,6 +55,9 @@ double ProcessCpuSeconds() {
 #endif
 }
 
+// Returns one frame's detections as text: an "F <index> <count>" line, then one line per detection, sorted by id.
+// Index: the frame number.
+// z: the frame's detections.
 std::string DetsText(int Index, const vkat::DetectionList &z) {
   std::vector<const vkat::Detection *> pDetections;
   for (const vkat::Detection &d : z) pDetections.push_back(&d);
@@ -87,6 +93,9 @@ struct Mode {
   bool Enabled, Async, DropLost;
 };
 
+// Fills in the settings of a named mode. Returns false if the name is not full, key, async or asyncsync.
+// Name: the mode's name.
+// m: receives the settings.
 bool ParseMode(const std::string &Name, Mode *m) {
   *m = {Name, Name != "full", Name == "async" || Name == "asyncsync", Name != "asyncsync"};
   return Name == "full" || Name == "key" || Name == "async" || Name == "asyncsync";
@@ -94,6 +103,9 @@ bool ParseMode(const std::string &Name, Mode *m) {
 
 }  // namespace
 
+// Runs the frames through each mode and prints the summaries. Returns 1 on a failure and 2 on a usage error.
+// Argc: the number of command line arguments.
+// pArgv: the options given in the usage message.
 int main(int Argc, char **pArgv) {
   using namespace vkat;
   std::string List, Prefix, TagFamily = "tag36h11", ModeList = "full,key,async";

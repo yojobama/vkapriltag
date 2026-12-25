@@ -38,6 +38,10 @@ static const char *kNames[] = {
     "Full warps",
 };
 
+// Samples the counters in kNames while a command runs and writes them as CSV. Returns 1 on a usage error, 3 if sampling
+// cannot start and otherwise 0.
+// Argc: the number of command line arguments.
+// pArgv: the sampling period in microseconds, the CSV file, then the command and its arguments.
 int main(int Argc, char **pArgv) {
   if (Argc < 4) {
     std::fprintf(stderr, "usage: hwcnt_timeline PERIOD_US OUT.csv cmd [args...]\n");

@@ -14,7 +14,11 @@ namespace vkat::vk {
 // sees while the submission is still running, or an event polled with vkGetEventStatus elsewhere.
 class CompletionFlag {
  public:
+  // Creates the flag, cleared. Throws DeviceError if a Vulkan call fails.
+  // Ctx: the context; its capabilities decide between a memory word and an event.
   explicit CompletionFlag(const Context &Ctx);
+
+  // Destroys the event, if one was made.
   ~CompletionFlag();
   CompletionFlag(const CompletionFlag &) = delete;
   CompletionFlag &operator=(const CompletionFlag &) = delete;
@@ -22,10 +26,12 @@ class CompletionFlag {
   // Clears the flag; call before the submission that will set it.
   void Arm();
 
-  // Records the command that sets the flag after every earlier command in `Cmd`.
+  // Records the command that sets the flag after every earlier command.
+  // Cmd: command buffer being recorded.
   void RecordSet(VkCommandBuffer Cmd) const;
 
-  // Polls the flag for up to `Limit`; true when it was set.
+  // Polls the flag without sleeping. Returns true when it was set, false once the limit has passed.
+  // Limit: how long to poll.
   bool Wait(std::chrono::microseconds Limit) const;
 
  private:

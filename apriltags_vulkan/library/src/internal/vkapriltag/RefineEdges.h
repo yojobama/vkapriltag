@@ -12,10 +12,13 @@ struct GpuRefined {
   float Shrink, Pad;
 };
 
-// Refines `pQuad`'s corners in place against the full-resolution image `pImage`: dense edge profiles (every ~1.5 px along a
-// side) with the gradient lobe's centre of mass and a strength-weighted line fit. `Decimation` is the detector's
-// (it sets the search radius); `WidthAtBorder` is the tag family's border width in cells, 0 if unknown.
-// `pGpu`, if given, stands in for the first pass.
+// Refines a quad's corners in place: dense edge profiles (every ~1.5 px along a side) with the gradient lobe's centre
+// of mass and a strength-weighted line fit.
+// Decimation: the detector's; it sets the search radius.
+// WidthAtBorder: the tag family's border width in cells, 0 if unknown.
+// pImage: the full-resolution image.
+// pQuad: the quad to refine.
+// pGpu: if given, stands in for the first pass.
 void RefineEdges(int Decimation, int WidthAtBorder, const Image *pImage, Quad *pQuad, const GpuRefined *pGpu = nullptr);
 
 }  // namespace vkat

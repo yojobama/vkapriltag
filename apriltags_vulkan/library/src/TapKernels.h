@@ -20,8 +20,15 @@
 
 namespace vkat::geom {
 
-// out[m] = the bilinear sample at distance u0 + step * m along (nx, ny) from (x0, y0), in pixel-edge
-// coordinates, for m in [0, n). Returns false, with `pOut` unset, if either end lies outside the image.
+// Takes pOut[m] = the bilinear sample at distance u0 + Step * m along (nx, ny) from (x0, y0) for m in [0, n). Returns
+// false, with pOut unset, if either end lies outside the image.
+// pImage: the image.
+// x0, y0: the line's origin, in pixel-edge coordinates.
+// u0: distance of the first sample, in pixels.
+// Step: spacing of the samples, in pixels.
+// nx, ny: the unit direction.
+// n: number of samples, at least 1.
+// pOut: receives the n samples.
 template <typename Img>
 inline bool SampleLine(const Img *pImage, float x0, float y0, float u0, float Step, float nx, float ny, int n, float *pOut) {
   auto Locate = [&](int m, int *xi, int *yi, float *fx, float *fy) {
@@ -102,8 +109,12 @@ inline bool SampleLine(const Img *pImage, float x0, float y0, float u0, float St
   return true;
 }
 
-// g[j] = prof[j + 1] - prof[j - 1] for j in [1, taps - 2]; *best is the largest g above zero (0 if none) and
-// *bj the first j reaching it (-1 if none).
+// Takes g[j] = pProf[j + 1] - pProf[j - 1] for j in [1, Taps - 2] and finds the largest g above zero.
+// pProf: the profile.
+// Taps: its length.
+// g: receives the differences; room for Taps values, the two ends not written.
+// pBest: receives the largest g, 0 if none is above zero.
+// bj: receives the first j reaching it, -1 if none.
 inline void GradientPeak(const float *pProf, int Taps, float *g, float *pBest, int *bj) {
   float Top = 0;
   int j = 1;

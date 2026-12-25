@@ -12,7 +12,7 @@ struct Image {
   int32_t Stride = 0;
 };
 
-// A tag candidate: corners in full-resolution pixels, counter-clockwise on screen.
+// A tag candidate: corners in full-resolution pixels, clockwise on screen.
 struct Quad {
   float p[4][2] = {};
   bool ReversedBorder = false;

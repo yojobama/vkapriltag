@@ -40,28 +40,50 @@ constexpr std::array<float, 7> kTaps = {
     0.60653066635131835938f, 0.13533528149127960205f, 0.01110899634659290314f,
 };
 
-// The eight lanes summed in a fixed order.
+// Returns the sum of eight lanes, added in a fixed order.
+// a: the eight values.
 inline float Sum8(const float *a) { return ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7])); }
 
 #if VKA_HAVE_SSE2
+
+// Returns four values less an origin, as floats.
+// p: the values.
+// Origin: subtracted from each.
 inline __m128 LoadF(const int32_t *p, __m128i Origin) { return _mm_cvtepi32_ps(_mm_sub_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i *>(p)), Origin)); }
+
+// Returns four values as floats.
+// p: the values.
 inline __m128 LoadW(const int32_t *p) { return _mm_cvtepi32_ps(_mm_loadu_si128(reinterpret_cast<const __m128i *>(p))); }
 #endif
 
 #if VKA_HAVE_SSE2
-// Lanes below rem keep their weight, the others get zero.
+
+// Returns a mask that keeps the lanes of a block below Rem.
+// Base: the block lane of the mask's first lane.
+// Rem: the number of lanes in use.
 inline __m128i LaneMask(int Base, int Rem) {
   return _mm_cmplt_epi32(_mm_setr_epi32(Base, Base + 1, Base + 2, Base + 3), _mm_set1_epi32(Rem));
 }
 #endif
 
 #if VKA_HAVE_SSE2
+
+// Returns the number of set bits.
+// m: a mask of four bits.
 inline int Popcount4(int m) { return (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1); }
 #endif
 
 #if VKA_HAVE_NEON
+
+// Returns four values less an origin, as floats.
+// p: the values.
+// Origin: subtracted from each.
 inline float32x4_t LoadF(const int32_t *p, int32x4_t Origin) { return vcvtq_f32_s32(vsubq_s32(vld1q_s32(p), Origin)); }
-// The weights at p; lanes base.. below rem keep theirs, the others get zero.
+
+// Returns four weights as floats; lanes of the block below Rem keep theirs, the others get zero.
+// p: the weights.
+// Base: the block lane of the first value.
+// Rem: the number of lanes in use.
 inline float32x4_t LoadW(const int32_t *p, int Base, int Rem) {
   static constexpr int32_t kLane[4] = {0, 1, 2, 3};
   const uint32x4_t Keep = vcltq_s32(vld1q_s32(kLane), vdupq_n_s32(Rem - Base));
@@ -69,9 +91,16 @@ inline float32x4_t LoadW(const int32_t *p, int Base, int Rem) {
 }
 #endif
 
-// First pass over the segments [s[0], s[1]) and [s[2], s[3]): weight and first moments about (ox, oy).
-// With kSimd the blocks of eight and the tail run in SSE2 or NEON (the arrays need 7 readable elements past the
-// end), adding in the same lanes and order as the scalar loop.
+// First pass over two segments of points: weight and first moments about (ox, oy). With kSimd the blocks of eight and
+// the tail run in SSE2 or NEON (the arrays need 7 readable elements past the end), adding in the same lanes and order
+// as the scalar loop.
+// p: the points.
+// s: the segments [s[0], s[1]) and [s[2], s[3]).
+// ox: x origin of the sums.
+// oy: y origin of the sums.
+// W: receives the total weight.
+// sx: receives the weighted sum of x.
+// sy: receives the weighted sum of y.
 template <bool kSimd>
 void Pass1(const Points &p, const size_t s[4], int32_t ox, int32_t oy, float &W, float &sx, float &sy) {
   float aw[kLanes] = {}, ax[kLanes] = {}, ay[kLanes] = {};
@@ -136,7 +165,14 @@ void Pass1(const Points &p, const size_t s[4], int32_t ox, int32_t oy, float &W,
   sy = Sum8(ay);
 }
 
-// Second pass: second moments and residual first moments about the offset mean (mux, muy).
+// Second pass: second moments and residual first moments about the offset mean.
+// p: the points.
+// s: the segments [s[0], s[1]) and [s[2], s[3]).
+// ox: x origin of the sums.
+// oy: y origin of the sums.
+// Mux: x of the mean, relative to ox.
+// Muy: y of the mean, relative to oy.
+// Out: receives the xx, xy and yy moments and the x and y residuals.
 template <bool kSimd>
 void Pass2(const Points &p, const size_t s[4], int32_t ox, int32_t oy, float Mux, float Muy, float Out[5]) {
   float Axx[kLanes] = {}, Axy[kLanes] = {}, Ayy[kLanes] = {}, Arx[kLanes] = {}, Ary[kLanes] = {};
@@ -230,7 +266,16 @@ void Pass2(const Points &p, const size_t s[4], int32_t ox, int32_t oy, float Mux
   Out[4] = Sum8(Ary);
 }
 
-// The line fit of one set, branch free so the batch loop below vectorises.
+// Fits a line to one set, branch free so the batch loop vectorises.
+// W: total weight.
+// N: point count.
+// sxx: second moment in x.
+// sxy: mixed second moment.
+// syy: second moment in y.
+// Err: receives the summed squared error.
+// Mse: receives the mean squared error, infinite without weight.
+// nx: receives x of the unit normal.
+// ny: receives y of the unit normal.
 inline void LineKernel(float W, float N, float sxx, float sxy, float syy, float &Err, float &Mse, float &nx,
                        float &ny) {
   const float Inv = 1.0f / W;
@@ -252,6 +297,16 @@ inline void LineKernel(float W, float N, float sxx, float sxy, float syy, float 
 
 }  // namespace
 
+// Implements SegmentMomentsAbout.
+// p: the points.
+// a0: start of the first range.
+// a1: end of the first range.
+// b0: start of the second range.
+// b1: end of the second range.
+// ox: x the sums are taken about.
+// oy: y the sums are taken about.
+// BlobX0: x of the blob's origin.
+// BlobY0: y of the blob's origin.
 template <bool kSimd>
 Centred SegmentMomentsAboutImpl(const Points &p, size_t a0, size_t a1, size_t b0, size_t b1, int32_t ox, int32_t oy,
                                 int32_t BlobX0, int32_t BlobY0) {
@@ -276,6 +331,14 @@ Centred SegmentMomentsAboutImpl(const Points &p, size_t a0, size_t a1, size_t b0
   return c;
 }
 
+// Implements SegmentMoments, taking the sums about the first point of the ranges.
+// p: the points.
+// a0: start of the first range.
+// a1: end of the first range.
+// b0: start of the second range.
+// b1: end of the second range.
+// BlobX0: x of the blob's origin.
+// BlobY0: y of the blob's origin.
 template <bool kSimd>
 Centred SegmentMomentsImpl(const Points &p, size_t a0, size_t a1, size_t b0, size_t b1, int32_t BlobX0,
                           int32_t BlobY0) {
@@ -422,7 +485,13 @@ struct Chunk {
   int32_t ox, oy;
 };
 
-// Chunk c covers extended elements [c*L, (c+1)*L); element e is point (e - k) of the contour, wrapping.
+// Fills a chunk of the extended contour, whose element e is point (e - k) of the contour, wrapping.
+// p: the points.
+// n: their number.
+// k: half the window.
+// L: the chunk length, 2k + 1.
+// c: the chunk's index; it covers extended elements [c * L, (c + 1) * L).
+// ch: receives the chunk.
 void BuildChunk(const Points &p, size_t n, size_t k, size_t L, size_t c, Chunk &ch) {
   int32_t lx[kMaxWindow], ly[kMaxWindow], lw[kMaxWindow];
   const size_t Src = (c * L + n - k) % n;
@@ -465,8 +534,13 @@ void BuildChunk(const Points &p, size_t n, size_t k, size_t L, size_t c, Chunk &
   ch.Tot[5] = a5;
 }
 
-// Errors of the `Rows` windows starting in chunk `Cur`: the rest of the chunk (its total less its
-// prefix) plus the prefix of the next chunk moved to this chunk's origin.
+// Computes the errors of the windows starting in a chunk: the rest of the chunk (its total less its prefix) plus the
+// prefix of the next chunk moved to this chunk's origin.
+// Cur: the chunk the windows start in.
+// Next: the chunk after it.
+// L: the chunk length.
+// Rows: the number of windows.
+// pError: receives Rows errors.
 void CombineChunk(const Chunk &Cur, const Chunk &Next, size_t L, size_t Rows, float *VKA_RESTRICT pError) {
   const float dx = static_cast<float>(Next.ox - Cur.ox), dy = static_cast<float>(Next.oy - Cur.oy);
   const float Lf = static_cast<float>(L);
@@ -804,12 +878,14 @@ bool FitHullSide(const Points &p, size_t n, int32_t BlobX0, int32_t BlobY0, cons
   constexpr double kDegree = 0.017453292519943295;
   struct Turns {
     double Cosine[21], Sine[21];
+
+    // Fills the cosines and sines of -10 to 10 degrees.
     Turns() {
       for (int k = 0; k <= 20; ++k) Cosine[k] = std::cos((k - 10) * kDegree), Sine[k] = std::sin((k - 10) * kDegree);
     }
   };
   static const Turns s_Turns;
-  // Leaves the points per 2-unit bin of distance from the edge, turned by deg, in h0[0..bins).
+  // Leaves the points per 2-unit bin of distance from the edge, turned by deg, in h0[0..Bins).
   const auto Vote = [&](int Deg) {
     const double ca = s_Turns.Cosine[Deg + 10], sa = s_Turns.Sine[Deg + 10];
     const float Fnx = static_cast<float>((e.uy * ca + e.ux * sa) * 0.5), Fny = static_cast<float>(-(e.ux * ca - e.uy * sa) * 0.5);

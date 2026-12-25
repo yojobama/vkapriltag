@@ -26,7 +26,9 @@ namespace vkat::validate {
 
 class RenderDocCapture {
  public:
-  // `Frame` < 0 disables; `PathTemplate` empty keeps RenderDoc's default.
+  // Loads RenderDoc's API, if a frame is to be captured; prints a message if it cannot capture.
+  // Frame: the index of the frame to capture; negative disables.
+  // PathTemplate: the capture file path template; empty keeps RenderDoc's default.
   RenderDocCapture(int Frame, const std::string &PathTemplate) : m_Frame(Frame) {
 #ifdef VKAPRILTAG_HAVE_RENDERDOC
     if (m_Frame < 0) return;
@@ -53,6 +55,8 @@ class RenderDocCapture {
 #endif
   }
 
+  // Starts the capture if this is the chosen frame.
+  // Index: the frame about to be processed.
   void BeforeFrame(int Index) {
 #ifdef VKAPRILTAG_HAVE_RENDERDOC
     if (m_pApi != nullptr && Index == m_Frame) m_pApi->StartFrameCapture(nullptr, nullptr);
@@ -61,6 +65,8 @@ class RenderDocCapture {
 #endif
   }
 
+  // Ends the capture if this is the chosen frame and prints whether it was written.
+  // Index: the frame just processed.
   void AfterFrame(int Index) {
 #ifdef VKAPRILTAG_HAVE_RENDERDOC
     if (m_pApi != nullptr && Index == m_Frame) {

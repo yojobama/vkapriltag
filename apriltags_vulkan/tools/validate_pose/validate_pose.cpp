@@ -57,12 +57,16 @@ struct Delta {
   bool ValidityMismatch = false;
 };
 
+// Returns the length of a vector.
+// v: three components.
 double Norm3(const double v[3]) {
   return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 }
 
-// Geodesic angle between two rotations from the axis-angle form of D = A'B: atan2(|axis|, cos-part).
-// Well conditioned near identity, unlike acos((trace - 1) / 2).
+// Returns the geodesic angle in degrees between two rotations from the axis-angle form of D = A'B: atan2(|axis|,
+// cos-part). Well conditioned near identity, unlike acos((trace - 1) / 2).
+// A: one rotation matrix.
+// B: the other rotation matrix.
 double RotationAngleDeg(const double A[3][3], const double B[3][3]) {
   // D = A' * B
   double D[3][3];
@@ -82,6 +86,12 @@ double RotationAngleDeg(const double A[3][3], const double B[3][3]) {
   return std::atan2(SinScaled, CosScaled) * 180.0 / kPi;
 }
 
+// Returns the differences between our pose and the reference's; only the validity flags are set if either is invalid.
+// Ours: our pose.
+// pRefR: the reference's 3x3 rotation; not read if either is invalid.
+// pRefT: the reference's 3x1 translation in metres; not read if either is invalid.
+// RefErr: the reference's object-space error.
+// RefValid: whether the reference has a pose.
 Delta Compare(const TagPose &Ours, const matd_t *pRefR, const matd_t *pRefT, double RefErr,
               bool RefValid) {
   Delta d;
@@ -113,7 +123,8 @@ Delta Compare(const TagPose &Ours, const matd_t *pRefR, const matd_t *pRefT, dou
 
 // Worst-case accumulator, so a single bad case cannot be averaged away.
 struct Worst {
-  // Explicit constructor: avoids -Wmissing-field-initializers under GCC.
+  // Creates an empty accumulator; explicit to avoid -Wmissing-field-initializers under GCC.
+  // n: the name printed with the results.
   explicit Worst(const char *n) : pName(n) {}
 
   const char *pName = "";
@@ -127,6 +138,9 @@ struct Worst {
   int ValidityMismatches = 0;
   std::string WorstLabel;
 
+  // Counts a case and keeps the largest differences.
+  // d: the case's differences.
+  // Label: the case's name, kept if it sets a new worst rotation or translation.
   void Add(const Delta &d, const std::string &Label) {
     ++Cases;
     if (d.ValidityMismatch) {
@@ -148,6 +162,7 @@ struct Worst {
     }
   }
 
+  // Prints the worst differences on one line.
   void Print() const {
     std::printf("  %-22s cases=%-5d worst_rot=%.3e deg  worst_dt_rel=%.3e  "
                 "worst_err_abs=%.3e (rel=%.3e over %d/%d cases, max|err_ref|=%.3e)",
@@ -164,11 +179,17 @@ struct Worst {
 // Builds the apriltag_detection_t libapriltag's pose entry points consume.
 struct RefDetection {
   apriltag_detection_t Det{};
+
+  // Destroys the homography.
   ~RefDetection() {
     if (Det.H) matd_destroy(Det.H);
   }
 };
 
+// Fills in a detection from corners and a homography.
+// rd: the detection to fill; its H is allocated here.
+// Corners: four corners in pixels.
+// H: the homography from tag coordinates to pixels.
 void FillRefDetection(RefDetection *rd, const double Corners[4][2], const double H[3][3]) {
   rd->Det.id = 0;
   rd->Det.hamming = 0;
@@ -184,6 +205,10 @@ void FillRefDetection(RefDetection *rd, const double Corners[4][2], const double
     for (int b = 0; b < 3; ++b) MATD_EL(rd->Det.H, a, b) = H[a][b];
 }
 
+// Returns the input of libapriltag's pose functions.
+// rd: the detection, which the result points to.
+// Intr: the camera intrinsics.
+// TagSize: the tag's size in metres.
 apriltag_detection_info_t MakeInfo(RefDetection *rd, const CameraIntrinsics &Intr,
                                    double TagSize) {
   apriltag_detection_info_t Info;
@@ -207,16 +232,28 @@ struct SynthCase {
   bool ok = false;
 };
 
+// Builds the rotation matrix about the z axis.
+// a: the angle in radians.
+// Out: receives the matrix.
 void RotZ(double a, double Out[3][3]) {
   const double c = std::cos(a), s = std::sin(a);
   const double m[3][3] = {{c, -s, 0}, {s, c, 0}, {0, 0, 1}};
   std::memcpy(Out, m, sizeof(m));
 }
+
+// Builds the rotation matrix about the y axis.
+// a: the angle in radians.
+// Out: receives the matrix.
 void RotY(double a, double Out[3][3]) {
   const double c = std::cos(a), s = std::sin(a);
   const double m[3][3] = {{c, 0, s}, {0, 1, 0}, {-s, 0, c}};
   std::memcpy(Out, m, sizeof(m));
 }
+
+// Multiplies two 3x3 matrices.
+// a: the left matrix.
+// b: the right matrix.
+// Out: receives a * b; may be a or b.
 void Mul33(const double a[3][3], const double b[3][3], double Out[3][3]) {
   double Tmp[3][3];
   for (int i = 0; i < 3; ++i)
@@ -228,7 +265,16 @@ void Mul33(const double a[3][3], const double b[3][3], double Out[3][3]) {
   std::memcpy(Out, Tmp, sizeof(Tmp));
 }
 
-// Projects the four tag corners for a known pose and derives H via homography_compute, as the real pipeline does.
+// Projects the four tag corners for a known pose and derives H via homography_compute, as the real pipeline does. ok
+// stays false if a corner is behind the camera or H cannot be computed.
+// Intr: the camera intrinsics.
+// TagSize: the tag's size in metres.
+// Dist: the distance along the optical axis in metres.
+// Tilt: rotation about the y axis in radians.
+// Spin: rotation about the z axis in radians, applied before Tilt.
+// OffX: the tag centre's x offset in metres.
+// OffY: the tag centre's y offset in metres.
+// Label: the case's name.
 SynthCase MakeSynthCase(const CameraIntrinsics &Intr, double TagSize, double Dist, double Tilt,
                         double Spin, double OffX, double OffY, const std::string &Label) {
   SynthCase c;
@@ -290,6 +336,16 @@ struct LadderStats {
   double WorstTruthDtRelRef = 0.0;
 };
 
+// Compares our pose with the reference's at all four levels for one tag and adds the results.
+// Est: our estimator.
+// Intr: the camera intrinsics.
+// TagSize: the tag's size in metres.
+// Corners: four corners in pixels.
+// H: the homography from tag coordinates to pixels.
+// Label: the case's name.
+// st: the statistics to add to.
+// TruthR: the true rotation, or null if unknown.
+// TruthT: the true translation in metres; read only if TruthR is given.
 void RunCase(const PoseEstimator &Est, const CameraIntrinsics &Intr, double TagSize,
              const double Corners[4][2], const double H[3][3], const std::string &Label,
              LadderStats *st, const double TruthR[3][3], const double TruthT[3]) {
@@ -384,6 +440,7 @@ void RunCase(const PoseEstimator &Est, const CameraIntrinsics &Intr, double TagS
   if (Ref2.t) matd_destroy(Ref2.t);
 }
 
+// Returns the steady clock's time in milliseconds.
 double NowMs() {
   using Clock = std::chrono::steady_clock;
   return std::chrono::duration<double, std::milli>(Clock::now().time_since_epoch()).count();
@@ -391,6 +448,9 @@ double NowMs() {
 
 }  // namespace
 
+// Runs the synthetic, degenerate, real-data and timing checks. Returns 0 if they pass and 1 otherwise.
+// Argc: the number of command line arguments.
+// pArgv: --tagsize, --fx, --fy, --cx, --cy, --data, --decimation and --timing-iters, each with a value.
 int Run(int Argc, char **pArgv) {
   CameraIntrinsics Intr{1400.0, 1400.0, 960.0, 540.0};
   double TagSize = 0.1651;
@@ -896,6 +956,9 @@ int Run(int Argc, char **pArgv) {
   return AllOk ? 0 : 1;
 }
 
+// Calls Run() and reports any exception; returns 1 in that case, otherwise what Run() returns.
+// Argc: the number of command line arguments.
+// pArgv: the command line.
 int main(int Argc, char **pArgv) {
   try {
     return Run(Argc, pArgv);

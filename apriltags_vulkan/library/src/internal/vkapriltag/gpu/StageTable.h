@@ -86,6 +86,8 @@ enum class Buf : uint8_t {
 constexpr uint32_t kThresholdRun = 4;
 constexpr uint32_t kUfInitRun = 4;
 constexpr uint32_t kSortChunk = 16;
+// Largest blob the sort orders (larger ones pass through unsorted); it also bounds the cost of sort mode 2. A tag
+// border at the largest frame (8191 decimated pixels a side) is about 50,000 points.
 constexpr uint32_t kLargeSortCap = 65536;
 // The counting sort takes the blobs of more than this many points; a power of two.
 constexpr uint32_t kSortCountMin = 256;
@@ -108,6 +110,8 @@ struct StageDesc {
   std::vector<uint32_t> (*Spec)(const StageContext &);
 };
 
+// Returns the description of a stage's pipeline.
+// StageId: the stage, not kCount.
 const StageDesc &StageInfo(Stage StageId);
 
 }  // namespace vkat

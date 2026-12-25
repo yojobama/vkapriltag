@@ -13,13 +13,14 @@ struct EmbeddedShader {
   size_t Bytes;           // byte count, always a multiple of 4
 };
 
-// The shader named `pName` (e.g. "decimate"), or nullptr if embedding is disabled or it is unknown.
+// Returns the embedded shader of that name, or nullptr if embedding is disabled or the name is unknown.
+// pName: the shader base name, e.g. "decimate".
 const EmbeddedShader *FindEmbeddedShader(const char *pName);
 
-// True when this build has shaders compiled into it.
+// Returns true when this build has shaders compiled into it.
 bool HasEmbeddedShaders();
 
-// Build-time digest of every embedded shader's name and contents (0 if embedding is disabled).
+// Returns the build-time digest of every embedded shader's name and contents; 0 if embedding is disabled.
 uint64_t EmbeddedShaderCorpusHash();
 
 }  // namespace vkat::vk

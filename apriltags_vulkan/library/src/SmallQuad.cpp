@@ -13,11 +13,15 @@ struct Pt {
   double x, y;
 };
 
+// Returns the cross product of a - o and b - o.
+// o: the common start.
+// a, b: the two end points.
 double Cross(const Pt &o, const Pt &a, const Pt &b) {
   return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
 }
 
-// Andrew's monotone chain; the points are sorted in place.
+// Returns the convex hull by Andrew's monotone chain; fewer than three distinct points are returned as they are.
+// p: the points; sorted and made unique in place.
 std::vector<Pt> ConvexHull(std::vector<Pt> &p) {
   std::sort(p.begin(), p.end(),
             [](const Pt &a, const Pt &b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
@@ -31,6 +35,10 @@ std::vector<Pt> ConvexHull(std::vector<Pt> &p) {
   return h;
 }
 
+// Returns Otsu's threshold of a histogram; levels up to it are the dark class.
+// Hist: count of each grey level.
+// Total: sum of the counts.
+// pGap: receives the difference of the two classes' means, 0 if there is only one class.
 int OtsuThreshold(const int Hist[256], int Total, double *pGap) {
   double Sum = 0;
   for (int i = 0; i < 256; ++i) Sum += static_cast<double>(i) * Hist[i];
@@ -64,9 +72,18 @@ struct Roi {
 // kFit: a quad was written; kEdge: every dark component touched the region's edge; kNone: no tag-like blob.
 enum class Fit { kFit, kEdge, kNone };
 
+// Fits a quad to the largest 8-connected dark component that stays clear of the region's edge. Out is written only when
+// kFit is returned.
+// pGrey: the image.
+// Stride: bytes from one row to the next.
+// Region: the pixels searched.
+// Thr: pixels up to this level are dark.
+// MaxRingDark: returns kEdge at once if more than this fraction of the region's edge pixels is dark; 1 or more turns
+// the check off.
+// Out: receives the four corners.
 Fit FitAtThreshold(const uint8_t *pGrey, int Stride, const Roi &Region, int Thr, double MaxRingDark, double Out[4][2]) {
   const int rx0 = Region.x0, ry0 = Region.y0, rw = Region.w, rh = Region.h;
-  // Dark pixels (<= thr) in 8-connected components; keep the largest that stays clear of the edge.
+  // Dark pixels (<= Thr) in 8-connected components; keep the largest that stays clear of the edge.
   const int pw = rw + 2;
   static thread_local std::vector<uint8_t> g_Blocked;
   static thread_local std::vector<int> g_Stack, s_Cur, s_BestPixels;
@@ -174,6 +191,16 @@ Fit FitAtThreshold(const uint8_t *pGrey, int Stride, const Roi &Region, int Thr,
   return Fit::kFit;
 }
 
+// Thresholds a square region by Otsu and fits a quad in it, retrying at a lower threshold if the dark components reach
+// the edge.
+// pGrey: the image.
+// Width, Height: its size in pixels.
+// Stride: bytes from one row to the next.
+// cx, cy: centre of the region, in pixel-index coordinates.
+// Half: half its side, in pixels; it is clipped to the image.
+// FirstLimit: MaxRingDark of FitAtThreshold for the first attempt.
+// LowLimit: the same for the retry.
+// Out: receives the four corners.
 Fit FitInRegion(const uint8_t *pGrey, int Width, int Height, int Stride, double cx, double cy, double Half,
                 double FirstLimit, double LowLimit, double Out[4][2]) {
   const int rx0 = std::max(0, static_cast<int>(std::floor(cx - Half)));

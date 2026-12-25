@@ -16,7 +16,8 @@
 
 namespace {
 
-// Output dimensions are rounded to even: the GPU pipeline's decimation halves each dimension.
+// Returns the nearest even number, at least 2: the GPU pipeline's decimation halves each dimension.
+// Value: the output dimension in pixels.
 int RoundToEven(double Value) {
   int Rounded = static_cast<int>(std::lround(Value / 2.0)) * 2;
   return std::max(2, Rounded);
@@ -24,6 +25,9 @@ int RoundToEven(double Value) {
 
 }  // namespace
 
+// Writes the input image as a PNG at each scale. Returns 1 on a usage or file error.
+// Argc: the number of command line arguments.
+// pArgv: --input, --out-dir and --scales, each with a value.
 int Run(int Argc, char **pArgv) {
   std::string InputPath;
   std::string OutDir;
@@ -91,6 +95,9 @@ int Run(int Argc, char **pArgv) {
   return 0;
 }
 
+// Calls Run() and reports any exception; returns 1 in that case, otherwise what Run() returns.
+// Argc: the number of command line arguments.
+// pArgv: the command line.
 int main(int Argc, char **pArgv) {
   try {
     return Run(Argc, pArgv);

@@ -21,13 +21,19 @@ struct LevelSpec {
 // found at a coarse level is not proposed again by a finer one, which only looks for smaller tags.
 class MultiLevelDetector {
  public:
+  // Builds a detector and a decoder for each level, ordered coarsest first.
+  // Ctx: the Vulkan context.
+  // Base: the configuration each level starts from; the level sets decimation, block averaging and tag sides.
+  // Levels: the levels, in any order.
+  // pLane: the lane to submit on; null uses the context's default lane.
   MultiLevelDetector(vk::Context &Ctx, const DetectorConfig &Base, std::vector<LevelSpec> Levels,
                      vk::Lane *pLane = nullptr);
 
-  // Quads from every level, in full-resolution pixel coordinates, without duplicates.
+  // Returns the quads from every level in full-resolution pixel coordinates, without duplicates.
+  // pGrey: the full-resolution frame.
   std::vector<DetectedQuad> Detect(const uint8_t *pGrey);
 
-  // Time inside the GPU stages of the last Detect(), summed over the levels.
+  // Returns the milliseconds spent in the GPU stages of the last Detect(), summed over the levels.
   double GetLastGpuMs() const { return m_LastGpuMs; }
 
  private:

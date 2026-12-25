@@ -20,6 +20,8 @@
 
 namespace {
 
+// Returns a name reduced to letters and digits, with single hyphens between the runs.
+// Name: the text, here a device name.
 std::string Slug(const std::string &Name) {
   std::string Out;
   for (char c : Name) {
@@ -33,6 +35,8 @@ std::string Slug(const std::string &Name) {
   return Out;
 }
 
+// Returns the lines of a text without their line endings.
+// Text: LF or CRLF lines.
 std::vector<std::string> Lines(const std::string &Text) {
   std::vector<std::string> TraceLines;
   std::istringstream in(Text);
@@ -45,6 +49,11 @@ std::vector<std::string> Lines(const std::string &Text) {
 
 }  // namespace
 
+// Records the trace of the first frame and compares it with the golden file, or writes that file. Returns 0 on a match
+// or after writing, 1 on a difference or a missing golden, 2 on missing arguments and 77 without goldens for the
+// device. Throws std::runtime_error on a bad argument.
+// Argc: number of command-line arguments.
+// pArgv: the command-line arguments.
 int Run(int Argc, char **pArgv) {
   std::string ImagePath, GoldenRoot, Profile = "default";
   unsigned Decimation = 2;
@@ -125,6 +134,9 @@ int Run(int Argc, char **pArgv) {
   return 0;
 }
 
+// Runs the test and returns its exit code, or 1 on an exception.
+// Argc: number of command-line arguments.
+// pArgv: the command-line arguments.
 int main(int Argc, char **pArgv) {
   try {
     return Run(Argc, pArgv);

@@ -24,17 +24,26 @@ namespace dv = decode_vectors;
 
 namespace {
 
+// Returns the bit pattern of a double.
+// v: the value.
 uint64_t Bits(double v) {
   uint64_t b;
   std::memcpy(&b, &v, sizeof(b));
   return b;
 }
+
+// The same for a float.
+// v: the value.
 uint32_t Bits(float v) {
   uint32_t b;
   std::memcpy(&b, &v, sizeof(b));
   return b;
 }
 
+// Returns whether two arrays of doubles are bit-identical.
+// a: one array.
+// b: the other array.
+// n: number of values.
 bool SameDoubles(const double *a, const double *b, int n) {
   for (int i = 0; i < n; ++i) {
     if (Bits(a[i]) != Bits(b[i])) return false;
@@ -48,6 +57,9 @@ struct Counters {
 
 // An own decoder with the families of a recorded rig.
 struct Rig {
+  // Builds the rig's families and refreshes the decoder with them; unknown or unsupported families count as failures.
+  // Entries: the recorded families.
+  // Sharpening: the decode sharpening.
   Rig(const std::vector<dv::RigEntry> &Entries, double Sharpening) {
     OwnFamilies.reserve(Entries.size());
     for (const dv::RigEntry &e : Entries) {
@@ -71,6 +83,8 @@ struct Rig {
   Rig(const Rig &) = delete;
   Rig &operator=(const Rig &) = delete;
 
+  // Returns the position of a family in the rig, or -1.
+  // f: a pointer into pOwnPointers.
   int Index(const vkat::Family *f) const {
     for (size_t i = 0; i < pOwnPointers.size(); ++i) {
       if (pOwnPointers[i] == f) return static_cast<int>(i);
@@ -83,7 +97,11 @@ struct Rig {
   own::Decoder OwnDecoder;
 };
 
-// Decodes the recorded quad with the own decoder and compares everything with the recording.
+// Decodes a recorded quad with the own decoder and compares everything with the recording.
+// TestRig: the decoder and families of the case.
+// c: the recorded case.
+// Oim: the image of the case.
+// pCounters: the counts to add to.
 void CompareCase(const Rig &TestRig, const dv::Case &c, const vkat::Image &Oim, Counters *pCounters) {
   ++pCounters->Quads;
   const dv::Expect &e = c.Expected;
@@ -144,7 +162,12 @@ void CompareCase(const Rig &TestRig, const dv::Case &c, const vkat::Image &Oim, 
   }
 }
 
-// Runs every case of a category (and of one family if named); `Sharpening` is what the own decoder uses.
+// Runs and checks every case of a category.
+// f: the recorded results.
+// CaseCategory: dv::kRandom or dv::kCorpus.
+// Corpus: the directory of the recorded image files.
+// pOnlyFamily: the only family to run, by name; null runs all.
+// Sharpening: the decode sharpening of the own decoder.
 void RunCases(const dv::File &f, uint8_t CaseCategory, const std::string &Corpus, const char *pOnlyFamily, double Sharpening) {
   Counters Total;
   std::map<std::string, Counters> PerFamily;
@@ -190,6 +213,9 @@ void RunCases(const dv::File &f, uint8_t CaseCategory, const std::string &Corpus
 
 // ---------------------------------------------------------------- reconcile
 
+// Returns the detection of a recorded reconcile input.
+// f: its family.
+// d: the recorded values.
 vkat::Detection MakeOwnDetection(const vkat::Family *f, const dv::ReconcileDet &d) {
   vkat::Detection Decoded;
   Decoded.pFamily = f;
@@ -200,6 +226,10 @@ vkat::Detection MakeOwnDetection(const vkat::Family *f, const dv::ReconcileDet &
   return Decoded;
 }
 
+// Returns whether a detection has the corners and id of a recorded one.
+// y: the detection.
+// x: the recorded one.
+// Full: also compare the Hamming distance and the margin.
 bool SameAs(const vkat::Detection &y, const dv::ReconcileDet &x, bool Full) {
   double p[4][2];
   for (int k = 0; k < 4; ++k) p[k][0] = x.p[k][0], p[k][1] = x.p[k][1];
@@ -207,6 +237,8 @@ bool SameAs(const vkat::Detection &y, const dv::ReconcileDet &x, bool Full) {
   return !Full || (x.Hamming == y.Hamming && Bits(x.Margin) == Bits(y.DecisionMargin));
 }
 
+// Checks that reconciling and sorting by id give the recorded survivors and order.
+// f: the recorded results.
 void TestReconcile(const dv::File &f) {
   Rig TestRig({{"tag36h11", false, 2}, {"tag25h9", false, 2}}, 0.25);
   long Sets = 0, Removed = 0, Mismatches = 0;
@@ -249,7 +281,9 @@ void TestReconcile(const dv::File &f) {
 
 // ---------------------------------------------------------------- family tables
 
-// Every built-in family equals the table upstream builds for the same name (fields and a hash of the tables).
+// Checks that every built-in family equals the table upstream builds for the same name (fields and a hash of the
+// tables).
+// f: the recorded results.
 void TestFamilies(const dv::File &f) {
   long Checked = 0;
   CHECK(f.Families.size() == vkat::Family::All().size());
@@ -271,11 +305,14 @@ void TestFamilies(const dv::File &f) {
 
 // ---------------------------------------------------------------- speed of the decode attempts
 
+// Returns the time of the steady clock in seconds.
 double Seconds() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-// Replays the recorded corpus attempts of tag36h11 through the own decode.
+// Replays the recorded corpus attempts of tag36h11 through the own decode and prints the rate.
+// f: the recorded results.
+// Corpus: the directory of the recorded image files.
 void Bench(const dv::File &f, const std::string &Corpus) {
   struct Frame {
     std::vector<uint8_t> PixelData;
@@ -317,6 +354,9 @@ void Bench(const dv::File &f, const std::string &Corpus) {
 
 }  // namespace
 
+// Runs the named comparison. Returns 0 on success, 1 on a failure or unreadable vectors and 2 on bad arguments.
+// Argc: number of command-line arguments.
+// pArgv: the program name, the group, the vector file, optionally the corpus directory and one family.
 int main(int Argc, char **pArgv) {
   const std::string Which = Argc > 1 ? pArgv[1] : "all";
   if (Argc < 3) {

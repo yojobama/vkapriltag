@@ -23,7 +23,8 @@ namespace vkat {
 
 namespace {
 
-// Indices of the cores with the highest cpu_capacity when capacities differ; empty otherwise.
+// Returns the indices of the cores with the highest cpu_capacity when capacities differ; empty otherwise, and on
+// systems other than Linux.
 std::vector<int> BigCpus() {
   std::vector<int> Big;
 #if defined(__linux__)
@@ -49,7 +50,8 @@ std::vector<int> BigCpus() {
   return Big;
 }
 
-// Restricts the calling thread to `Cpus` (Linux only).
+// Restricts the calling thread to some CPU cores. Does nothing on systems other than Linux.
+// Cpus: the core numbers; an empty list leaves the thread where it is.
 void PinThread(const std::vector<int> &Cpus) {
 #if defined(__linux__)
   if (Cpus.empty()) return;
@@ -66,7 +68,11 @@ void PinThread(const std::vector<int> &Cpus) {
 thread_local const WorkerPool *g_pRunningPool = nullptr;
 
 struct RunningScope {
+  // Marks the calling thread as running a task of a pool.
+  // pPool: the pool.
   explicit RunningScope(const WorkerPool *pPool) : pPrevious(std::exchange(g_pRunningPool, pPool)) {}
+
+  // Restores the pool that was marked before.
   ~RunningScope() { g_pRunningPool = pPrevious; }
   const WorkerPool *pPrevious;
 };

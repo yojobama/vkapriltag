@@ -7,10 +7,11 @@
 
 namespace vkat {
 
-// Refits a decoded tag's homography to the whole tag: every cell edge of the known code, blurred by a
-// fitted Gaussian per axis, with fitted black, white and outside levels and sensor clipping. Updates
-// det->H, det->c and det->p and returns true; returns false, leaving det as it was, if the tag is
-// unsupported or the fit is rejected. `pImage` is the full-resolution image.
+// Refits a decoded tag's homography to the whole tag: every cell edge of the known code, blurred by a fitted Gaussian
+// per axis, with fitted black, white and outside levels and sensor clipping. Updates H, c and p of the detection and
+// returns true; returns false, leaving it as it was, if the tag is unsupported or the fit is rejected.
+// pImage: the full-resolution image.
+// pDetection: the detection to refit.
 bool PolishDetection(const Image *pImage, Detection *pDetection);
 
 // A tag set up for the fit on the GPU (gpu/GpuPolisher.h).
@@ -27,7 +28,7 @@ struct PolishTask {
     uint32_t Pixels = 0, Stride = 0, Points = 0, Capacity = 0;
     uint32_t Cls[21] = {};
     uint32_t Pad1 = 0;
-  } GpuTimes;
+  } GpuTask;
   double cx = 0, cy = 0, Scale = 0, CellPx = 0;
   double StartCorners[4][2] = {};
 };
@@ -42,11 +43,21 @@ struct PolishFit {
 };
 static_assert(sizeof(PolishFit) == 80);
 
-// The part of PolishDetection before the fit; false if the tag must take PolishDetection instead.
+// Does the part of PolishDetection before the fit. Returns false if the tag must take PolishDetection instead.
+// pImage: the full-resolution image.
+// pDetection: the detection; not changed.
+// pTask: receives the set-up for the GPU fit.
 bool PreparePolish(const Image *pImage, const Detection *pDetection, PolishTask *pTask);
 
-// The part after it. kUnsuited: the tag needs PolishDetection after all; kRejected: det keeps its corners.
+// How FinishPolish ended. kUnsuited: the tag needs PolishDetection after all; kRejected: the detection keeps its
+// corners.
 enum class PolishOutcome { kPolished, kRejected, kUnsuited };
+
+// Does the part of PolishDetection after the fit. Returns kUnsuited if the tag needs PolishDetection after all and
+// kRejected if it keeps its corners; the detection is changed only on kPolished.
+// Task: the set-up from PreparePolish.
+// FittedTask: what the shader returned.
+// pDetection: the detection to update.
 PolishOutcome FinishPolish(const PolishTask &Task, const PolishFit &FittedTask, Detection *pDetection);
 
 }  // namespace vkat

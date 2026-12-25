@@ -23,9 +23,27 @@ extern "C" {
 #include "common/g2d.h"
 #include "common/matd.h"
 // Exposed by tools/upstream/patches/apriltag-expose-decode-steps.patch and apriltag-expose-code-probe.patch.
+
+// Decodes a quad with each family of matching border polarity and appends what it finds.
+// td: the detector with the families.
+// pQuadOriginal: the quad; its homographies are allocated here.
+// pImage: the greyscale image.
+// pImageSamples: a debug image of the sample points; may be null.
+// pDetections: receives apriltag_detection_t pointers.
 void quad_decode_index(apriltag_detector_t *td, struct quad *pQuadOriginal, image_u8_t *pImage, image_u8_t *pImageSamples,
                        zarray_t *pDetections);
+
+// Removes, from detections of the same family and id that overlap, all but the preferred one, and destroys the rest.
+// pDetections: apriltag_detection_t pointers, changed in place.
+// pPoly0: a four-cornered polygon used as scratch space.
+// pPoly1: a second one.
 void reconcile_detections(zarray_t *pDetections, zarray_t *pPoly0, zarray_t *pPoly1);
+
+// Samples a quad's bits with the first family of matching polarity. Returns the decision margin, negative if rejected.
+// td: the detector with the families.
+// pQuadOriginal: the quad; its homographies are allocated here.
+// pImage: the greyscale image.
+// pRcode: receives the code word read.
 float quad_sample_code(apriltag_detector_t *td, struct quad *pQuadOriginal, image_u8_t *pImage, uint64_t *pRcode);
 }
 
@@ -37,7 +55,9 @@ namespace {
 const char *const kFamilies[] = {"tag36h11",         "tag25h9",          "tag16h5",         "tagCircle21h7",
                                  "tagCircle49h12",   "tagStandard41h12", "tagStandard52h13", "tagCustom48h12"};
 
-// The most wrong bits the table is built for: large tables stay at what fits in memory.
+// Returns the most wrong bits to build the table for: large tables stay at what fits in memory.
+// f: the family.
+// Wanted: the number asked for.
 int MaxBitsFor(const apriltag_family_t *f, int Wanted) {
   if (f->nbits >= 41) return std::min(Wanted, 1);
   if (f->nbits >= 25) return std::min(Wanted, 2);
@@ -46,6 +66,8 @@ int MaxBitsFor(const apriltag_family_t *f, int Wanted) {
 
 // An upstream detector with the given families, each with its own polarity and corrected-bit limit.
 struct Rig {
+  // Creates the detector and adds a family for each entry.
+  // pEntries: the families; each entry's Bits is lowered to what MaxBitsFor() allows.
   explicit Rig(std::vector<dv::RigEntry> *pEntries) : td(apriltag_detector_create()) {
     for (dv::RigEntry &e : *pEntries) {
       apriltag_family_t *f = upstream::CreateFamily(e.Family.c_str());
@@ -56,6 +78,8 @@ struct Rig {
     }
     td->decode_sharpening = 0.25;
   }
+
+  // Destroys the detector and its families.
   ~Rig() {
     apriltag_detector_destroy(td);
     for (auto &f : Families) upstream::DestroyFamily(f.first, f.second.c_str());
@@ -63,6 +87,8 @@ struct Rig {
   Rig(const Rig &) = delete;
   Rig &operator=(const Rig &) = delete;
 
+  // Returns a family's position in the rig, or -1 if it is not one of the rig's.
+  // f: the family.
   int Index(const apriltag_family_t *f) const {
     for (size_t i = 0; i < Families.size(); ++i) {
       if (Families[i].first == f) return static_cast<int>(i);
@@ -74,7 +100,11 @@ struct Rig {
   std::vector<std::pair<apriltag_family_t *, std::string>> Families;
 };
 
-// The decode and the raw sample of one quad, as upstream gives them.
+// Returns the decode and the raw sample of one quad, as upstream gives them.
+// TestRig: the detector to use.
+// pImage: the greyscale image.
+// p: the quad's four corners in pixels.
+// Reversed: whether the quad's border is reversed.
 dv::Expect Record(Rig &TestRig, image_u8_t *pImage, const float p[4][2], bool Reversed) {
   dv::Expect e;
   struct quad up = {};
@@ -118,26 +148,42 @@ constexpr int kSize = 256;
 
 struct Scene {
   std::vector<uint8_t> Pix;
+
+  // Creates a mid-grey scene of kSize x kSize pixels.
   Scene() : Pix(size_t(kSize) * kSize, 128) {}
 };
 
+// Inverts a row-major 3x3 matrix. Returns false, leaving the output unchanged, if it is nearly singular.
+// h: nine values.
+// pInv: receives the nine values of the inverse.
 bool Invert3(const double *h, double *pInv) {
   const double a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7], i = h[8];
-  const double FrameDetection = a * (e * i - f * hh) - b * (d * i - f * g) + c * (d * hh - e * g);
-  if (std::fabs(FrameDetection) < 1e-18) return false;
-  pInv[0] = (e * i - f * hh) / FrameDetection;
-  pInv[1] = (c * hh - b * i) / FrameDetection;
-  pInv[2] = (b * f - c * e) / FrameDetection;
-  pInv[3] = (f * g - d * i) / FrameDetection;
-  pInv[4] = (a * i - c * g) / FrameDetection;
-  pInv[5] = (c * d - a * f) / FrameDetection;
-  pInv[6] = (d * hh - e * g) / FrameDetection;
-  pInv[7] = (b * g - a * hh) / FrameDetection;
-  pInv[8] = (a * e - b * d) / FrameDetection;
+  const double Determinant = a * (e * i - f * hh) - b * (d * i - f * g) + c * (d * hh - e * g);
+  if (std::fabs(Determinant) < 1e-18) return false;
+  pInv[0] = (e * i - f * hh) / Determinant;
+  pInv[1] = (c * hh - b * i) / Determinant;
+  pInv[2] = (b * f - c * e) / Determinant;
+  pInv[3] = (f * g - d * i) / Determinant;
+  pInv[4] = (a * i - c * g) / Determinant;
+  pInv[5] = (c * d - a * f) / Determinant;
+  pInv[6] = (d * hh - e * g) / Determinant;
+  pInv[7] = (b * g - a * hh) / Determinant;
+  pInv[8] = (a * e - b * d) / Determinant;
   return true;
 }
 
-// Draws the tag whose border square maps through h (tag coordinates [-1, 1] to pixels) onto the scene.
+// Draws a tag and its white surround over the whole scene, supersampled, then applies blur, shading and noise. Leaves
+// the scene unchanged if h cannot be inverted.
+// pScene: the scene to overwrite.
+// f: the tag family.
+// Id: the tag's id.
+// h: the homography from tag coordinates (border square [-1, 1]) to pixels.
+// Black: the grey level of black cells.
+// White: the grey level of white cells and the surround.
+// Shade: the relative brightness change from the left to the right edge.
+// Sigma: the Gaussian blur's sigma in pixels; 0 for none.
+// Noise: the noise's standard deviation in grey levels; 0 for none.
+// Rng: the random generator for the noise.
 void DrawTag(Scene *pScene, apriltag_family_t *f, int Id, const double *h, double Black, double White, double Shade,
              double Sigma, double Noise, std::mt19937_64 &Rng) {
   image_u8_t *pTag = apriltag_to_image(f, static_cast<uint32_t>(Id));
@@ -198,6 +244,9 @@ void DrawTag(Scene *pScene, apriltag_family_t *f, int Id, const double *h, doubl
   }
 }
 
+// Computes the pixel positions of the border square's corners.
+// h: the homography from tag coordinates to pixels.
+// p: receives the corners for (-1,-1), (1,-1), (1,1) and (-1,1).
 void BorderCorners(const own::Homography &h, float p[4][2]) {
   const double c[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
   for (int k = 0; k < 4; ++k) {
@@ -208,7 +257,11 @@ void BorderCorners(const own::Homography &h, float p[4][2]) {
   }
 }
 
-// A random pose: a square of the given side, turned, with its corners moved by up to `Jitter` of the side.
+// Makes a random pose: a turned square at a random place in the scene, with each corner moved at random.
+// Rng: the random generator.
+// Side: the square's side in pixels.
+// Jitter: the largest corner movement along each axis, as a fraction of Side.
+// p: receives the four corners in pixels.
 void RandomCorners(std::mt19937_64 &Rng, double Side, double Jitter, float p[4][2]) {
   std::uniform_real_distribution<double> u(0, 1);
   const double cx = u(Rng) * kSize, cy = u(Rng) * kSize, a = u(Rng) * 6.283185307179586;
@@ -225,10 +278,17 @@ void RandomCorners(std::mt19937_64 &Rng, double Side, double Jitter, float p[4][
 struct Builder {
   dv::File VectorFile;
 
+  // Appends an image to the vector file and returns its index.
+  // Im: the image.
   uint32_t AddImage(dv::Image Im) {
     VectorFile.Images.push_back(std::move(Im));
     return static_cast<uint32_t>(VectorFile.Images.size() - 1);
   }
+
+  // Returns a description of an image of one grey level; does not add it to the file.
+  // w: the width in pixels.
+  // h: the height in pixels.
+  // v: the grey level.
   dv::Image Fill(int w, int h, uint8_t v) {
     dv::Image Im;
     Im.Kind = dv::ImageKind::kFill;
@@ -237,7 +297,9 @@ struct Builder {
   }
 };
 
-// Stores the scene as a crop around `Box` (x0, y0, x1, y1), dilated; the rest of the frame is zeros.
+// Returns the scene stored as a crop around a box, dilated; the rest of the frame is zeros.
+// SourceScene: the scene.
+// Box: x0, y0, x1, y1 in pixels.
 dv::Image CropImage(const Scene &SourceScene, const float Box[4]) {
   const float ex = Box[2] - Box[0], ey = Box[3] - Box[1];
   const float Pad = 0.12f * std::max(ex, ey) + 5;
@@ -253,7 +315,19 @@ dv::Image CropImage(const Scene &SourceScene, const float Box[4]) {
   return Im;
 }
 
-// Runs the quad on the stored image with the upstream rig and appends the case.
+// Runs a quad on the stored image with the upstream rig and appends the case.
+// b: the vector file being built.
+// TestRig: the detector to use.
+// RigIndex: the rig's index in the file.
+// ImageIndex: the image's index in the file.
+// p: the quad's four corners in pixels.
+// Reversed: whether the quad's border is reversed.
+// Kind: how the quad was made: 0 exact, 1 perturbed, 2 rolled, 3 other polarity, 4 random corners, 5 noise image,
+// 6 degenerate, 7 recorded.
+// CaseCategory: dv::kRandom or dv::kCorpus.
+// PixelData: the image's pixels, w * h bytes.
+// w: the width in pixels.
+// h: the height in pixels.
 void AddCase(Builder &b, Rig &TestRig, uint16_t RigIndex, uint32_t ImageIndex, const float p[4][2], bool Reversed,
              uint8_t Kind, uint8_t CaseCategory, std::vector<uint8_t> &PixelData, int w, int h) {
   dv::Case c;
@@ -268,6 +342,9 @@ void AddCase(Builder &b, Rig &TestRig, uint16_t RigIndex, uint32_t ImageIndex, c
   b.VectorFile.Cases.push_back(std::move(c));
 }
 
+// Adds the rigs for every family and variant, with cases on random scenes and on degenerate quads. The seed is fixed.
+// b: the vector file being built.
+// ScenesPerRig: the number of random scenes for each rig.
 void GenerateRandom(Builder &b, int ScenesPerRig) {
   std::mt19937_64 Rng(12345);
   std::uniform_real_distribution<double> u(0, 1);
@@ -377,6 +454,8 @@ void GenerateRandom(Builder &b, int ScenesPerRig) {
 
 // ---------------------------------------------------------------- recorded corpus attempts
 
+// Returns a file's non-empty lines without line endings; none if it cannot be opened.
+// Path: the file.
 std::vector<std::string> ReadLines(const std::string &Path) {
   std::vector<std::string> Lines;
   std::ifstream in(Path);
@@ -388,6 +467,10 @@ std::vector<std::string> ReadLines(const std::string &Path) {
   return Lines;
 }
 
+// Adds the recorded quads on the corpus images as cases. Ends the program if an image cannot be loaded.
+// b: the vector file being built.
+// Corpus: the corpus directory; each scenario has a list.txt of its images.
+// QuadsFile: lines "S scenario family", "D" for the next image and "Q reversed x0 y0 ... x3 y3" for a quad.
 void GenerateCorpus(Builder &b, const std::string &Corpus, const std::string &QuadsFile) {
   std::vector<std::string> Lines = ReadLines(QuadsFile);
   std::vector<std::string> Images;
@@ -433,6 +516,9 @@ void GenerateCorpus(Builder &b, const std::string &Corpus, const std::string &Qu
 
 // ---------------------------------------------------------------- reconcile
 
+// Adds random sets of detections with what upstream's reconciliation keeps and their order after sorting by id.
+// b: the vector file being built.
+// Count: the number of sets.
 void GenerateReconcile(Builder &b, int Count) {
   std::vector<dv::RigEntry> Entries = {{"tag36h11", false, 2}, {"tag25h9", false, 2}};
   Rig TestRig(&Entries);
@@ -511,6 +597,8 @@ void GenerateReconcile(Builder &b, int Count) {
   zarray_destroy(pPoly1);
 }
 
+// Adds each family's sizes, polarity and a hash of its codes and bit positions.
+// b: the vector file being built.
 void RecordFamilies(Builder &b) {
   for (const char *pName : kFamilies) {
     apriltag_family_t *up = upstream::CreateFamily(pName);
@@ -527,6 +615,9 @@ void RecordFamilies(Builder &b) {
 
 }  // namespace
 
+// Generates the test vectors and writes them. Returns 2 on a usage error.
+// Argc: the number of command line arguments.
+// pArgv: the arguments given at the top of the file.
 int main(int Argc, char **pArgv) {
   if (Argc < 4) {
     std::printf("usage: gen_decode_vectors <corpus-dir> <quads-file> <out.bin> [scenes-per-rig [reconcile-sets]]\n");

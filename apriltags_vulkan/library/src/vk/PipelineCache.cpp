@@ -26,6 +26,10 @@ namespace {
 
 namespace fs = std::filesystem;
 
+// Returns the 64-bit FNV-1a hash of some bytes.
+// pData: the bytes.
+// Size: number of bytes.
+// Seed: the starting value; a previous result continues that hash.
 uint64_t Fnv1a(const void *pData, size_t Size, uint64_t Seed = 14695981039346656037ull) {
   const uint8_t *p = static_cast<const uint8_t *>(pData);
   uint64_t h = Seed;
@@ -36,6 +40,8 @@ uint64_t Fnv1a(const void *pData, size_t Size, uint64_t Seed = 14695981039346656
   return h;
 }
 
+// Returns a value as 8 hex digits.
+// v: the value.
 std::string HexU32(uint32_t v) {
   std::ostringstream os;
   os.width(8);
@@ -44,6 +50,9 @@ std::string HexU32(uint32_t v) {
   return os.str();
 }
 
+// Returns bytes as hex, two digits each.
+// pData: the bytes.
+// Size: number of bytes.
 std::string HexBytes(const uint8_t *pData, size_t Size) {
   std::ostringstream os;
   os << std::hex;
@@ -55,7 +64,8 @@ std::string HexBytes(const uint8_t *pData, size_t Size) {
   return os.str();
 }
 
-// Hashes the .spv files under `ShaderDir` so a shader rebuild lands on a different cache file.
+// Returns a hash of the .spv files in a directory, so that a shader rebuild lands on a different cache file.
+// ShaderDir: the directory.
 uint64_t HashShaderDir(const std::string &ShaderDir) {
   std::vector<fs::path> Files;
   std::error_code ec;
@@ -76,7 +86,7 @@ uint64_t HashShaderDir(const std::string &ShaderDir) {
   return h;
 }
 
-// Cache directory: APRILTAG_VK_CACHE_DIR, then platform conventions; empty disables caching.
+// Returns the cache directory: APRILTAG_VK_CACHE_DIR, then platform conventions; empty disables caching.
 std::string CacheDirectory() {
   const Options Env = Options::Current();
   if (const auto OverrideDir = Env.String("APRILTAG_VK_CACHE_DIR")) {
@@ -104,6 +114,11 @@ constexpr size_t kMaxCacheFileBytes = 16u * 1024 * 1024;
 // The driver's VkPipelineCacheHeaderVersionOne is validated separately.
 constexpr size_t kOurHeaderBytes = sizeof(uint64_t);
 
+// Returns the driver's data from a cache file, or nothing if the file is missing, too large, corrupt or for another
+// device.
+// FilePath: the cache file.
+// PhysicalDevice: the device the data must match.
+// Verbose: prints why a file was rejected to stderr.
 std::vector<uint8_t> LoadValidated(const std::string &FilePath, VkPhysicalDevice PhysicalDevice,
                                    bool Verbose) {
   std::ifstream File(FilePath, std::ios::binary | std::ios::ate);

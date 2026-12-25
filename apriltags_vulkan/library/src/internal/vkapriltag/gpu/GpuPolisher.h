@@ -22,28 +22,49 @@ class WorkerPool;
 // still decodes other candidates.
 class GpuPolisher {
  public:
-  // Null unless config.gpu_polish is set and the device allows it.
+  // Returns a polisher, or null unless Config.GpuPolish is set and the device allows it.
+  // Ctx: the Vulkan context, which must outlive the polisher.
+  // QueueLane: the polisher submits on a sibling lane of it.
+  // Config: only GpuPolish is read.
   static std::shared_ptr<GpuPolisher> Create(const vk::Context &Ctx, const vk::Lane &QueueLane, const DetectorConfig &Config);
+
+  // Waits for the submitted batches.
   ~GpuPolisher();
   GpuPolisher(const GpuPolisher &) = delete;
   GpuPolisher &operator=(const GpuPolisher &) = delete;
 
-  // Starts a frame; false if it should be polished on the CPU, because the last one had few tags.
+  // Starts a frame. Returns false if it should be polished on the CPU, because the last one had few tags.
   bool Begin();
 
-  // Takes a decoded tag, which must stay where it is until End(); false leaves it to the caller. Any thread may call it.
+  // Takes a decoded tag for the GPU and may submit a batch. Returns false if the tag is left to the caller. Any thread
+  // may call it.
+  // pImage: the full-resolution frame.
+  // pDetection: the tag, which must stay where it is until End().
   bool Add(const Image *pImage, Detection *pDetection);
 
-  // Counts a frame's tags, for the next Begin().
+  // Records how many tags a frame had, for the next Begin().
+  // Tags: the number of tags.
   void SetTags(size_t Tags) { m_LastTags = Tags; }
 
   // Submits what is left and writes all results to the detections. Call it once no thread calls Add() any more.
+  // pImage: the full-resolution frame given to Add().
+  // pPool: the pool that finishes the fits; must not be null.
   void End(const Image *pImage, WorkerPool *pPool);
 
  private:
+  // Allocates the buffers and builds the pipeline; Create() checks that they are usable.
+  // Ctx: the Vulkan context.
+  // QueueLane: the lane to create a sibling of.
   GpuPolisher(const vk::Context &Ctx, const vk::Lane &QueueLane);
-  // Sets up a tag and copies its pixels; false if it does not suit the shader or the buffers are full.
+
+  // Sets up a tag and copies its pixels. Returns false if it does not suit the shader or the buffers are full.
+  // pImage: the full-resolution frame.
+  // pDetection: the tag.
+  // pSlot: receives the tag's slot; meaningful only when true is returned.
   bool Fill(const Image *pImage, Detection *pDetection, uint32_t *pSlot);
+
+  // Submits one batch of the ready tags.
+  // EndIndex: the position in m_Order after the batch's last tag; the batch starts at m_Sent.
   void Submit(uint32_t EndIndex);
 
   static constexpr uint32_t kMaxTags = 512;

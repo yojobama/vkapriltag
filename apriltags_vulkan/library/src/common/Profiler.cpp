@@ -30,7 +30,7 @@ struct Event {
   int64_t Arg;
 };
 
-// Written by one thread (or, for virtual tracks, under Registry::mutex), read only when the
+// Written by one thread (or, for virtual tracks, under Registry::Mutex), read only when the
 // instrumented work is quiescent.
 struct Buffer {
   uint32_t Tid = 0;
@@ -38,6 +38,8 @@ struct Buffer {
   std::vector<Event> Events;
   uint64_t Dropped = 0;
 
+  // Appends an event, or counts it as dropped when the buffer is at its cap.
+  // e: the event.
   void Push(const Event &e) {
     if (Events.size() >= kMaxEventsPerThread) {
       ++Dropped;
@@ -57,11 +59,14 @@ struct Registry {
   std::string TracePathFromEnv;
 };
 
+// Returns the process-wide registry, which is never destroyed.
 Registry &Reg() {
   static Registry *r = new Registry;
   return *r;
 }
 
+// Creates a buffer with a new track id, adds it to the registry and returns it.
+// Name: the track name; empty gives "thread <id>".
 Buffer *NewBuffer(const std::string &Name) {
   Registry &r = Reg();
   std::lock_guard<std::mutex> Lock(r.Mutex);
@@ -73,12 +78,14 @@ Buffer *NewBuffer(const std::string &Name) {
   return pRaw;
 }
 
+// Returns the calling thread's buffer, creating it on first use.
 Buffer *ThreadBuffer() {
   thread_local Buffer *g_pBuffer = nullptr;
   if (g_pBuffer == nullptr) g_pBuffer = NewBuffer("");
   return g_pBuffer;
 }
 
+// Returns the trace origin in ns, fixed at the first call.
 Ns Epoch() {
   static const Ns s_Epoch = std::chrono::duration_cast<std::chrono::nanoseconds>(
                               std::chrono::steady_clock::now().time_since_epoch())
@@ -86,6 +93,8 @@ Ns Epoch() {
   return s_Epoch;
 }
 
+// Returns the text ready for a JSON string: quotes and backslashes escaped, control characters replaced by spaces.
+// s: the text.
 std::string JsonEscape(const std::string &s) {
   std::string Out;
   for (char c : s) {
@@ -223,9 +232,9 @@ std::string Summary() {
   std::snprintf(Line, sizeof Line, "%-28s %8s %12s %10s %10s %10s %10s\n", "span", "count",
                 "total ms", "mean us", "p50 us", "p99 us", "max us");
   os << Line;
-  for (const Row &Row : Rows) {
+  for (const Row &OneRow : Rows) {
     std::snprintf(Line, sizeof Line, "%-28s %8zu %12.3f %10.2f %10.2f %10.2f %10.2f\n",
-                  Row.Name.c_str(), Row.n, Row.Total / 1.0e3, Row.Mean, Row.p50, Row.p99, Row.Max);
+                  OneRow.Name.c_str(), OneRow.n, OneRow.Total / 1.0e3, OneRow.Mean, OneRow.p50, OneRow.p99, OneRow.Max);
     os << Line;
   }
   uint64_t Dropped = 0;

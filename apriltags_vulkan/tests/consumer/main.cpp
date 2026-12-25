@@ -10,6 +10,10 @@
 
 #include "vkapriltag/Detector.h"
 
+// Detects the tags of an image file and prints them. Returns 0, 1 on a library error or 2 on bad arguments or an
+// unreadable image.
+// Argc: number of command-line arguments.
+// pArgv: the program name, the image path and optionally the family name.
 int main(int Argc, char **pArgv) {
   if (Argc < 2) {
     std::printf("usage: consumer <image> [family]\n");

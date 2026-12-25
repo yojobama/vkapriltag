@@ -20,14 +20,14 @@ struct ContextOptions {
   // Env override: APRILTAG_VK_ALLOW_CPU=1
   bool AllowCpuDevice = false;
 
-  // Force DeviceCaps::Has8bitStorage / HasInt64Atomics / has_subgroup_* to false.
+  // Force DeviceCaps::Has8bitStorage / HasInt64Atomics / HasSubgroup* to false.
   // Setting override: force_no_8bit=1
   bool ForceNo8bitStorage = false;
   // Setting override: force_no_int64_atomic=1
   bool ForceNoInt64Atomics = false;
-  // Setting override: ForceNoSubgroup=1
+  // Setting override: force_no_subgroup=1
   bool ForceNoSubgroup = false;
-  // Setting override: ForceNoConditionalRendering=1
+  // Setting override: force_no_conditional_rendering=1
   bool ForceNoConditionalRendering = false;
 
   // -1 selects by score (discrete > integrated > virtual > cpu); otherwise an index into
@@ -108,7 +108,7 @@ struct DeviceCaps {
   VkDeviceSize MinHostPointerAlignment = 0;
   // VK_EXT_external_memory_dma_buf + VK_KHR_external_memory_fd: dma-buf file descriptors can back a
   // buffer.
-  bool HasExternalMemoryDmaBuffer = false;
+  bool HasExternalMemoryDmaBuf = false;
   // VK_KHR_shader_integer_dot_product + shaderIntegerDotProduct, enabled when present.
   bool HasIntegerDotProduct = false;
   // Subgroup capabilities (VkPhysicalDeviceSubgroupProperties); the subgroup shader variants are
@@ -138,6 +138,7 @@ struct DeviceCaps {
   uint32_t Wg2dY = 8;
   uint32_t ScanWg = 128;  // power of two; == scan_block.comp's local_size_x
 
+  // Returns true for a software (CPU) Vulkan device.
   bool IsCpuDevice() const { return Type == VK_PHYSICAL_DEVICE_TYPE_CPU; }
 };
 
@@ -148,96 +149,175 @@ class CompletionFlag;
 // Vulkan 1.1.
 class Context {
 public:
+  // Creates the instance, device and default lane on the best usable device. Throws DeviceError if there is none or
+  // Vulkan fails.
+  // Options: the tunables; environment variables and overrides take precedence.
   explicit Context(const ContextOptions &Options = ContextOptions{});
+
+  // As above, on a device chosen by name; an explicit device index takes precedence over the name.
+  // DeviceName: the exact device name Vulkan reports.
+  // Options: the tunables; environment variables and overrides take precedence.
   explicit Context(const std::string& DeviceName, const ContextOptions& Options = ContextOptions{});
+
+  // Saves the pipeline cache and destroys the default lane, device and instance.
   ~Context();
 
   Context(const Context &) = delete;
   Context &operator=(const Context &) = delete;
 
+  // Returns the Vulkan instance.
   VkInstance GetInstance() const { return m_Instance; }
+
+  // Returns the selected physical device.
   VkPhysicalDevice GetPhysicalDevice() const { return m_PhysicalDevice; }
+
+  // Returns the logical device.
   VkDevice GetDevice() const { return m_Device; }
+
+  // Returns the queue in slot 0 of the queue table.
   VkQueue GetQueue() const { return m_Queue; }
+
+  // Returns the primary compute queue family.
   uint32_t GetQueueFamily() const { return m_QueueFamily; }
+
+  // Returns the device limits, features and launch geometry.
   const DeviceCaps &GetCaps() const { return m_Caps; }
 
-  // VK_NULL_HANDLE when pipeline caching is disabled.
+  // Returns the pipeline cache; VK_NULL_HANDLE when caching is disabled.
   VkPipelineCache GetPipelineCache() const { return m_PipelineCache.GetHandle(); }
 
-  // Writes the pipeline cache to disk now (skipped if unchanged).
+  // Writes the pipeline cache to disk now, unless it is unchanged.
   void FlushPipelineCache() const { m_PipelineCache.Save(); }
 
-  // Finds a memory type with all `Required` bits, preferring one with `Preferred` too; returns
+  // Returns the index of a memory type with all the required bits, preferring one with the preferred bits too;
   // UINT32_MAX if none.
+  // TypeBits: bit mask of the memory type indices allowed.
+  // Required: properties it must have.
+  // Preferred: further properties wanted; 0 for none.
   uint32_t FindMemoryType(uint32_t TypeBits, VkMemoryPropertyFlags Required,
                           VkMemoryPropertyFlags Preferred = 0) const;
 
-  // As above, but throws if none satisfies `Required`.
+  // As FindMemoryType, but throws std::runtime_error if none has the required bits.
+  // TypeBits: bit mask of the memory type indices allowed.
+  // Required: properties it must have.
+  // Preferred: further properties wanted; 0 for none.
   uint32_t FindMemoryTypeOrThrow(uint32_t TypeBits, VkMemoryPropertyFlags Required,
                                  VkMemoryPropertyFlags Preferred = 0) const;
 
-  // The property flags of a memory type index returned by FindMemoryType.
+  // Returns the property flags of a memory type.
+  // TypeIndex: a valid index, as returned by FindMemoryType.
   VkMemoryPropertyFlags MemoryTypeFlags(uint32_t TypeIndex) const {
     return m_MemProps.memoryTypes[TypeIndex].propertyFlags;
   }
 
-  // Memory type bits usable for importing `pMemory` (host pointer) or `fd` (dma-buf); throw on failure.
+  // Returns the memory type bits that can import a host pointer. Throws UnsupportedError if the device cannot import
+  // host memory, DeviceError if the query fails.
+  // pMemory: the memory to import.
   uint32_t HostPointerMemoryTypeBits(const void *pMemory) const;
+
+  // Returns the memory type bits that can import a dma-buf. Throws UnsupportedError if the device cannot import
+  // dma-bufs, DeviceError if the query fails.
+  // fd: the dma-buf descriptor.
   uint32_t DmaBufMemoryTypeBits(int fd) const;
 
-  // The queue table, interleaved across families (family A queue 0, family B queue 0, A 1, ...).
+  // Returns the number of compute queues; the table is interleaved across families (family A queue 0, family B queue 0,
+  // A 1, ...).
   size_t GetQueueCount() const { return m_Queues.size(); }
+
+  // Returns the queue family of a compute queue slot.
+  // Slot: index into the queue table, below GetQueueCount().
   uint32_t GetQueueSlotFamily(size_t Slot) const { return m_Queues[Slot].Family; }
 
-  // A submission lane on queue `Slot`. Must be destroyed before the Context.
+  // Returns a submission lane on a compute queue; it must be destroyed before the Context. Throws std::runtime_error if
+  // the slot is out of range.
+  // Slot: index into the queue table.
   std::unique_ptr<Lane> CreateLane(size_t Slot) const;
 
-  // A lane of its own on the queue `QueueLane` submits to (the queue's submit mutex is shared), or null
-  // when `QueueLane` is not on a compute queue of this context.
+  // Returns a lane of its own on the queue another lane submits to, sharing the queue's submit mutex, or null when that
+  // lane is not on a compute queue of this context.
+  // QueueLane: the lane whose queue to use.
   std::unique_ptr<Lane> CreateSiblingLane(const Lane &QueueLane) const;
 
-  // Queue slot for detector stream `Stream`: alternates across families when ExpectedStreams > 1
-  // and two compute families exist, otherwise slot 0.
+  // Returns the queue slot for a detector stream: streams alternate across families when ExpectedStreams > 1 and two
+  // compute families exist, otherwise all use slot 0.
+  // Stream: index of the stream.
   size_t StreamSlot(size_t Stream) const { return m_SpreadStreams ? Stream % m_Queues.size() : 0; }
 
-  // Lanes on the transfer-only family (see ContextOptions::UseTransferFamily); index wraps.
+  // Returns the number of queues on the transfer-only family (see ContextOptions::UseTransferFamily).
   size_t GetTransferQueueCount() const { return m_TransferQueues.size(); }
+
+  // Returns a lane on the transfer-only family; it must be destroyed before the Context. Throws std::runtime_error if
+  // there is no such queue.
+  // Index: queue index; wraps around.
   std::unique_ptr<Lane> CreateTransferLane(size_t Index) const;
 
-  // Every queue family the device was created with.
+  // Returns every queue family the device was created with.
   const std::vector<uint32_t> &GetQueueFamilies() const { return m_QueueFamilies; }
 
-  // The lane on queue 0, used by the forwarding functions below.
+  // Returns the lane on queue 0, used by BeginCommands() and SubmitAndWait().
   Lane &GetDefaultLane() const { return *m_pDefaultLane; }
 
-  // Forward to the default lane.
+  // Begins recording on the default lane and returns the command buffer.
   VkCommandBuffer BeginCommands() const;
+
+  // Submits on the default lane and waits for completion.
+  // Cmd: the command buffer BeginCommands() returned.
   void SubmitAndWait(VkCommandBuffer Cmd) const;
 
-  // Brackets commands that are skipped when the 32-bit value at `Offset` in `ConditionBuffer` is zero
-  // (nonzero with `Inverted`); only dispatches are predicated. The value's producer needs a
-  // BarrierKind::*AndPredicate barrier, and `ConditionBuffer` needs
-  // VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT. Requires caps().HasConditionalRendering.
+  // Starts a block of commands that is skipped when a 32-bit predicate is zero; only dispatches are predicated. The
+  // value's producer needs a BarrierKind::k*AndPredicate barrier. Requires GetCaps().HasConditionalRendering.
+  // Cmd: command buffer being recorded.
+  // ConditionBuffer: holds the value; needs VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT.
+  // Offset: byte offset of the value.
+  // Inverted: true skips the block when the value is nonzero instead.
   void CmdBeginConditionalRendering(VkCommandBuffer Cmd, VkBuffer ConditionBuffer, VkDeviceSize Offset,
                                     bool Inverted = false) const;
+
+  // Ends the predicated block.
+  // Cmd: command buffer being recorded.
   void CmdEndConditionalRendering(VkCommandBuffer Cmd) const;
 
-  // A summary of the selected device and derived launch geometry.
+  // Returns a summary of the selected device and derived launch geometry.
   std::string DescribeDevice() const;
 
+  // Returns a shorter summary of a device from its capabilities, without the optional extension features.
+  // Caps: the capabilities to describe.
   static std::string DescribeDevice(const DeviceCaps &Caps);
+
+  // Returns the capabilities of every device with a compute queue, using a temporary instance. Only the limits, core
+  // features, timestamps, memory topology and launch geometry are filled. Throws DeviceError if there is no device or
+  // the instance cannot be made.
   static std::vector<DeviceCaps> EnumerateDevices();
  private:
+  // Creates the Vulkan instance, with the validation layer if asked for and installed. Throws DeviceError on failure.
+  // ContextSettings: the tunables.
   void CreateInstance(const ContextOptions &ContextSettings);
-  // Both constructors: environment overrides, then the instance, device, caps and default lane.
+
+  // Does the work of both constructors: environment overrides, then the instance, device, capabilities, pipeline cache
+  // and default lane.
+  // Options: the tunables as passed to the constructor.
+  // pDeviceName: the device to use by name; null for none.
   void Init(const ContextOptions &Options, const std::string *pDeviceName);
-  // The destructor's work; also releases a partly built Context when Init throws.
+
+  // Does the destructor's work; also releases a partly built Context when Init throws.
   void Destroy();
-  // An explicit index, else the device named `pDeviceName` (if not null), else the best usable one.
+
+  // Picks the device at the explicit index, else the one named, else the best usable one. Throws if the one asked for
+  // is missing or unusable, or none is usable.
+  // ContextSettings: the tunables.
+  // pDeviceName: the device name wanted; null for none.
   void SelectPhysicalDevice(const ContextOptions &ContextSettings, const std::string *pDeviceName);
+
+  // Creates the logical device with the optional features it supports, fills the queue tables and loads the extension
+  // entry points.
+  // ContextSettings: the tunables.
   void CreateLogicalDevice(const ContextOptions &ContextSettings);
+
+  // Fills the capabilities and memory properties and derives the launch geometry from them.
+  // ContextSettings: the tunables, for the overrides.
   void QueryCaps(const ContextOptions &ContextSettings);
+
+  // Creates the default lane.
   void CreateCommandResources();
 
   struct QueueSlot {
@@ -268,7 +348,7 @@ public:
   PFN_vkCmdBeginConditionalRenderingEXT m_BeginConditionalRendering = nullptr;
   PFN_vkCmdEndConditionalRenderingEXT m_EndConditionalRendering = nullptr;
   bool m_SupportsExternalMemoryHost = false;
-  bool m_SupportsDmaBuffer = false;
+  bool m_SupportsDmaBuf = false;
   bool m_SupportsIntegerDotProduct = false;
   bool m_SupportsDeviceCoherentMemory = false;
   PFN_vkGetMemoryHostPointerPropertiesEXT m_GetHostPointerProperties = nullptr;
@@ -281,42 +361,61 @@ public:
 // tracking each submission. Used by one thread at a time.
 class Lane {
  public:
+  // Waits for a pending persistent submission and destroys the fences and command pool.
   ~Lane();
   Lane(const Lane &) = delete;
   Lane &operator=(const Lane &) = delete;
 
+  // Returns the queue this lane submits to.
   VkQueue GetQueue() const { return m_Queue; }
+
+  // Returns that queue's family.
   uint32_t GetQueueFamily() const { return m_Family; }
 
-  // Begins recording into a pooled command buffer, first waiting for its previous submission.
+  // Begins recording into a pooled command buffer, first waiting for its previous submission, and returns it.
   VkCommandBuffer BeginCommands();
 
-  // Ends, submits and waits on a fence; the command buffer is recycled. Optionally waits on
-  // `Wait` at `WaitStage` first.
+  // Ends, submits and waits on a fence; the command buffer is recycled.
+  // Cmd: the command buffer BeginCommands() returned.
+  // Wait: semaphore to wait on first; VK_NULL_HANDLE for none.
+  // WaitStage: pipeline stages that wait for it.
   void SubmitAndWait(VkCommandBuffer Cmd, VkSemaphore Wait = VK_NULL_HANDLE,
                      VkPipelineStageFlags WaitStage = 0);
 
-  // Ends and submits, signalling `Signal`, without waiting; the command buffer's ring slot is
-  // reused only after its fence signals (checked by the next BeginCommands on this slot).
+  // Ends and submits without waiting; the command buffer's ring slot is reused only after its fence signals (checked by
+  // the next BeginCommands on this slot).
+  // Cmd: the command buffer BeginCommands() returned.
+  // Signal: semaphore signalled on completion.
   void SubmitSignal(VkCommandBuffer Cmd, VkSemaphore Signal);
 
   // Waits for every submission made on this lane to complete.
   void WaitIdle();
 
-  // Persistent command buffers can be submitted repeatedly until freed or the Lane is destroyed.
-  // Not thread-safe: one frame in flight per Lane.
+  // Begins recording a command buffer that can be submitted repeatedly until freed or the Lane is destroyed, and
+  // returns it. Not thread-safe: one frame in flight per Lane.
   VkCommandBuffer BeginPersistentCommands();
+
+  // Ends recording.
+  // Cmd: the command buffer to end.
   void EndCommands(VkCommandBuffer Cmd);
+
   // Returns a persistent buffer to the pool; it must not be in flight.
+  // Cmd: the command buffer to free.
   void FreePersistentCommands(VkCommandBuffer Cmd);
-  // With `pFlag`, the submission's last command sets it and the call returns as soon as the host sees
-  // it; the fence is then waited on at the next submission, WaitIdle or destruction.
-  // `pMeanwhile` is called on this thread once the work is submitted.
+
+  // Submits a persistent command buffer and waits for it.
+  // Cmd: an ended persistent command buffer.
+  // Wait: semaphore to wait on first; VK_NULL_HANDLE for none.
+  // WaitStage: pipeline stages that wait for it.
+  // pFlag: if not null, a flag the submission's last command sets; the call returns as soon as the host sees it, and
+  // the fence is then waited on at the next submission, WaitIdle or destruction.
+  // pMeanwhile: if not null, called on this thread once the work is submitted.
   void SubmitPersistentAndWait(VkCommandBuffer Cmd, VkSemaphore Wait = VK_NULL_HANDLE,
                                VkPipelineStageFlags WaitStage = 0,
                                CompletionFlag *pFlag = nullptr, const std::function<void()> *pMeanwhile = nullptr);
 
   // Ends and submits without waiting; WaitIdle() waits, and BeginCommands() for its own slot.
+  // Cmd: the command buffer BeginCommands() returned.
   void Submit(VkCommandBuffer Cmd);
 
   // Queue submissions since construction.
@@ -324,10 +423,21 @@ class Lane {
 
  private:
   friend class Context;
+
+  // Creates the command pool, command buffer ring and fences. Throws DeviceError on failure.
+  // Device: the logical device.
+  // Queue: the queue to submit to.
+  // Family: that queue's family.
+  // pSubmitMutex: mutex shared by all users of the queue; must outlive the lane.
   Lane(VkDevice Device, VkQueue Queue, uint32_t Family, std::mutex *pSubmitMutex);
-  // Resets ring slot i's fence and submits with it; a failed submit replaces the fence with a
-  // signalled one, so every ring fence is always either signalled or pending.
+
+  // Resets a ring slot's fence and submits with it; a failed submit replaces the fence with a signalled one, so every
+  // ring fence is always either signalled or pending.
+  // i: index of the ring slot.
+  // SubmitInfo: the submission.
   void SubmitRing(size_t i, const VkSubmitInfo &SubmitInfo);
+
+  // Destroys the fences and command pool, after waiting for a pending persistent submission.
   void Destroy();
 
   static constexpr size_t kCommandRing = 4;
@@ -345,7 +455,9 @@ class Lane {
   size_t m_RingActive = 0;
 };
 
-// Throws DeviceError if `Result` is not VK_SUCCESS.
+// Throws DeviceError if a Vulkan call did not succeed.
+// Result: what the call returned.
+// pWhat: the name of the call, for the message.
 void CheckVk(VkResult Result, const char *pWhat);
 
 }  // namespace vkat::vk

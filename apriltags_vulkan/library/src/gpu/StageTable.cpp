@@ -8,21 +8,43 @@ namespace {
 
 using Ctx = StageContext;
 
+// Returns true: the stage is always built.
 bool Always(const Ctx &) { return true; }
+
+// Returns whether large blobs are sorted in runs, which is without the counting sort.
+// c: the plan and configuration.
 bool SortsInRuns(const Ctx &c) { return !c.Plan.SortCounting; }
 
-// The 8-bit-storage variant when the plan has it.
+// Returns the 8-bit-storage variant's name when the plan has it, else the base name.
+// c: the plan and configuration.
+// pBase: the shader's name.
+// pU8: the name of its 8-bit-storage variant.
 std::string Pick(const Ctx &c, const char *pBase, const char *pU8) { return c.Plan.U8 ? pU8 : pBase; }
 
+// Returns the plan's 1-D workgroup size.
+// c: the plan and configuration.
 vk::WorkgroupSize Wg1d(const Ctx &c) { return c.Plan.Wg1d; }
+
+// Returns the plan's 2-D workgroup size.
+// c: the plan and configuration.
 vk::WorkgroupSize Wg2d(const Ctx &c) { return c.Plan.Wg2d; }
+
+// Returns a workgroup of one thread.
 vk::WorkgroupSize Single(const Ctx &) { return vk::WorkgroupSize{1, 1, 1}; }
+
+// Returns no specialisation constants.
 std::vector<uint32_t> NoSpec(const Ctx &) { return {}; }
 
-// The three sort pipelines differ only in their mode constant (0 whole blobs, 1 runs of large blobs, 2 merge).
+// Returns the shader of one of the sort pipelines.
+// c: the plan and configuration.
+// Mode: 0 whole blobs, 1 runs of large blobs, 2 merge.
 std::string SortShader(const Ctx &c, uint32_t Mode) {
   return Mode == 0 ? Pick(c, "sort_points_local", "sort_points_local_u8") : Pick(c, "sort_points_large", "sort_points_large_u8");
 }
+
+// Returns the specialisation constants of one of the three sort pipelines.
+// c: the plan and configuration.
+// Mode: as for SortShader.
 std::vector<uint32_t> SortSpec(const Ctx &c, uint32_t Mode) {
   return {c.Plan.LocalSortSplit, kSortChunk, Mode, kLargeSortCap,
           Mode == 0u ? c.Plan.SortRankAll : 0u, (c.Plan.LeanTail & 2u) != 0 ? 0u : 1u,
@@ -34,6 +56,7 @@ const std::vector<Buf> kSortBindings = {Buf::kSelectedExtents,   Buf::kBlobPoint
                                         Buf::kSelectedCounter,   Buf::kLargeSort,            Buf::kSortScratch,
                                         Buf::kSortBins};
 
+// Returns the stage table, in the order of Stage.
 const std::array<StageDesc, kNumStages> &Table() {
   static const std::array<StageDesc, kNumStages> s_Table = {{
       {Stage::kDecimate, "decimate", Always,

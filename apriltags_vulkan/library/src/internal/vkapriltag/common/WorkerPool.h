@@ -25,34 +25,46 @@ struct WorkerPoolOptions {
 // concurrently on different threads need pools of their own.
 class WorkerPool {
  public:
-  // `threads` is the total parallelism including the calling thread (1 runs inline; 0 selects
-  // hardware_concurrency), capped at 4 x hardware_concurrency (at least 16).
-  // `pName` labels the worker threads in profiler traces ("<name> <slot>"); it is copied.
+  // Starts the workers of a pool.
+  // Threads: total parallelism including the calling thread (1 runs inline; 0 selects hardware_concurrency, or the
+  // number of big cores when pinning applies), capped at 4 x hardware_concurrency (at least 16).
+  // pName: labels the worker threads in profiler traces ("<name> <slot>"); it is copied.
+  // Options: the optional behaviours.
   explicit WorkerPool(unsigned Threads = 0, const char *pName = "cpu-worker",
                       const WorkerPoolOptions &Options = WorkerPoolOptions());
+
+  // Stops and joins the workers.
   ~WorkerPool();
 
   WorkerPool(const WorkerPool &) = delete;
   WorkerPool &operator=(const WorkerPool &) = delete;
 
-  // Invokes fn(i, slot) once for each i in [0, count) and returns when all have completed; fn must
-  // be safe to call concurrently for distinct i. `Slot` in [0, threads()) is fixed per thread
-  // (0 is the caller), so per-thread scratch can be indexed by it instead of using thread_local.
-  // Calls from different threads run one after another (see GetContendedCalls()); a call from inside
-  // one of this pool's own tasks throws std::logic_error. If fn throws, the remaining items are
-  // skipped and the first exception is rethrown here once every thread has left the batch.
+  // Invokes fn(i, Slot) once for each i in [0, Count) and returns when all have completed. Calls from different threads
+  // run one after another (see GetContendedCalls()); a call from inside one of this pool's own tasks throws
+  // std::logic_error. If fn throws, the remaining items are skipped and the first exception is rethrown here once every
+  // thread has left the batch.
+  // Count: number of items; 0 does nothing.
+  // fn: the task; must be safe to call concurrently for distinct i. Slot, in [0, GetThreads()), is fixed per thread (0
+  // is the caller), so per-thread scratch can be indexed by it instead of using thread_local.
   void ParallelFor(size_t Count, const std::function<void(size_t, unsigned)> &fn);
 
+  // Returns the total parallelism including the calling thread.
   unsigned GetThreads() const { return 1 + static_cast<unsigned>(m_Workers.size()); }
 
-  // Calls that had to wait for another thread inside ParallelFor; non-zero means a pool meant for
+  // Returns the number of calls that had to wait for another thread inside ParallelFor; non-zero means a pool meant for
   // one thread at a time is shared by two.
   uint64_t GetContendedCalls() const { return m_Contended.load(std::memory_order_relaxed); }
 
  private:
+  // Runs a worker thread: sleeps between batches and drains those it gets a ticket for.
+  // Slot: the worker's slot, from 1.
   void WorkerMain(unsigned Slot);
+
+  // Tells the workers to exit and joins them.
   void StopWorkers();
-  // Claims indices until the batch is exhausted; used by workers and the calling thread.
+
+  // Claims and runs indices until the batch is exhausted; used by the workers and the calling thread.
+  // Slot: the slot of the thread running this, passed to the task.
   void DrainBatch(unsigned Slot);
 
   std::string m_Name;

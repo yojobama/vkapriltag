@@ -11,6 +11,8 @@
 
 namespace {
 
+// Returns libapriltag's detections in the form WriteDets() takes.
+// z: an array of apriltag_detection_t pointers.
 std::vector<eval::Det> ToDets(const zarray_t *z) {
   std::vector<eval::Det> Detections;
   for (const vkat::Detection &d : upstream::ToDetections(z)) {

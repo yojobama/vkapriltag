@@ -36,7 +36,7 @@ constexpr double kRescueGradientWeight = 0.05;
 struct FitQuadResult {
   bool Valid = false;
   // Set whenever DP was tried (FitMethod == kDp and >= 4 points); DpUsed only if it
-  // produced the accepted result. For QuadDecode::last_dp_stats().
+  // produced the accepted result. For QuadDecode::GetLastDpStats().
   bool DpAttempted = false;
   bool DpUsed = false;
   uint32_t Indices[4] = {};
@@ -45,9 +45,13 @@ struct FitQuadResult {
   quadf32::Sides F32Sides;
 };
 
-// Index of the largest value(i) over [begin, end), the lowest such index on ties, folded into
-// (best, BestIdx) with ties again going to the lower index: a vectorisable maximum pass, then a
-// search for its first position.
+// Finds the index of the largest value over [Begin, End), the lowest on ties, and folds it into (Best, BestIdx), ties
+// again going to the lower index: a vectorisable maximum pass, then a search for its first position.
+// Begin: first index.
+// End: index after the last; an empty range changes nothing.
+// Value: gives the value of an index; not below -1.
+// Best: largest value so far, updated.
+// BestIdx: its index, updated.
 template <typename T, typename F>
 inline void ArgMax(size_t Begin, size_t End, F Value, T &Best, size_t &BestIdx) {
   if (Begin >= End) return;
@@ -63,7 +67,11 @@ inline void ArgMax(size_t Begin, size_t End, F Value, T &Best, size_t &BestIdx) 
   BestIdx = i;
 }
 
-// Unpacks the blob [begin, end) into the slot's arrays unless they hold it.
+// Unpacks a blob's points into the slot's arrays unless they hold it.
+// BlobPoints: all the frame's points.
+// Begin: the blob's first point.
+// End: the point after its last.
+// FitScratch: the slot's buffers.
 void LoadBlob(std::span<const RawLineFitPoint> BlobPoints, size_t Begin, size_t End, QuadFitScratch &FitScratch) {
   const size_t n = End - Begin;
   if (FitScratch.UnpackedBegin == Begin && FitScratch.UnpackedN == n) return;
@@ -80,10 +88,12 @@ struct UnpackedPoints {
   const int32_t *x, *y, *w;
 };
 
-// Seeds 4 corner indices: the two mutually-farthest points (2-pass approximation), then the
-// point of maximum perpendicular deviation on each arc. Returns false if the blob does not look
-// like a clean quad (too few points, degenerate diameter, empty arc, or no real deviation).
-// Coordinates are below 2^14, so squared distances and cross products fit in int32.
+// Seeds 4 corner indices: two mutually far points (2-pass approximation), then the point of largest perpendicular
+// deviation on each arc. Returns false if the blob does not look like a clean quad. Coordinates are below 2^14, so
+// squared distances and cross products fit in int32.
+// Pts: the blob's points.
+// n: their number.
+// OutIndices: receives the corners in circular order.
 bool FindDpCornerIndices(const UnpackedPoints &Pts, size_t n, uint32_t OutIndices[4]) {
   if (n < 8) return false;
 
@@ -132,7 +142,12 @@ bool FindDpCornerIndices(const UnpackedPoints &Pts, size_t n, uint32_t OutIndice
   return true;
 }
 
-// The fit of one blob: DP seeding on the four arcs, falling back to the peaks search.
+// Fits one blob: DP seeding on the four arcs when configured, falling back to the peaks search.
+// Config: FitMethod, MaxLineFitMse and CosCriticalRad.
+// BlobPoints: all the frame's points.
+// Begin: the blob's first point.
+// End: the point after its last.
+// FitScratch: the slot's buffers.
 FitQuadResult FitQuadForBlob(const DetectorConfig &Config, std::span<const RawLineFitPoint> BlobPoints, size_t Begin,
                              size_t End, QuadFitScratch &FitScratch) {
   FitQuadResult Result;
@@ -160,7 +175,10 @@ FitQuadResult FitQuadForBlob(const DetectorConfig &Config, std::span<const RawLi
 // Smallest bounding-box side, in half-pixel units, of a blob worth a hull fit.
 constexpr int32_t kMinHullExtent = 40;
 
-// Whether a blob has enough points and a large and square enough bounding box for a hull fit. The slot holds its points.
+// Returns whether a blob has enough points and a large and square enough bounding box for a hull fit.
+// Config: the decimation.
+// n: the blob's point count.
+// FitScratch: the slot's buffers, which hold the blob's points.
 bool WorthHullFit(const DetectorConfig &Config, size_t n, const QuadFitScratch &FitScratch) {
   if (n < 600 / Config.Decimation || n > INT32_MAX / 1023) return false;
   int32_t b[4];
@@ -179,7 +197,13 @@ struct HullJob {
 };
 
 // Finds the four long edges of the convex hull of a blob that passes WorthHullFit, which skip a corner that an occluder
-// has covered. False when the hull has no four edges like a tag's.
+// has covered. Returns false when the hull has no four edges like a tag's.
+// Config: tag width and decimation.
+// BlobPoints: all the frame's points.
+// Begin: the blob's first point.
+// End: the point after its last.
+// FitScratch: the slot's buffers.
+// Edges: receives the four edges.
 bool FindHullEdges(const DetectorConfig &Config, std::span<const RawLineFitPoint> BlobPoints, size_t Begin, size_t End,
                    QuadFitScratch &FitScratch, quadf32::HullEdge Edges[4]) {
   const size_t n = End - Begin;
@@ -262,7 +286,15 @@ bool FindHullEdges(const DetectorConfig &Config, std::span<const RawLineFitPoint
   return true;
 }
 
-// Fits side s of a job on the blob's points near its edge.
+// Fits one side of a hull job on the blob's points near its edge. Returns false when too few points are near it or the
+// line's error is above MaxLineFitMse.
+// Config: MaxLineFitMse.
+// BlobPoints: all the frame's points.
+// Begin: the blob's first point.
+// End: the point after its last.
+// FitScratch: the slot's buffers.
+// Job: the job, whose side moments are written.
+// s: the side, 0 to 3.
 bool FitJobSide(const DetectorConfig &Config, std::span<const RawLineFitPoint> BlobPoints, size_t Begin, size_t End,
                 QuadFitScratch &FitScratch, HullJob &Job, int s) {
   constexpr double kBand = 3.0;  // 1.5 pixels
@@ -273,7 +305,9 @@ bool FitJobSide(const DetectorConfig &Config, std::span<const RawLineFitPoint> B
          quadf32::FitLine(Side).Mse <= Config.MaxLineFitMse;
 }
 
-// Resolves FitMethod: the quadfit setting (dp or peaks) overrides the configured value.
+// Returns the fit method: the quadfit setting (dp or peaks) overrides the configured one.
+// Env: the settings.
+// Configured: the configuration's FitMethod.
 DetectorConfig::QuadFitMethod ResolveQuadFitMethod(const Options &Env,
                                                    DetectorConfig::QuadFitMethod Configured) {
   switch (Env.Choice("quadfit", {"dp", "peaks"})) {
@@ -283,8 +317,11 @@ DetectorConfig::QuadFitMethod ResolveQuadFitMethod(const Options &Env,
   }
 }
 
-// UpdateFitQuads for one blob: refits the lines from the moments, intersects adjacent lines to
-// get corners and applies the geometric checks. Returns false if the quad is rejected.
+// Refits a blob's lines from the side moments, intersects adjacent lines to get corners and applies the geometric
+// checks. Returns false if the quad is rejected.
+// Config: tag width, decimation and CosCriticalRad.
+// Quad: the sides of the blob's fit.
+// pOut: receives the corners in full-resolution pixels; unchanged on false.
 bool UpdateFitQuad(const DetectorConfig &Config, const FitQuadResult &Quad, DetectedQuad *pOut) {
   const double MinTagWidth =
       std::max(3.0, Config.TagWidth / static_cast<double>(Config.Decimation));
@@ -296,9 +333,9 @@ bool UpdateFitQuad(const DetectorConfig &Config, const FitQuadResult &Quad, Dete
   double Corners[4][2];
   bool BadDeterminant = false;
   for (int i = 0; i < 4; ++i) {
-    double Detection;
-    geom::LineCorner(Lines[i], Lines[(i + 1) & 3], &Corners[i][0], &Corners[i][1], &Detection);
-    if (std::fabs(Detection) < 0.001) {
+    double Determinant;
+    geom::LineCorner(Lines[i], Lines[(i + 1) & 3], &Corners[i][0], &Corners[i][1], &Determinant);
+    if (std::fabs(Determinant) < 0.001) {
       BadDeterminant = true;
       break;
     }
@@ -336,8 +373,7 @@ bool UpdateFitQuad(const DetectorConfig &Config, const FitQuadResult &Quad, Dete
 
   if (Reject) return false;
 
-  // Decimated grid to full-resolution pixels: a plain scale. decimate.comp point-samples the
-  // top-left pixel of each block, so no pixel-centre adjustment applies.
+  // From the decimated grid to full-resolution pixels: a plain scale, without a pixel-centre adjustment.
   const double Decimation = static_cast<double>(Config.Decimation);
   for (int i = 0; i < 4; ++i) {
     pOut->p[i][0] = Corners[i][0] * Decimation;
@@ -351,7 +387,10 @@ constexpr double kSuspectFraction = 0.02;
 // Most hull fits attempted in one frame.
 constexpr size_t kMaxHullAttempts = 6;
 
-// Whether every corner of `a` is within `Tolerance` pixels of a corner of `b`.
+// Returns whether every corner of one quad is near a corner of another.
+// a: the quad whose corners are tested.
+// b: the other quad.
+// Tolerance: the largest distance, in pixels.
 bool SameCorners(const DetectedQuad &a, const DetectedQuad &b, double Tolerance) {
   for (int i = 0; i < 4; ++i) {
     double Nearest = 1e30;
@@ -361,8 +400,16 @@ bool SameCorners(const DetectedQuad &a, const DetectedQuad &b, double Tolerance)
   return true;
 }
 
-// Whether more than `Fraction` of the blob's points are farther than `Tolerance` (half-pixel units) from every
-// side of the quad (full-resolution pixels); unpacks the blob [begin, end) when the slot does not hold it.
+// Returns whether more than a fraction of the blob's points are far from every side of a quad; unpacks the blob when
+// the slot does not hold it.
+// BlobPoints: all the frame's points.
+// Begin: the blob's first point.
+// End: the point after its last.
+// Quad: the quad in full-resolution pixels.
+// Decimation: the downsampling factor.
+// Tolerance: distance in half-pixel units of the decimated image.
+// Fraction: share of the points, 0 to 1.
+// FitScratch: the slot's buffers.
 bool HasOutliers(std::span<const RawLineFitPoint> BlobPoints, size_t Begin, size_t End, const DetectedQuad &Quad,
                  double Decimation, double Tolerance, double Fraction, QuadFitScratch &FitScratch) {
   const size_t n = End - Begin;
@@ -494,17 +541,17 @@ std::vector<DetectedQuad> QuadDecode::Decode(
     m_pPool->ParallelFor(Jobs.size(), [&](size_t c, unsigned Slot) {
       HullJob &Job = Jobs[c];
       Job.Span = Candidates[c];
-      const Span &Span = Spans[Job.Span];
-      Job.HasEdges = FindHullEdges(m_Config, LineFitPoints, Span.Begin, Span.End, m_Scratch[Slot], Job.Edge);
-      Job.Fit.x0 = Job.Fit.F32Sides.x0 = LineFitPoints[Span.Begin].X2();
-      Job.Fit.y0 = Job.Fit.F32Sides.y0 = LineFitPoints[Span.Begin].Y2();
+      const Span &OneSpan = Spans[Job.Span];
+      Job.HasEdges = FindHullEdges(m_Config, LineFitPoints, OneSpan.Begin, OneSpan.End, m_Scratch[Slot], Job.Edge);
+      Job.Fit.x0 = Job.Fit.F32Sides.x0 = LineFitPoints[OneSpan.Begin].X2();
+      Job.Fit.y0 = Job.Fit.F32Sides.y0 = LineFitPoints[OneSpan.Begin].Y2();
     });
     std::erase_if(Jobs, [](const HullJob &Job) { return !Job.HasEdges; });
     // Few frames have more than one or two of these, so the sides are shared out rather than the blobs.
     m_pPool->ParallelFor(4 * Jobs.size(), [&](size_t t, unsigned Slot) {
       HullJob &Job = Jobs[t / 4];
-      const Span &Span = Spans[Job.Span];
-      Job.SideOk[t % 4] = FitJobSide(m_Config, LineFitPoints, Span.Begin, Span.End, m_Scratch[Slot], Job, static_cast<int>(t % 4));
+      const Span &OneSpan = Spans[Job.Span];
+      Job.SideOk[t % 4] = FitJobSide(m_Config, LineFitPoints, OneSpan.Begin, OneSpan.End, m_Scratch[Slot], Job, static_cast<int>(t % 4));
     });
     for (HullJob &Job : Jobs) {
       SpanResult &r = PerSpan[Job.Span];

@@ -39,11 +39,16 @@ using vkat::TagPose;
 
 constexpr double kPi = 3.14159265358979323846;
 
+// Returns the length of a vector.
+// v: three components.
 double Norm3(const double v[3]) {
   return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 }
 
-// Geodesic angle between two rotation matrices (atan2 of the axis-angle form of D = A' * B), as in validate_pose.cpp.
+// Returns the geodesic angle in degrees between two rotation matrices (atan2 of the axis-angle form of D = A' * B),
+// as in validate_pose.cpp.
+// A: one rotation matrix.
+// B: the other rotation matrix.
 double RotationAngleDeg(const double A[3][3], const double B[3][3]) {
   double D[3][3];
   for (int i = 0; i < 3; ++i) {
@@ -78,7 +83,8 @@ struct PoseResult {
   bool Valid = false;
 };
 
-// Mean of the four edge lengths of the quad, in pixels.
+// Returns the mean of the quad's four edge lengths in pixels.
+// p: the four corners in pixels.
 double QuadPixelSize(const double p[4][2]) {
   double Sum = 0.0;
   for (int c = 0; c < 4; ++c) {
@@ -89,7 +95,12 @@ double QuadPixelSize(const double p[4][2]) {
   return Sum / 4.0;
 }
 
-// Mean signed corner offset; a constant non-zero value indicates a coordinate-convention difference.
+// Computes the mean signed offset of corresponding corners, a minus b; a constant non-zero value indicates a
+// coordinate-convention difference.
+// a: four corners in pixels.
+// b: four corners in pixels, in the same order.
+// dx: receives the mean x offset.
+// dy: receives the mean y offset.
 void MeanCornerOffset(const double a[4][2], const double b[4][2], double *dx, double *dy) {
   *dx = 0.0;
   *dy = 0.0;
@@ -101,6 +112,9 @@ void MeanCornerOffset(const double a[4][2], const double b[4][2], double *dx, do
   *dy /= 4.0;
 }
 
+// Returns the root mean square distance between corresponding corners.
+// a: four corners in pixels.
+// b: four corners in pixels, in the same order.
 double CornerRms(const double a[4][2], const double b[4][2]) {
   double sq = 0.0;
   for (int c = 0; c < 4; ++c) {
@@ -134,6 +148,8 @@ struct Stat3 {
   double Mean = 0.0, Median = 0.0, Worst = 0.0;
 };
 
+// Returns the mean, median (the upper one of two) and largest value; all 0 if there are none.
+// v: the values, in any order.
 Stat3 Summarise(std::vector<double> v) {
   Stat3 s;
   if (v.empty()) return s;
@@ -148,6 +164,10 @@ Stat3 Summarise(std::vector<double> v) {
 
 }  // namespace
 
+// Runs both pipelines on each image and compares the poses by tag id. Returns 0, or 1 on a usage or setup
+// error; may throw.
+// Argc: the number of command line arguments.
+// pArgv: the options given in the usage message.
 int Run(int Argc, char **pArgv) {
   std::string LoadPath;
   std::string FamilyName = "tag36h11";
@@ -506,6 +526,9 @@ int Run(int Argc, char **pArgv) {
   return 0;
 }
 
+// Calls Run() and reports any exception; returns 1 in that case, otherwise what Run() returns.
+// Argc: the number of command line arguments.
+// pArgv: the command line.
 int main(int Argc, char **pArgv) {
   try {
     return Run(Argc, pArgv);
