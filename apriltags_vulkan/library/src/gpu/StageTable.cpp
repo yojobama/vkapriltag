@@ -42,7 +42,7 @@ const std::array<StageDesc, kNumStages> &Table() {
                 : c.plan.box_decimate ? Pick(c, "decimate_box", "decimate_box_u8")
                                       : Pick(c, "decimate", "decimate_u8");
        },
-       {Buf::kGray, Buf::kDecimated}, 8, Wg2d, [](const Ctx &c) { return std::vector<uint32_t>{c.config.decimation}; }},
+       {Buf::kGrey, Buf::kDecimated}, 8, Wg2d, [](const Ctx &c) { return std::vector<uint32_t>{c.config.decimation}; }},
       {Stage::kBlockMinmax, "block_minmax", Always, [](const Ctx &c) { return Pick(c, "block_minmax", "block_minmax_u8"); },
        {Buf::kDecimatedView, Buf::kMinMaxUnfiltered}, 16, Wg2d, NoSpec},
       {Stage::kBlockFilter, "block_filter", Always, [](const Ctx &) -> std::string { return "block_filter"; },
@@ -52,7 +52,7 @@ const std::array<StageDesc, kNumStages> &Table() {
        [](const Ctx &) { return std::vector<uint32_t>{kThresholdRun}; }},
       {Stage::kBlockMinmaxDecimate, "block_minmax_decimate", [](const Ctx &c) { return c.plan.minmax_decimate; },
        [](const Ctx &) -> std::string { return "block_minmax_decimate_u8"; },
-       {Buf::kGray, Buf::kDecimated, Buf::kMinMaxUnfiltered}, 16, Wg2d,
+       {Buf::kGrey, Buf::kDecimated, Buf::kMinMaxUnfiltered}, 16, Wg2d,
        [](const Ctx &c) { return std::vector<uint32_t>{c.config.decimation}; }},
       {Stage::kThresholdBlock, "threshold_block", [](const Ctx &c) { return c.plan.threshold_block; },
        [](const Ctx &) -> std::string { return "threshold_block_u8"; },

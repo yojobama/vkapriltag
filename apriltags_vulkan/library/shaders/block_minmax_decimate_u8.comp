@@ -7,7 +7,7 @@
 layout(local_size_x_id = 0, local_size_x = 16, local_size_y_id = 1, local_size_y = 16) in;
 layout(constant_id = 3) const uint kDecimation = 2u;
 
-layout(std430, binding = 0) readonly buffer GrayImage { uint gray_packed[]; };
+layout(std430, binding = 0) readonly buffer GreyImage { uint grey_packed[]; };
 layout(std430, binding = 1) writeonly buffer DecimatedImage { uint8_t decimated[]; };
 // Binding 1 viewed as words of 4 pixels, for blocks whose rows are aligned words.
 layout(std430, binding = 1) writeonly buffer DecimatedWords { uint decimated_words[]; };
@@ -21,9 +21,9 @@ layout(push_constant) uniform PushConstants {
 } pc;
 
 // The grey pixel decimate_u8.comp takes for decimated pixel (x, y).
-uint GrayAt(uint x, uint y) {
+uint GreyAt(uint x, uint y) {
   uint linear = (y * kDecimation) * (pc.decimated_width * kDecimation) + x * kDecimation;
-  return (gray_packed[linear >> 2u] >> ((linear & 3u) * 8u)) & 0xFFu;
+  return (grey_packed[linear >> 2u] >> ((linear & 3u) * 8u)) & 0xFFu;
 }
 
 void main() {
@@ -39,7 +39,7 @@ void main() {
       uint y = min(by * 4u + j, pc.decimated_height - 1u);
       uint word = 0u;
       for (uint i = 0u; i < 4u; ++i) {
-        uint v = GrayAt(bx * 4u + i, y);
+        uint v = GreyAt(bx * 4u + i, y);
         mn = min(mn, v);
         mx = max(mx, v);
         word |= v << (8u * i);
@@ -54,7 +54,7 @@ void main() {
     uint y = min(by * 4u + j, pc.decimated_height - 1u);
     for (uint i = 0u; i < 4u; ++i) {
       uint x = min(bx * 4u + i, pc.decimated_width - 1u);
-      uint v = GrayAt(x, y);
+      uint v = GreyAt(x, y);
       mn = min(mn, v);
       mx = max(mx, v);
       if (by * 4u + j == y && bx * 4u + i == x) decimated[y * pc.decimated_width + x] = uint8_t(v);

@@ -106,7 +106,7 @@ class GpuDetector {
 
   // Names for DetectProfile::gpu_stage_ms, in index order (one timestamp pair per span).
   static constexpr std::array<const char *, kNumGpuStages> kGpuStageNames = {
-      "clear",          // per-frame buffer fills + gray upload copy
+      "clear",          // per-frame buffer fills + grey upload copy
       "threshold",      // decimate + block_minmax + block_filter + threshold
       "labelling",      // uf_init + uf_compress + the uf_merge/uf_compress loop
       "uf_final",       // uf_final.comp - per-blob pixel-count histogram
@@ -145,9 +145,9 @@ class GpuDetector {
               const DetectorConfig &config);
   ~GpuDetector();
 
-  // Runs the GPU pipeline on one grayscale frame; results land in last_selected_extents and
+  // Runs the GPU pipeline on one greyscale frame; results land in last_selected_extents and
   // last_line_fit_points.
-  void Detect(const uint8_t *gray_frame);
+  void Detect(const uint8_t *grey_frame);
 
   // Submits a short burst of trivial dispatches now, so the GPU is awake for a frame about to
   // arrive. Safe to call from any thread; does nothing unless the pre-warm helper exists (see
@@ -202,9 +202,9 @@ class GpuDetector {
   void SubmitTimedAndWait(VkCommandBuffer cmd);
   // Detect() without its cleanup; after a throw, DropPendingWait() consumes a signalled upload
   // semaphore so the next frame's copy can signal it again.
-  void DetectFrame(const uint8_t *gray_frame);
-  void UploadThresholded(const uint8_t *gray_frame);
-  void UploadDecimated(const uint8_t *gray_frame);
+  void DetectFrame(const uint8_t *grey_frame);
+  void UploadThresholded(const uint8_t *grey_frame);
+  void UploadDecimated(const uint8_t *grey_frame);
   std::shared_ptr<GpuRefiner> refiner_;
   const uint8_t *refiner_frame_ = nullptr;  // the frame to hand over at the next submission
   std::shared_ptr<WorkerPool> decimation_pool_;
@@ -235,11 +235,11 @@ class GpuDetector {
   uint32_t qbp_capacity_ = 0;     // upper bound after compaction
   uint32_t ipoint_capacity_ = 0;  // upper bound on selected points
 
-  uint32_t gray_words_ = 0;  // packed 4 pixels per uint32
+  uint32_t grey_words_ = 0;  // packed 4 pixels per uint32
 
   // --- Buffers (device-local, long-lived, sized once at construction) ---
-  vk::Buffer gray_buf_, decimated_buf_;
-  // True when the threshold and sort stages read gray_buf_ as the decimated image.
+  vk::Buffer grey_buf_, decimated_buf_;
+  // True when the threshold and sort stages read grey_buf_ as the decimated image.
   vk::Buffer minmax_unfiltered_buf_, minmax_filtered_buf_;
   vk::Buffer contrast_floor_buf_, active_cells_buf_, cell_list_buf_, cell_args_buf_;
   vk::Buffer thresholded_buf_;
@@ -287,7 +287,7 @@ class GpuDetector {
   vk::Buffer blob_args_buf_;
 
   // --- Host-visible staging, allocated once and permanently mapped ---
-  // upload_staging_ is unused when gray_buf_ is host-visible and written directly.
+  // upload_staging_ is unused when grey_buf_ is host-visible and written directly.
   vk::Buffer upload_staging_;
   vk::Buffer counter_staging_;
   vk::Buffer readback_staging_;
@@ -398,7 +398,7 @@ class GpuDetector {
   // Detect() is the shared prologue (upload) followed by one of the two flows below.
   struct FrameStart;
   void DetectFused(const FrameStart &frame, uint32_t chunk);
-  void DetectUnfused(const uint8_t *gray_frame);
+  void DetectUnfused(const uint8_t *grey_frame);
 
   // Pure recording. The head is shared by every flow: timestamp reset, upload copy, counter clears,
   // decimate and threshold, the first labelling chunk, and the convergence-flag copy.

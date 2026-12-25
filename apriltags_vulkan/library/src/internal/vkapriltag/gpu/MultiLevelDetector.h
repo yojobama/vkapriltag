@@ -25,7 +25,7 @@ class MultiLevelDetector {
                      vk::Lane *lane = nullptr);
 
   // Quads from every level, in full-resolution pixel coordinates, without duplicates.
-  std::vector<DetectedQuad> Detect(const uint8_t *gray);
+  std::vector<DetectedQuad> Detect(const uint8_t *grey);
 
   // Time inside the GPU stages of the last Detect(), summed over the levels.
   double last_gpu_ms() const { return last_gpu_ms_; }

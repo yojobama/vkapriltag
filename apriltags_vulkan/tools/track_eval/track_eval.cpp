@@ -155,7 +155,7 @@ int main(int argc, char **argv) {
       if (line.empty()) continue;
       frames.emplace_back();
       uint32_t w = 0, h = 0;
-      if (!LoadGrayPgm(line, &frames.back(), &w, &h)) {
+      if (!LoadGreyPgm(line, &frames.back(), &w, &h)) {
         std::cerr << "cannot load " << line << "\n";
         return 1;
       }

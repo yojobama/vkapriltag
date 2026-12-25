@@ -11,7 +11,7 @@ starts with `tests/`, `tools/` or `apps/`, and functions are named instead of li
 ## 1. Overview
 
 ```
-gray frame (8-bit, width x height, tightly packed)
+grey frame (8-bit, width x height, tightly packed)
   |
   v   GpuDetector            GPU: decimate, threshold, label, boundary points, group, select, sort
   |     last_line_fit_points (a view of host-cached device memory: 8 bytes per point, in blob and angle order)
@@ -47,7 +47,7 @@ gray frame (8-bit, width x height, tightly packed)
 
 ## 3. GPU frame flow
 
-`GpuDetector::Detect(gray)` runs the stages below. The sizes: `decimated_width_ = width / decimation` (width and height
+`GpuDetector::Detect(grey)` runs the stages below. The sizes: `decimated_width_ = width / decimation` (width and height
 must each divide by the decimation and the decimated frame must be at least 3 pixels each way; the constructor
 throws otherwise); a 4x4 block grid on the decimated frame; one pixel of the decimated frame is one labelling cell.
 
@@ -158,7 +158,7 @@ reached through the `APRILTAG_VK_FORCE_NO_*` switches and are covered by the gol
 | Completion flag | on (AMD), a word | on (Arm), an event | device-coherent host memory or an Arm GPU; `FLAG_POLL` |
 | Keep-alive | off | 6 ms | `keepalive_ms` negative selects 6 on integrated, 0 elsewhere (`KEEPALIVE_MS`) |
 | Pre-warm | on | on | `prewarm_lead_us` negative selects 3000 (`PREWARM_LEAD_US=0` off) |
-| Grey frame memory | `DeviceLocalMapped` if the device has a mappable window, else staged | `DeviceLocalMapped` (unified) | `gray_direct_write_`; staging fallback `upload_staging_` |
+| Grey frame memory | `DeviceLocalMapped` if the device has a mappable window, else staged | `DeviceLocalMapped` (unified) | `grey_direct_write_`; staging fallback `upload_staging_` |
 | Workgroups | 1D 256, 2D 16x16 (RX 9060 XT) | 1D 128, 2D 8x8 (Mali) | from device limits in `Context.cpp`; `WG`, `WG2D`, `MAX_INVOCATIONS` |
 
 The other forks are not device-class dependent: the retry path, the transfer-queue upload and host-pointer and dma-buf
@@ -180,7 +180,7 @@ family is exercised only through `FORCE_NO_8BIT`.
 
 | Buffer | Kind | Size |
 | --- | --- | --- |
-| `gray_buf_` | `DeviceLocalMapped` (written by the host directly); `upload_staging_` (`HostVisible`) only when the device-local memory is not host-visible | width x height bytes, rounded to words |
+| `grey_buf_` | `DeviceLocalMapped` (written by the host directly); `upload_staging_` (`HostVisible`) only when the device-local memory is not host-visible | width x height bytes, rounded to words |
 | `counter_staging_` | `HostVisibleCached` | 64 bytes (seven 4-byte counter slots: the labelling flag, boundary count, selected count, point count, raw blobs, hash drops, oversized sort blobs) |
 | `selected_extents_buf_`, `line_fit_points_buf_` | `HostVisibleCached` (read in place by the host) | `max_blobs` x 32 bytes; `ipoint_capacity_` x 8 bytes |
 | `readback_staging_` | `HostVisibleCached`, grows on demand | used only by the unfused flow when a payload buffer is not host-visible |
@@ -194,7 +194,7 @@ family is exercised only through `FORCE_NO_8BIT`.
 `DescribeSizing()` report the total. Frames must be tightly packed; a stride is supported in the CPU stages
 (`Image`) but not in the GPU upload or the tracking crops.
 
-Ingest paths: `Detect(gray)` copies into `gray_buf_` (or staging, or the transfer lane); `ImportHostFrame` registers
+Ingest paths: `Detect(grey)` copies into `grey_buf_` (or staging, or the transfer lane); `ImportHostFrame` registers
 host memory aligned to `min_host_pointer_alignment` so the GPU reads it in place (the pointer is the key later passed to
 `Detect`); `ImportDmaBufFrame` does the same with a dma-buf descriptor, optionally a YUYV frame.
 

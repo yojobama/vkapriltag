@@ -145,7 +145,7 @@ PipelinePlan ResolvePlan(const vk::DeviceCaps &caps, const DetectorConfig &confi
 
 void FinalisePlan(PipelinePlan &plan, const vk::DeviceCaps &caps, const Options &env, bool has_transfer_lane,
                   const BufferOutcome &outcome) {
-  plan.gray_direct_write = outcome.gray_direct_write;
+  plan.grey_direct_write = outcome.grey_direct_write;
   plan.linefit_direct_read = outcome.linefit_direct_read;
   plan.extents_direct_read = outcome.extents_direct_read;
 
@@ -209,7 +209,7 @@ std::string PipelinePlan::Describe() const {
   line("subgroup", subgroup);
   line("extents_atomic64", extents_atomic64);
   line("reduce_x4", reduce_x4);
-  line("gray_direct_write", gray_direct_write);
+  line("grey_direct_write", grey_direct_write);
   line("linefit_direct_read", linefit_direct_read);
   line("extents_direct_read", extents_direct_read);
   line("fused_submits", fused_submits);

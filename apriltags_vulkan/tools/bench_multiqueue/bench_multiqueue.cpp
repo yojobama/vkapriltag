@@ -155,9 +155,9 @@ int main(int argc, char **argv) {
     cpu_threads = std::max(1, static_cast<int>(std::thread::hardware_concurrency()) / streams);
   }
 
-  std::vector<uint8_t> gray;
+  std::vector<uint8_t> grey;
   uint32_t width = 0, height = 0;
-  if (!apriltag_vulkan::LoadGrayPgm(pgm_path, &gray, &width, &height)) {
+  if (!apriltag_vulkan::LoadGreyPgm(pgm_path, &grey, &width, &height)) {
     std::cerr << "Failed to load PGM: " << pgm_path << std::endl;
     return 1;
   }
@@ -229,11 +229,11 @@ int main(int argc, char **argv) {
             *st.detector, *st.quad_decode, *st.tag_decoder);
       }
       const size_t align = std::max<size_t>(4096, ctx.caps().min_host_pointer_alignment);
-      st.frame_alloc = (gray.size() + align - 1) / align * align;
+      st.frame_alloc = (grey.size() + align - 1) / align * align;
       for (int b = 0; b <= depth; ++b) {
         st.frames[b] = static_cast<uint8_t *>(AlignedAlloc(align, st.frame_alloc));
         std::memset(st.frames[b], 0, st.frame_alloc);
-        std::memcpy(st.frames[b], gray.data(), gray.size());
+        std::memcpy(st.frames[b], grey.data(), grey.size());
         if (import_frames) st.detector->ImportHostFrame(st.frames[b], st.frame_alloc);
         if (import_frames && st.detector2) st.detector2->ImportHostFrame(st.frames[b], st.frame_alloc);
       }

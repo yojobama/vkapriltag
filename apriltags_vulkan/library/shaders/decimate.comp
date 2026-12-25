@@ -1,5 +1,5 @@
 #version 450
-// Down-samples the grayscale image by kDecimation, keeping one pixel per
+// Down-samples the greyscale image by kDecimation, keeping one pixel per
 // kDecimation x kDecimation block (copies, does not average).
 //
 // The source is packed four 8-bit pixels per uint32 (little-endian) and is
@@ -9,7 +9,7 @@ layout(local_size_x_id = 0, local_size_x = 16, local_size_y_id = 1, local_size_y
 // Specialisation constant, resolved at pipeline creation.
 layout(constant_id = 3) const uint kDecimation = 2u;
 
-layout(std430, binding = 0) readonly buffer GrayImage { uint gray_packed[]; };
+layout(std430, binding = 0) readonly buffer GreyImage { uint grey_packed[]; };
 layout(std430, binding = 1) writeonly buffer DecimatedImage { uint decimated[]; };
 
 layout(push_constant) uniform PushConstants {
@@ -26,6 +26,6 @@ void main() {
   uint sy = dy * kDecimation;
 
   uint linear = sy * (pc.decimated_width * kDecimation) + sx;
-  uint word = gray_packed[linear >> 2u];
+  uint word = grey_packed[linear >> 2u];
   decimated[dy * pc.decimated_width + dx] = (word >> ((linear & 3u) * 8u)) & 0xFFu;
 }

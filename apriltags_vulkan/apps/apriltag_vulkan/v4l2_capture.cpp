@@ -110,7 +110,7 @@ void V4l2Capture::Release() {
   fd_ = -1;
 }
 
-bool V4l2Capture::CaptureGrayFrame(std::vector<uint8_t> &out, int timeout_ms) {
+bool V4l2Capture::CaptureGreyFrame(std::vector<uint8_t> &out, int timeout_ms) {
   pollfd pfd{fd_, POLLIN, 0};
   const int ready = poll(&pfd, 1, timeout_ms);
   if (ready < 0 && errno != EINTR) {

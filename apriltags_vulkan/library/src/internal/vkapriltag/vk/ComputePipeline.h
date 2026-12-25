@@ -27,7 +27,7 @@ enum class BarrierKind {
   ComputeTransferAndPredicate,
 };
 
-// Workgroup dimensions, supplied to shaders as specialization constants 0/1/2 and chosen from the
+// Workgroup dimensions, supplied to shaders as specialisation constants 0/1/2 and chosen from the
 // device limits at startup.
 struct WorkgroupSize {
   uint32_t x = 1;
@@ -50,11 +50,11 @@ struct DispatchTrace {
 class ComputePipeline {
  public:
   ComputePipeline() = default;
-  // `extra_specialization_constants` are bound to consecutive constant IDs starting at 3.
+  // `extra_specialisation_constants` are bound to consecutive constant IDs starting at 3.
   ComputePipeline(const Context &ctx, const ShaderSource &shader_source,
                   const std::vector<VkBuffer> &buffers, uint32_t push_constant_bytes,
                   WorkgroupSize workgroup_size,
-                  std::vector<uint32_t> extra_specialization_constants = {});
+                  std::vector<uint32_t> extra_specialisation_constants = {});
   ~ComputePipeline();
 
   ComputePipeline(const ComputePipeline &) = delete;

@@ -599,10 +599,10 @@ TagDecoder::Stats TagDecoder::SumSlotStats() const {
   return stats;
 }
 
-const DetectionList &TagDecoder::Decode(const std::vector<DetectedQuad> &quads, const uint8_t *gray_frame,
+const DetectionList &TagDecoder::Decode(const std::vector<DetectedQuad> &quads, const uint8_t *grey_frame,
                                         uint32_t width, uint32_t height, bool reversed_border) {
   const Image im{
-      .data = gray_frame,
+      .data = grey_frame,
       .width = static_cast<int32_t>(width),
       .height = static_cast<int32_t>(height),
       .stride = static_cast<int32_t>(width),

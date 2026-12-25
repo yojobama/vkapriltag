@@ -100,14 +100,14 @@ void TrackingDetector::SetAsync(bool async) {
   Reset();
 }
 
-const DetectionList &TrackingDetector::Detect(const uint8_t *gray_frame) {
+const DetectionList &TrackingDetector::Detect(const uint8_t *grey_frame) {
   ++frame_index_;
   gpu_->SetAutoPrewarm(!tracking_.enabled);
-  if (tracking_.enabled && tracking_.async) return *DetectAsync(gray_frame);
+  if (tracking_.enabled && tracking_.async) return *DetectAsync(grey_frame);
   if (skip_ > 0) --skip_;
   if (tracking_.enabled && !tracks_.empty() && skip_ == 0 && tracked_run_ + 1 < tracking_.keyframe_interval) {
     Path path = Path::kTracked;
-    if (const DetectionList *dets = TrackFrame(gray_frame, false, &path)) {
+    if (const DetectionList *dets = TrackFrame(grey_frame, false, &path)) {
       ++tracked_run_;
       gpu_->NoteFrame();
       if (tracked_run_ + 1 >= tracking_.keyframe_interval) gpu_->ExpectGpuFrame();
@@ -120,7 +120,7 @@ const DetectionList &TrackingDetector::Detect(const uint8_t *gray_frame) {
     skip_ = backoff_ + 1;
     backoff_ = std::min(backoff_ * 2, tracking_.keyframe_interval);
   }
-  const DetectionList *dets = DetectFull(gray_frame);
+  const DetectionList *dets = DetectFull(grey_frame);
   last_path_ = Path::kFull;
   ++stats_.frames_full;
   if (tracking_.enabled) {
@@ -132,7 +132,7 @@ const DetectionList &TrackingDetector::Detect(const uint8_t *gray_frame) {
   return *dets;
 }
 
-const DetectionList *TrackingDetector::DetectAsync(const uint8_t *gray_frame) {
+const DetectionList *TrackingDetector::DetectAsync(const uint8_t *grey_frame) {
   EnsureBackground();
   {
     std::unique_lock<std::mutex> lock(bg_mutex_);
@@ -141,11 +141,11 @@ const DetectionList *TrackingDetector::DetectAsync(const uint8_t *gray_frame) {
   CollectBackground();
   if (!tracks_.empty()) {
     Path path = Path::kTracked;
-    if (const DetectionList *dets = TrackFrame(gray_frame, true, &path)) {
+    if (const DetectionList *dets = TrackFrame(grey_frame, true, &path)) {
       last_path_ = path;
       ++stats_.frames_tracked;
       if (frame_index_ - last_bg_start_ >= tracking_.async_interval && frame_index_ - last_full_index_ > 2) {
-        StartBackground(gray_frame);
+        StartBackground(grey_frame);
       }
       return dets;
     }
@@ -156,7 +156,7 @@ const DetectionList *TrackingDetector::DetectAsync(const uint8_t *gray_frame) {
     std::lock_guard<std::mutex> lock(bg_mutex_);
     bg_ready_ = false;
   }
-  const DetectionList *dets = DetectFull(gray_frame);
+  const DetectionList *dets = DetectFull(grey_frame);
   last_full_index_ = frame_index_;
   last_path_ = Path::kFull;
   ++stats_.frames_full;
@@ -164,10 +164,10 @@ const DetectionList *TrackingDetector::DetectAsync(const uint8_t *gray_frame) {
   return dets;
 }
 
-const DetectionList *TrackingDetector::DetectFull(const uint8_t *gray_frame) {
-  gpu_->Detect(gray_frame);
+const DetectionList *TrackingDetector::DetectFull(const uint8_t *grey_frame) {
+  gpu_->Detect(grey_frame);
   const std::vector<DetectedQuad> quads = quad_decode_->Decode(gpu_->last_line_fit_points);
-  return &full_decoder_->Decode(quads, gray_frame, config_.width, config_.height, config_.reversed_border);
+  return &full_decoder_->Decode(quads, grey_frame, config_.width, config_.height, config_.reversed_border);
 }
 
 void TrackingDetector::EnsureBackground() {
@@ -190,16 +190,16 @@ void TrackingDetector::StopBackground() {
   bg_thread_.join();
 }
 
-void TrackingDetector::StartBackground(const uint8_t *gray_frame) {
+void TrackingDetector::StartBackground(const uint8_t *grey_frame) {
   {
     std::lock_guard<std::mutex> lock(bg_mutex_);
     if (bg_running_) return;
   }
-  const uint8_t *frame = gray_frame;
+  const uint8_t *frame = grey_frame;
   if (tracking_.async_copy) {
     const auto t0 = std::chrono::steady_clock::now();
     bg_copy_.resize(static_cast<size_t>(config_.width) * config_.height);
-    std::memcpy(bg_copy_.data(), gray_frame, bg_copy_.size());
+    std::memcpy(bg_copy_.data(), grey_frame, bg_copy_.size());
     frame = bg_copy_.data();
     stats_.copy_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   }
@@ -329,7 +329,7 @@ bool TrackingDetector::Accept(const Detection &det, const Track &t, const Detect
 }
 
 // Refines one quad on a box-decimated crop (by d) until it settles; the corners come back in frame pixels.
-bool TrackingDetector::CoarseStart(const uint8_t *gray_frame, const Track &t, int d, DetectedQuad *out) {
+bool TrackingDetector::CoarseStart(const uint8_t *grey_frame, const Track &t, int d, DetectedQuad *out) {
   const int w = static_cast<int>(config_.width), h = static_cast<int>(config_.height);
   const double side = Side(t.p);
   if (side / d < 16.0) return false;
@@ -352,7 +352,7 @@ bool TrackingDetector::CoarseStart(const uint8_t *gray_frame, const Track &t, in
   const int ry1 = std::min(h, static_cast<int>(std::ceil(y1 + pad)));
   const int ow = (rx1 - rx0) / d, oh = (ry1 - ry0) / d;
   if (ow < 16 || oh < 16) return false;
-  BoxDecimate(gray_frame, w, rx0, ry0, ow * d, oh * d, d, &coarse_img_);
+  BoxDecimate(grey_frame, w, rx0, ry0, ow * d, oh * d, d, &coarse_img_);
   const double centre = 0.5 * (d - 1);
   DetectedQuad q;
   for (int k = 0; k < 4; ++k) {
@@ -387,7 +387,7 @@ void TrackingDetector::EnsureCoarse() {
 
 // Decodes from cur[i] for i in `active`, feeding each tag's refined corners back until they stop moving.
 // ok[i] is set when track i decodes as itself and has settled; the last decode's detections come back.
-const DetectionList *TrackingDetector::Solve(const uint8_t *gray_frame, std::vector<size_t> active,
+const DetectionList *TrackingDetector::Solve(const uint8_t *grey_frame, std::vector<size_t> active,
                                               const std::vector<DetectedQuad> &start, std::vector<DetectedQuad> *cur,
                                               std::vector<char> *ok) {
   const DetectionList *dets = nullptr;
@@ -395,7 +395,7 @@ const DetectionList *TrackingDetector::Solve(const uint8_t *gray_frame, std::vec
   for (uint32_t iter = 0; iter < tracking_.max_iterations && !active.empty(); ++iter) {
     std::vector<DetectedQuad> quads;
     for (size_t i : active) quads.push_back((*cur)[i]);
-    dets = &full_decoder_->Decode(quads, gray_frame, config_.width, config_.height, config_.reversed_border);
+    dets = &full_decoder_->Decode(quads, grey_frame, config_.width, config_.height, config_.reversed_border);
     std::vector<size_t> next;
     bool moving = false;
     for (size_t i : active) {
@@ -425,7 +425,7 @@ const DetectionList *TrackingDetector::Solve(const uint8_t *gray_frame, std::vec
   return dets;
 }
 
-const DetectionList *TrackingDetector::TrackFrame(const uint8_t *gray_frame, bool partial, Path *path) {
+const DetectionList *TrackingDetector::TrackFrame(const uint8_t *grey_frame, bool partial, Path *path) {
   const size_t n = tracks_.size();
   const double w = config_.width, h = config_.height;
   std::vector<DetectedQuad> start(n), cur;
@@ -450,7 +450,7 @@ const DetectionList *TrackingDetector::TrackFrame(const uint8_t *gray_frame, boo
     EnsureCoarse();
     const int d0 = std::clamp(static_cast<int>(std::ceil(Speed(tracks_[i]) / 8.0)), 2, 8);
     DetectedQuad q;
-    if (CoarseStart(gray_frame, tracks_[i], d0, &q) || (d0 < 8 && CoarseStart(gray_frame, tracks_[i], 2 * d0, &q))) {
+    if (CoarseStart(grey_frame, tracks_[i], d0, &q) || (d0 < 8 && CoarseStart(grey_frame, tracks_[i], 2 * d0, &q))) {
       start[i] = q;
     } else {
       active.erase(std::find(active.begin(), active.end(), i));
@@ -458,7 +458,7 @@ const DetectionList *TrackingDetector::TrackFrame(const uint8_t *gray_frame, boo
   }
   if (active.empty()) return nullptr;
   cur = start;
-  const DetectionList *solved = Solve(gray_frame, active, start, &cur, &ok);
+  const DetectionList *solved = Solve(grey_frame, active, start, &cur, &ok);
 
   std::vector<size_t> accepted;
   for (size_t i : active) {

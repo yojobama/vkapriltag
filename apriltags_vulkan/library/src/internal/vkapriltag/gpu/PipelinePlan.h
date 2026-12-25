@@ -55,7 +55,7 @@ struct PipelinePlan {
   bool reduce_x4 = false;
 
   // Resolved after the buffers exist (FinalisePlan).
-  bool gray_direct_write = false;
+  bool grey_direct_write = false;
   bool cpu_decimate = false;
   bool cpu_threshold = false;  // the host also thresholds, into the bit masks and the cell list
   bool linefit_direct_read = false;
@@ -73,7 +73,7 @@ PipelinePlan ResolvePlan(const vk::DeviceCaps &caps, const DetectorConfig &confi
 
 // What the allocation of the frame and readback buffers actually returned.
 struct BufferOutcome {
-  bool gray_direct_write = false;
+  bool grey_direct_write = false;
   bool linefit_direct_read = false;
   bool extents_direct_read = false;
   bool decimated_direct_write = false;

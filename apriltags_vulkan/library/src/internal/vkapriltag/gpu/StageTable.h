@@ -43,7 +43,7 @@ constexpr size_t kNumStages = static_cast<size_t>(Stage::kCount);
 
 // The buffers a stage binds, by role; the detector maps a role to its buffer.
 enum class Buf : uint8_t {
-  kGray,
+  kGrey,
   kDecimated,
   kDecimatedView,
   kMinMaxUnfiltered,

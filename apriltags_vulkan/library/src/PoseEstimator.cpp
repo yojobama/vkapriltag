@@ -94,7 +94,7 @@ double Vec3Dot(const Vec3 a, const Vec3 b) {
 }
 
 // Normalises in place; returns false on a (near-)zero vector.
-bool Vec3Normalize(Vec3 v) {
+bool Vec3Normalise(Vec3 v) {
   const double n = std::sqrt(Vec3Dot(v, v));
   if (!(n > 0.0) || !std::isfinite(n)) return false;
   for (int i = 0; i < 3; ++i) v[i] /= n;
@@ -183,7 +183,7 @@ bool Svd3x3(const Mat3 M, Mat3 U, double sv[3], Mat3 V) {
     Vec3 ub = {U[0][b], U[1][b], U[2][b]};
     Vec3 un;
     Vec3Cross(ua, ub, un);
-    if (!Vec3Normalize(un)) {
+    if (!Vec3Normalise(un)) {
       un[0] = 0.0;
       un[1] = 0.0;
       un[2] = 1.0;
@@ -435,13 +435,13 @@ double OrthogonalIteration(const Vec3 *v, const Vec3 *p, Vec3 t, Mat3 R, int n_s
 // Second local minimum of the pose error (Schweighofer/Pinz 2006), libapriltag's
 // fix_pose_ambiguities; writes its rotation to out_R and returns true if one exists.
 bool FixPoseAmbiguities(const Vec3 *v, const Vec3 *p, const Vec3 t, const Mat3 R, Mat3 out_R) {
-  // 1. Build R_t, an orthonormal basis whose third row is t normalized.
+  // 1. Build R_t, an orthonormal basis whose third row is t normalised.
   Vec3 R_t_3 = {t[0], t[1], t[2]};
-  if (!Vec3Normalize(R_t_3)) return false;
+  if (!Vec3Normalise(R_t_3)) return false;
 
   // Gram-Schmidt e_x against R_t_3; degenerate (rejected) when t is parallel to e_x.
   Vec3 R_t_1 = {1.0 - R_t_3[0] * R_t_3[0], -R_t_3[0] * R_t_3[1], -R_t_3[0] * R_t_3[2]};
-  if (!Vec3Normalize(R_t_1)) return false;
+  if (!Vec3Normalise(R_t_1)) return false;
 
   Vec3 R_t_2;
   Vec3Cross(R_t_3, R_t_1, R_t_2);

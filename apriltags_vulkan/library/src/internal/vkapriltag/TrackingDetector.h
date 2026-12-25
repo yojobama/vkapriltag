@@ -74,9 +74,9 @@ class TrackingDetector {
   TrackingDetector(const TrackingDetector &) = delete;
   TrackingDetector &operator=(const TrackingDetector &) = delete;
 
-  // Detects the tags of one grayscale frame; the buffer must hold the configured width*height bytes (the
+  // Detects the tags of one greyscale frame; the buffer must hold the configured width*height bytes (the
   // size is not checked). Returns detections owned by this object, valid until the next Detect().
-  const DetectionList &Detect(const uint8_t *gray_frame);
+  const DetectionList &Detect(const uint8_t *grey_frame);
 
   // Forgets every track, so the next frame runs the full detector.
   void Reset();
@@ -119,23 +119,23 @@ class TrackingDetector {
   };
 
   static double Speed(const Track &t);
-  const DetectionList *DetectFull(const uint8_t *gray_frame);
-  const DetectionList *DetectAsync(const uint8_t *gray_frame);
+  const DetectionList *DetectFull(const uint8_t *grey_frame);
+  const DetectionList *DetectAsync(const uint8_t *grey_frame);
   // Tracks every entry of tracks_ on the frame. Not partial: all or nullptr. Partial: the tracks that
   // succeed (nullptr if none).
-  const DetectionList *TrackFrame(const uint8_t *gray_frame, bool partial, Path *path);
-  const DetectionList *Solve(const uint8_t *gray_frame, std::vector<size_t> active,
+  const DetectionList *TrackFrame(const uint8_t *grey_frame, bool partial, Path *path);
+  const DetectionList *Solve(const uint8_t *grey_frame, std::vector<size_t> active,
                              const std::vector<DetectedQuad> &start, std::vector<DetectedQuad> *cur,
                              std::vector<char> *ok);
   void PredictQuad(const Track &t, DetectedQuad *q) const;
   bool Accept(const Detection &det, const Track &t, const DetectedQuad &from) const;
-  bool CoarseStart(const uint8_t *gray_frame, const Track &t, int d, DetectedQuad *out);
+  bool CoarseStart(const uint8_t *grey_frame, const Track &t, int d, DetectedQuad *out);
   void EnsureCoarse();
   void UpdateTracks(const DetectionList &dets);
   void EnsureBackground();
   void StopBackground();
   void BackgroundMain();
-  void StartBackground(const uint8_t *gray_frame);
+  void StartBackground(const uint8_t *grey_frame);
   void CollectBackground();
 
   DetectorConfig config_;

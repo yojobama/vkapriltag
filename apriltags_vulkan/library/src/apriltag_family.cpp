@@ -16,6 +16,6 @@ void teardown_tag_family(const apriltag_vulkan::Family **tf, const char *) { *tf
 void print_detections(const std::vector<apriltag_vulkan::Detection> &detections) {
   for (const apriltag_vulkan::Detection &det : detections) {
     std::cout << "tag #: " << det.id << "  hamming: " << det.hamming << "  margin: " << det.decision_margin
-              << "  center: (" << det.c[0] << ", " << det.c[1] << ")" << std::endl;
+              << "  centre: (" << det.c[0] << ", " << det.c[1] << ")" << std::endl;
   }
 }

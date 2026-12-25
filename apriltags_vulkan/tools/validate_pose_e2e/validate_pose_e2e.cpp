@@ -134,7 +134,7 @@ struct Stat3 {
   double mean = 0.0, median = 0.0, worst = 0.0;
 };
 
-Stat3 Summarize(std::vector<double> v) {
+Stat3 Summarise(std::vector<double> v) {
   Stat3 s;
   if (v.empty()) return s;
   std::sort(v.begin(), v.end());
@@ -450,8 +450,8 @@ int Run(int argc, char **argv) {
     }
     summary.matched = static_cast<int>(img_rot.size());
     if (!img_rot.empty()) {
-      const Stat3 rs = Summarize(img_rot);
-      const Stat3 ds = Summarize(img_dt_rel);
+      const Stat3 rs = Summarise(img_rot);
+      const Stat3 ds = Summarise(img_dt_rel);
       summary.mean_rot = rs.mean;
       summary.worst_rot = rs.worst;
       summary.mean_dt_rel = ds.mean;
@@ -483,10 +483,10 @@ int Run(int argc, char **argv) {
             << images_zero_matched << " with zero matched tags)" << std::endl;
 
   if (!all_rot_deg.empty()) {
-    const Stat3 rs = Summarize(all_rot_deg);
-    const Stat3 ds = Summarize(all_dt_rel);
-    const Stat3 rr = Summarize(all_rot_resolved);
-    const Stat3 cs = Summarize(all_corner_rms);
+    const Stat3 rs = Summarise(all_rot_deg);
+    const Stat3 ds = Summarise(all_dt_rel);
+    const Stat3 rr = Summarise(all_rot_resolved);
+    const Stat3 cs = Summarise(all_corner_rms);
     std::cout << "Aggregate over " << all_rot_deg.size() << " matched tag(s) across all images:"
               << std::endl;
     std::printf("  corner RMS (px):             mean=%.6f  median=%.6f  worst=%.6f\n", cs.mean,

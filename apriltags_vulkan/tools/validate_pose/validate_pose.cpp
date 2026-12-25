@@ -257,7 +257,7 @@ SynthCase MakeSynthCase(const CameraIntrinsics &intr, double tagsize, double dis
     c.corners[i][1] = intr.fy * cam[1] / cam[2] + intr.cy;
   }
 
-  // H from normalized tag coordinates to pixels, as the detector produces it.
+  // H from normalised tag coordinates to pixels, as the detector produces it.
   zarray_t *corr = zarray_create(sizeof(float[4]));
   const float norm[4][2] = {{-1, 1}, {1, 1}, {1, -1}, {-1, -1}};
   for (int i = 0; i < 4; ++i) {
@@ -507,9 +507,9 @@ int Run(int argc, char **argv) {
 
   // ---------------- real detections ----------------
   if (!data_path.empty()) {
-    std::vector<uint8_t> gray;
+    std::vector<uint8_t> grey;
     uint32_t width = 0, height = 0;
-    if (!apriltag_vulkan::LoadGrayPgm(data_path, &gray, &width, &height)) {
+    if (!apriltag_vulkan::LoadGreyPgm(data_path, &grey, &width, &height)) {
       std::fprintf(stderr, "could not load %s as a P5 PGM\n", data_path.c_str());
       return 1;
     }
@@ -532,11 +532,11 @@ int Run(int argc, char **argv) {
     apriltag_vulkan::QuadDecode quad_decode(cfg);
     apriltag_vulkan::TagDecoder tag_decoder(decoder_config, decimation);
 
-    detector.Detect(gray.data());
+    detector.Detect(grey.data());
     const std::vector<apriltag_vulkan::DetectedQuad> quads =
         quad_decode.Decode(detector.last_line_fit_points);
     const apriltag_vulkan::DetectionList &dets =
-        tag_decoder.Decode(quads, gray.data(), width, height, cfg.reversed_border);
+        tag_decoder.Decode(quads, grey.data(), width, height, cfg.reversed_border);
 
     LadderStats real;
     int real_cases = 0;
@@ -598,7 +598,7 @@ int Run(int argc, char **argv) {
       // `est` runs the full iteration count, `early_est` uses the default convergence tolerance.
       const PoseEstimator early_est(intr, tagsize, 1);
       double our_best = 1e30, our_total = 0.0;
-      double sink = 0.0;  // keeps the calls from being optimized away
+      double sink = 0.0;  // keeps the calls from being optimised away
       for (int i = 0; i < timing_iters; ++i) {
         const double s = NowMs();
         const TagPose p = est.Estimate(corners, H);

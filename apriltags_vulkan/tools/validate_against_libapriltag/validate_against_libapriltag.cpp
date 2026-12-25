@@ -89,9 +89,9 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  std::vector<uint8_t> gray;
+  std::vector<uint8_t> grey;
   uint32_t width = 0, height = 0;
-  if (!apriltag_vulkan::LoadGrayPgm(pgm_path, &gray, &width, &height)) {
+  if (!apriltag_vulkan::LoadGreyPgm(pgm_path, &grey, &width, &height)) {
     std::cerr << "Failed to load PGM: " << pgm_path << std::endl;
     return 1;
   }
@@ -143,7 +143,7 @@ int main(int argc, char **argv) {
 
     for (int it = 0; it < iterations; ++it) {
       const auto t0 = std::chrono::steady_clock::now();
-      detector.Detect(gray.data());
+      detector.Detect(grey.data());
       profile = detector.last_profile();
       gpu_totals.push_back(profile.total_ms);
 
@@ -154,7 +154,7 @@ int main(int argc, char **argv) {
           std::chrono::duration<double, std::milli>(t_quad1 - t_quad0).count());
 
       const auto t_dec0 = std::chrono::steady_clock::now();
-      ours = &tag_decoder.Decode(quads, gray.data(), width, height, config.reversed_border);
+      ours = &tag_decoder.Decode(quads, grey.data(), width, height, config.reversed_border);
       const auto t_dec1 = std::chrono::steady_clock::now();
       tag_decode_totals.push_back(
           std::chrono::duration<double, std::milli>(t_dec1 - t_dec0).count());
@@ -226,7 +226,7 @@ int main(int argc, char **argv) {
         .width = static_cast<int32_t>(width),
         .height = static_cast<int32_t>(height),
         .stride = static_cast<int32_t>(width),
-        .buf = gray.data(),
+        .buf = grey.data(),
     };
     const auto t2 = std::chrono::steady_clock::now();
     zarray_t *ref = apriltag_detector_detect(td_ref, &im);

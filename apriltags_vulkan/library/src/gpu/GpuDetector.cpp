@@ -194,8 +194,8 @@ GpuDetector::GpuDetector(vk::Context &ctx, vk::Lane &lane, vk::Lane *transfer_la
   }
   ipoint_capacity_ = qbp_capacity_;
 
-  // The grayscale frame is uploaded packed, four 8-bit pixels per uint32, the last word padded.
-  gray_words_ = (config_.width * config_.height + 3u) / 4u;
+  // The greyscale frame is uploaded packed, four 8-bit pixels per uint32, the last word padded.
+  grey_words_ = (config_.width * config_.height + 3u) / 4u;
 
 
   // Every dispatch must fit maxComputeWorkGroupCount[0]. The per-pixel ones are checked here; the
@@ -275,16 +275,16 @@ void GpuDetector::CreateBuffers() {
   // Host-visible device memory written directly where the device has it (unified memory, or a
   // discrete GPU's mappable window); otherwise device-local, filled through a persistently mapped
   // staging buffer.
-  gray_buf_ = vk::Buffer(
-      ctx_, VkDeviceSize(gray_words_) * 4,
+  grey_buf_ = vk::Buffer(
+      ctx_, VkDeviceSize(grey_words_) * 4,
       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
       vk::MemoryKind::DeviceLocalMapped,
       transfer_lane_ != nullptr ? ctx_.queue_families() : std::vector<uint32_t>{});
-  device_bytes_ += gray_buf_.size();
-  plan_.gray_direct_write = gray_buf_.host_visible();
+  device_bytes_ += grey_buf_.size();
+  plan_.grey_direct_write = grey_buf_.host_visible();
 
-  if (!plan_.gray_direct_write) {
-    upload_staging_ = vk::Buffer(ctx_, VkDeviceSize(gray_words_) * 4,
+  if (!plan_.grey_direct_write) {
+    upload_staging_ = vk::Buffer(ctx_, VkDeviceSize(grey_words_) * 4,
                                  VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::MemoryKind::HostVisible);
   }
   counter_staging_ = vk::Buffer(ctx_, kCounterStagingBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -366,7 +366,7 @@ void GpuDetector::CreateBuffers() {
   plan_.linefit_direct_read = line_fit_points_buf_.host_visible() && line_fit_points_buf_.host_cached();
 
   FinalisePlan(plan_, ctx_.caps(), env_, transfer_lane_ != nullptr,
-               BufferOutcome{plan_.gray_direct_write, plan_.linefit_direct_read, plan_.extents_direct_read,
+               BufferOutcome{plan_.grey_direct_write, plan_.linefit_direct_read, plan_.extents_direct_read,
                              decimated_buf_.host_visible() && decimated_buf_.coherent(),
                              cell_list_buf_.host_visible() && cell_list_buf_.coherent() && thresholded_buf_.host_visible() &&
                                  thresholded_buf_.coherent() && cell_args_buf_.host_visible() && cell_args_buf_.coherent()});
@@ -429,9 +429,9 @@ void GpuDetector::EnsureReadbackCapacity(VkDeviceSize bytes) {
 
 VkBuffer GpuDetector::Handle(Buf role) const {
   switch (role) {
-    case Buf::kGray: return gray_buf_.get();
+    case Buf::kGrey: return grey_buf_.get();
     case Buf::kDecimated: return decimated_buf_.get();
-    case Buf::kDecimatedView: return plan_.alias_decimated ? gray_buf_.get() : decimated_buf_.get();
+    case Buf::kDecimatedView: return plan_.alias_decimated ? grey_buf_.get() : decimated_buf_.get();
     case Buf::kMinMaxUnfiltered: return minmax_unfiltered_buf_.get();
     case Buf::kMinMaxFiltered: return minmax_filtered_buf_.get();
     case Buf::kContrastFloor: return contrast_floor_buf_.get();
@@ -537,7 +537,7 @@ void GpuDetector::AddImportedFrame(const uint8_t *key, vk::Buffer buffer, bool y
       ShaderPath(yuyv ? (u8 ? "decimate_yuyv_u8" : "decimate_yuyv")
                       : plan_.box_decimate ? (u8 ? "decimate_box_u8" : "decimate_box")
                                       : (u8 ? "decimate_u8" : "decimate")),
-      {buffer.get(), plan_.alias_decimated ? gray_buf_.get() : decimated_buf_.get()}, 8, plan_.wg2d,
+      {buffer.get(), plan_.alias_decimated ? grey_buf_.get() : decimated_buf_.get()}, 8, plan_.wg2d,
       {config_.decimation});
   frame.buffer = std::move(buffer);
   imported_frames_.push_back(std::move(frame));
@@ -572,7 +572,7 @@ struct GpuDetector::FrameStart {
   Clock::time_point t_begin, t_upload0, t_upload1;
   uint64_t submits_at_start = 0;
   const ImportedFrame *imported = nullptr;
-  VkDeviceSize gray_bytes = 0;
+  VkDeviceSize grey_bytes = 0;
 };
 
 void GpuDetector::RecordInitScan(VkCommandBuffer cmd) {
@@ -697,14 +697,14 @@ void GpuDetector::RecordFrameHead(VkCommandBuffer cmd, const ImportedFrame *impo
                                   uint32_t chunk) {
   using vk::BarrierKind;
   const uint32_t pixels = decimated_width_ * decimated_height_;
-  const VkDeviceSize gray_bytes = VkDeviceSize(config_.width) * config_.height;
+  const VkDeviceSize grey_bytes = VkDeviceSize(config_.width) * config_.height;
 
   struct { uint32_t dw, dh; } dwdh_pc{decimated_width_, decimated_height_};
 
   // One reset covers every span's timestamp pair for the frame (see vk::QueryPool).
   timestamp_pool_.Reset(cmd);
-  if (!plan_.gray_direct_write && !plan_.cpu_decimate && imported == nullptr && transfer_lane_ == nullptr) {
-    gray_buf_.RecordCopyFrom(cmd, upload_staging_, gray_bytes);
+  if (!plan_.grey_direct_write && !plan_.cpu_decimate && imported == nullptr && transfer_lane_ == nullptr) {
+    grey_buf_.RecordCopyFrom(cmd, upload_staging_, grey_bytes);
   }
   timestamp_pool_.WriteTimestamp(cmd, SpanStart(kSpanClear));
   qbp_counter_buf_.FillZero(cmd);
@@ -1109,11 +1109,11 @@ void GpuDetector::SubmitTimed(const Submission &s) {
   last_profile_.cpu_submit_wait_ms += MsSince(t0, Clock::now());
 }
 
-void GpuDetector::Detect(const uint8_t *gray_frame) {
+void GpuDetector::Detect(const uint8_t *grey_frame) {
   if (keepalive_) keepalive_->Touch(auto_prewarm_.load(std::memory_order_relaxed));
-  refiner_frame_ = refiner_ != nullptr ? gray_frame : nullptr;
+  refiner_frame_ = refiner_ != nullptr ? grey_frame : nullptr;
   try {
-    DetectFrame(gray_frame);
+    DetectFrame(grey_frame);
   } catch (...) {
     DropPendingWait();
     throw;
@@ -1142,20 +1142,20 @@ void GpuDetector::DropPendingWait() noexcept {
   }
 }
 
-void GpuDetector::UploadThresholded(const uint8_t *gray_frame) {
+void GpuDetector::UploadThresholded(const uint8_t *grey_frame) {
   const uint64_t bytes = uint64_t(config_.width) * config_.height;
   const bool shared = decimation_pool_ && decimation_pool_->threads() > 1 && bytes >= kParallelDecimationBytes;
-  cpu_threshold_->Run(gray_frame,
+  cpu_threshold_->Run(grey_frame,
                       {static_cast<uint8_t *>(decimated_buf_.mapped()), static_cast<uint8_t *>(thresholded_buf_.mapped()),
                        static_cast<uint32_t *>(cell_list_buf_.mapped()), static_cast<uint32_t *>(cell_args_buf_.mapped())},
                       shared ? decimation_pool_.get() : nullptr, shared ? 2 * decimation_pool_->threads() : 1);
 }
 
-void GpuDetector::UploadDecimated(const uint8_t *gray_frame) {
+void GpuDetector::UploadDecimated(const uint8_t *grey_frame) {
   const uint32_t d = config_.decimation, rows = config_.height / d;
   const size_t row_bytes = static_cast<size_t>(config_.width / d) * (plan_.u8 ? 1 : 4);
   auto band = [&](uint32_t first, uint32_t last) {
-    CpuDecimate(gray_frame + size_t(first) * d * config_.width, config_.width, (last - first) * d, d, plan_.box_decimate,
+    CpuDecimate(grey_frame + size_t(first) * d * config_.width, config_.width, (last - first) * d, d, plan_.box_decimate,
                 !plan_.u8, static_cast<uint8_t *>(decimated_buf_.mapped()) + first * row_bytes);
   };
   const uint64_t bytes = uint64_t(config_.width) * config_.height;
@@ -1169,9 +1169,9 @@ void GpuDetector::UploadDecimated(const uint8_t *gray_frame) {
   });
 }
 
-void GpuDetector::DetectFrame(const uint8_t *gray_frame) {
+void GpuDetector::DetectFrame(const uint8_t *grey_frame) {
   if (!plan_.fused_submits) {
-    DetectUnfused(gray_frame);
+    DetectUnfused(grey_frame);
     return;
   }
 
@@ -1180,33 +1180,33 @@ void GpuDetector::DetectFrame(const uint8_t *gray_frame) {
   frame_first_submit_ns_ = 0;
   last_profile_ = DetectProfile{};
   frame.submits_at_start = lane_.submit_count;
-  frame.gray_bytes = VkDeviceSize(config_.width) * config_.height;
+  frame.grey_bytes = VkDeviceSize(config_.width) * config_.height;
 
   // ------------------------------------------------------------------
   // Upload: one memcpy of the raw 8-bit frame.
   // ------------------------------------------------------------------
   frame.t_upload0 = Clock::now();
   for (const ImportedFrame &f : imported_frames_) {
-    if (f.key == gray_frame) frame.imported = &f;
+    if (f.key == grey_frame) frame.imported = &f;
   }
   if (frame.imported != nullptr) {
     // Imported: the GPU reads the caller's buffer directly.
   } else if (plan_.cpu_threshold) {
-    UploadThresholded(gray_frame);
+    UploadThresholded(grey_frame);
   } else if (plan_.cpu_decimate) {
-    UploadDecimated(gray_frame);
-  } else if (plan_.gray_direct_write) {
-    gray_buf_.Write(gray_frame, frame.gray_bytes);
+    UploadDecimated(grey_frame);
+  } else if (plan_.grey_direct_write) {
+    grey_buf_.Write(grey_frame, frame.grey_bytes);
   } else {
-    upload_staging_.Write(gray_frame, frame.gray_bytes);
+    upload_staging_.Write(grey_frame, frame.grey_bytes);
   }
   frame.t_upload1 = Clock::now();
-  if (transfer_lane_ != nullptr && !plan_.gray_direct_write && frame.imported == nullptr) {
+  if (transfer_lane_ != nullptr && !plan_.grey_direct_write && frame.imported == nullptr) {
     // The staged frame is copied on the transfer queue; the first compute submission waits for it.
     VkCommandBuffer tcmd = transfer_lane_->BeginCommands();
-    // The previous frame's copy into gray_buf_ was the last write on this queue.
+    // The previous frame's copy into grey_buf_ was the last write on this queue.
     vk::ComputePipeline::TransferWriteBarrier(tcmd);
-    gray_buf_.RecordCopyFrom(tcmd, upload_staging_, frame.gray_bytes);
+    grey_buf_.RecordCopyFrom(tcmd, upload_staging_, frame.grey_bytes);
     transfer_lane_->SubmitSignal(tcmd, upload_semaphore_);
     pending_wait_ = upload_semaphore_;
   }
@@ -1365,7 +1365,7 @@ void GpuDetector::FinishFused(const FrameStart &frame, Clock::time_point t_submi
   last_profile_.gpu_ms = last_profile_.threshold_label_ms + last_profile_.boundary_ms +
                          last_profile_.sort_group_ms + last_profile_.linefit_ms;
   last_profile_.total_ms = MsSince(frame.t_begin, t_end);
-  last_profile_.upload_bytes = frame.gray_bytes;
+  last_profile_.upload_bytes = frame.grey_bytes;
   last_profile_.readback_bytes = 16;  // the counter slots; both payloads are read in place
   last_profile_.selected_blobs = selected_blobs;
   last_profile_.points = num_points;
@@ -1382,7 +1382,7 @@ void GpuDetector::FinishFused(const FrameStart &frame, Clock::time_point t_submi
 
 // The flow for devices without host-visible, cached readbacks: dispatches are sized from counts
 // read between submissions, so it records every frame.
-void GpuDetector::DetectUnfused(const uint8_t *gray_frame) {
+void GpuDetector::DetectUnfused(const uint8_t *grey_frame) {
   using vk::BarrierKind;
   const auto t_begin = Clock::now();
   frame_first_submit_ns_ = 0;
@@ -1390,7 +1390,7 @@ void GpuDetector::DetectUnfused(const uint8_t *gray_frame) {
   const uint64_t submits_at_start = lane_.submit_count;
 
   const uint32_t pixels = decimated_width_ * decimated_height_;
-  const VkDeviceSize gray_bytes = VkDeviceSize(config_.width) * config_.height;
+  const VkDeviceSize grey_bytes = VkDeviceSize(config_.width) * config_.height;
 
   // ------------------------------------------------------------------
   // Upload: one memcpy of the raw 8-bit frame.
@@ -1398,25 +1398,25 @@ void GpuDetector::DetectUnfused(const uint8_t *gray_frame) {
   const auto t_upload0 = Clock::now();
   const ImportedFrame *imported = nullptr;
   for (const ImportedFrame &f : imported_frames_) {
-    if (f.key == gray_frame) imported = &f;
+    if (f.key == grey_frame) imported = &f;
   }
   if (imported != nullptr) {
   } else if (plan_.cpu_threshold) {
-    UploadThresholded(gray_frame);
+    UploadThresholded(grey_frame);
   } else if (plan_.cpu_decimate) {
-    UploadDecimated(gray_frame);
-  } else if (plan_.gray_direct_write) {
-    gray_buf_.Write(gray_frame, gray_bytes);
+    UploadDecimated(grey_frame);
+  } else if (plan_.grey_direct_write) {
+    grey_buf_.Write(grey_frame, grey_bytes);
   } else {
-    upload_staging_.Write(gray_frame, gray_bytes);
+    upload_staging_.Write(grey_frame, grey_bytes);
   }
   const auto t_upload1 = Clock::now();
-  if (transfer_lane_ != nullptr && !plan_.gray_direct_write && imported == nullptr) {
+  if (transfer_lane_ != nullptr && !plan_.grey_direct_write && imported == nullptr) {
     // The staged frame is copied on the transfer queue; the first compute submission waits for it.
     VkCommandBuffer tcmd = transfer_lane_->BeginCommands();
-    // The previous frame's copy into gray_buf_ was the last write on this queue.
+    // The previous frame's copy into grey_buf_ was the last write on this queue.
     vk::ComputePipeline::TransferWriteBarrier(tcmd);
-    gray_buf_.RecordCopyFrom(tcmd, upload_staging_, gray_bytes);
+    grey_buf_.RecordCopyFrom(tcmd, upload_staging_, grey_bytes);
     transfer_lane_->SubmitSignal(tcmd, upload_semaphore_);
     pending_wait_ = upload_semaphore_;
   }
@@ -1430,8 +1430,8 @@ void GpuDetector::DetectUnfused(const uint8_t *gray_frame) {
   VkCommandBuffer cmd = BeginTimedCommands();
   // One reset covers every span's timestamp pair for the frame (see vk::QueryPool).
   timestamp_pool_.Reset(cmd);
-  if (!plan_.gray_direct_write && !plan_.cpu_decimate && imported == nullptr && transfer_lane_ == nullptr) {
-    gray_buf_.RecordCopyFrom(cmd, upload_staging_, gray_bytes);
+  if (!plan_.grey_direct_write && !plan_.cpu_decimate && imported == nullptr && transfer_lane_ == nullptr) {
+    grey_buf_.RecordCopyFrom(cmd, upload_staging_, grey_bytes);
   }
   timestamp_pool_.WriteTimestamp(cmd, SpanStart(kSpanClear));
   qbp_counter_buf_.FillZero(cmd);
@@ -1665,7 +1665,7 @@ void GpuDetector::DetectUnfused(const uint8_t *gray_frame) {
   last_profile_.gpu_ms = last_profile_.threshold_label_ms + last_profile_.boundary_ms +
                          last_profile_.sort_group_ms + last_profile_.linefit_ms;
   last_profile_.total_ms = MsSince(t_begin, t_end);
-  last_profile_.upload_bytes = gray_bytes;
+  last_profile_.upload_bytes = grey_bytes;
   last_profile_.readback_bytes = extents_bytes + linefit_bytes + 16;
   last_profile_.selected_blobs = num_selected_blobs;
   last_profile_.points = num_points;
@@ -1694,9 +1694,9 @@ std::string GpuDetector::DescribeSizing() const {
   }
   os << ", blob capacity " << config_.max_blobs;
   os << ", device memory " << (device_bytes_ / (1024 * 1024)) << " MiB";
-  os << ", gray upload "
+  os << ", grey upload "
      << (plan_.cpu_decimate ? "decimated on the CPU into mapped device memory"
-         : plan_.gray_direct_write ? "direct (mapped device memory)" : "staged");
+         : plan_.grey_direct_write ? "direct (mapped device memory)" : "staged");
   // Whether the line-fit readback avoided its copies depends on a host-cached memory type.
   os << ", linefit readback " << (plan_.linefit_direct_read ? "direct (host-cached)" : "staged");
   os << ", uf_compress skip "

@@ -16,7 +16,7 @@ namespace apriltag_vulkan::vk {
 
 // Device selection tunables; some are overridden by an environment variable or an Options setting.
 struct ContextOptions {
-  // Permit a software rasterizer (any VK_PHYSICAL_DEVICE_TYPE_CPU device) to be selected.
+  // Permit a software rasteriser (any VK_PHYSICAL_DEVICE_TYPE_CPU device) to be selected.
   // Env override: APRILTAG_VK_ALLOW_CPU=1
   bool allow_cpu_device = false;
 

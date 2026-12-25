@@ -180,7 +180,7 @@ apriltags_vulkan/
   ARCHITECTURE.md  DECISIONS.md  PERFORMANCE.md  DESIGN.md
 ```
 
-## License
+## Licence
 
 Licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution: this project is based on frc971's
 `apriltags_cuda` and contains code derived from AprilRobotics' `apriltag` (BSD-2-Clause): the tag family code tables and the decode

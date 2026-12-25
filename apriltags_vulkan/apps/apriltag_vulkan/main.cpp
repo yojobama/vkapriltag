@@ -16,12 +16,12 @@ namespace {
 volatile std::sig_atomic_t g_stop = 0;
 void HandleSignal(int) { g_stop = 1; }
 
-// Dumps a grayscale frame as a binary PGM (P5) for visual checking.
-void DumpPgm(const std::string &path, const std::vector<uint8_t> &gray, uint32_t width,
+// Dumps a greyscale frame as a binary PGM (P5) for visual checking.
+void DumpPgm(const std::string &path, const std::vector<uint8_t> &grey, uint32_t width,
             uint32_t height) {
   std::ofstream f(path, std::ios::binary);
   f << "P5\n" << width << " " << height << "\n255\n";
-  f.write(reinterpret_cast<const char *>(gray.data()), gray.size());
+  f.write(reinterpret_cast<const char *>(grey.data()), grey.size());
 }
 
 // A positive integer argument up to 65535; throws std::invalid_argument otherwise.
@@ -99,7 +99,7 @@ int main(int argc, char **argv) {
     options.refine_edges = false;  // Set to true to refine each quad's corners before decoding.
     apriltag_vulkan::Detector detector(options);
 
-    std::vector<uint8_t> gray;
+    std::vector<uint8_t> grey;
     uint64_t frame_index = 0;
     std::cout << "AprilTag Vulkan detector running on " << device << " (" << width << "x"
              << height << "), tag family " << family_name << ". Press Ctrl+C to stop."
@@ -107,9 +107,9 @@ int main(int argc, char **argv) {
 
     while (!g_stop) {
       // A short timeout keeps Ctrl+C responsive when the stream stalls.
-      if (!capture.CaptureGrayFrame(gray, 200)) continue;
+      if (!capture.CaptureGreyFrame(grey, 200)) continue;
 
-      const apriltag_vulkan::Result &result = detector.Detect(gray.data());
+      const apriltag_vulkan::Result &result = detector.Detect(grey.data());
       const apriltag_vulkan::Timing &timing = result.timing;
 
       std::cout << "Frame " << frame_index << ": " << timing.candidates << " candidate quad(s), "
@@ -123,7 +123,7 @@ int main(int argc, char **argv) {
 
       if (!dump_path.empty() && dump_every_n_frames > 0 &&
           frame_index % dump_every_n_frames == 0) {
-        DumpPgm(dump_path, gray, width, height);
+        DumpPgm(dump_path, grey, width, height);
       }
 
       ++frame_index;

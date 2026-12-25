@@ -62,11 +62,11 @@ class TagDecoder {
   TagDecoder(const TagDecoder &) = delete;
   TagDecoder &operator=(const TagDecoder &) = delete;
 
-  // Decodes `quads` against the full-resolution grayscale frame. `reversed_border` must match the border
+  // Decodes `quads` against the full-resolution greyscale frame. `reversed_border` must match the border
   // polarity of the family (one polarity per run). Returns detections owned by this TagDecoder, valid
   // until the next Decode() or destruction. The pointer overload takes a tightly packed frame.
   const DetectionList &Decode(const std::vector<DetectedQuad> &quads, const Image &image, bool reversed_border);
-  const DetectionList &Decode(const std::vector<DetectedQuad> &quads, const uint8_t *gray_frame, uint32_t width,
+  const DetectionList &Decode(const std::vector<DetectedQuad> &quads, const uint8_t *grey_frame, uint32_t width,
                               uint32_t height, bool reversed_border);
 
   // Timings of the last Decode(), filled only while profiling is enabled; CPU times are summed

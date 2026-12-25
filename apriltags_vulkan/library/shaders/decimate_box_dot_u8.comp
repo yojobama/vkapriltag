@@ -8,7 +8,7 @@
 layout(local_size_x_id = 0, local_size_x = 16, local_size_y_id = 1, local_size_y = 16) in;
 layout(constant_id = 3) const uint kDecimation = 2u;
 
-layout(std430, binding = 0) readonly buffer GrayImage { uint gray_packed[]; };
+layout(std430, binding = 0) readonly buffer GreyImage { uint grey_packed[]; };
 layout(std430, binding = 1) writeonly buffer DecimatedImage { uint8_t decimated[]; };
 
 layout(push_constant) uniform PushConstants {
@@ -28,7 +28,7 @@ void main() {
   uint sum = 0u;
   for (uint y = 0u; y < kDecimation; ++y) {
     uint linear = (dy * kDecimation + y) * stride + dx * kDecimation;
-    sum += dotPacked4x8EXT(gray_packed[linear >> 2u], weights);
+    sum += dotPacked4x8EXT(grey_packed[linear >> 2u], weights);
   }
   uint mean = (sum + (kDecimation * kDecimation) / 2u) / (kDecimation * kDecimation);
   decimated[dy * pc.decimated_width + dx] = uint8_t(mean);

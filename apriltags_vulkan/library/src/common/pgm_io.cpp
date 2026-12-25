@@ -32,7 +32,7 @@ bool ReadHeaderToken(std::istream &in, int *value) {
 
 }  // namespace
 
-bool LoadGrayPgm(const std::string &path, std::vector<uint8_t> *out_pixels, uint32_t *out_width,
+bool LoadGreyPgm(const std::string &path, std::vector<uint8_t> *out_pixels, uint32_t *out_width,
                  uint32_t *out_height) {
   std::ifstream f(path, std::ios::binary);
   if (!f) return false;

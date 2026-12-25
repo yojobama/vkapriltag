@@ -21,7 +21,7 @@ class V4l2Capture {
   // Waits up to `timeout_ms` for the next frame and extracts its luma plane into `out` (resized
   // to width() * height()). Returns false on a timeout, a signal or a frame the driver marked bad;
   // throws std::runtime_error on V4L2 failure.
-  bool CaptureGrayFrame(std::vector<uint8_t> &out, int timeout_ms);
+  bool CaptureGreyFrame(std::vector<uint8_t> &out, int timeout_ms);
 
  private:
   struct MappedBuffer {

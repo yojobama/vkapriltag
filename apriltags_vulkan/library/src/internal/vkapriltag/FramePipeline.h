@@ -34,13 +34,13 @@ class FramePipeline {
   // Frames in flight before a Push() returns detections: 1, or 2 with a second detector.
   size_t depth() const { return slots_.size(); }
 
-  // Starts the GPU pass for `gray_frame` and decodes the frame pushed depth() calls earlier
+  // Starts the GPU pass for `grey_frame` and decodes the frame pushed depth() calls earlier
   // meanwhile. Returns that frame's detections (nullptr until depth() frames have been pushed),
-  // owned by the TagDecoder and valid until the next Push()/Flush(). `gray_frame` must stay valid
+  // owned by the TagDecoder and valid until the next Push()/Flush(). `grey_frame` must stay valid
   // until depth() further Push()/Flush() calls have returned. Rethrows any exception from the GPU
   // pass; throws std::invalid_argument if width or height differ from the detector's config.
-  // `decode_frame`, when set, is the greyscale image the CPU tail reads instead of `gray_frame`.
-  const DetectionList *Push(const uint8_t *gray_frame, uint32_t width, uint32_t height, bool reversed_border,
+  // `decode_frame`, when set, is the greyscale image the CPU tail reads instead of `grey_frame`.
+  const DetectionList *Push(const uint8_t *grey_frame, uint32_t width, uint32_t height, bool reversed_border,
                             const uint8_t *decode_frame = nullptr);
 
   // Whether a frame in flight still reads this buffer.

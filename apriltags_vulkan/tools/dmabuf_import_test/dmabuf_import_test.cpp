@@ -110,13 +110,13 @@ int AllocHeap(size_t bytes) {
 }
 
 int RunHeap(const std::string &pgm, int iterations, const apriltag_vulkan::Family *tf, bool yuyv) {
-  std::vector<uint8_t> gray;
+  std::vector<uint8_t> grey;
   uint32_t w = 0, h = 0;
-  if (!apriltag_vulkan::LoadGrayPgm(pgm, &gray, &w, &h)) {
+  if (!apriltag_vulkan::LoadGreyPgm(pgm, &grey, &w, &h)) {
     std::cerr << "Failed to load " << pgm << std::endl;
     return 1;
   }
-  const size_t bytes = ((yuyv ? 2 : 1) * gray.size() + 4095) / 4096 * 4096;
+  const size_t bytes = ((yuyv ? 2 : 1) * grey.size() + 4095) / 4096 * 4096;
   const int fd = AllocHeap(bytes);
   if (fd < 0) {
     std::cerr << "dma-heap allocation failed\n";
@@ -129,12 +129,12 @@ int RunHeap(const std::string &pgm, int iterations, const apriltag_vulkan::Famil
   }
   SyncDmaBuf(fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE);
   if (yuyv) {
-    for (size_t p = 0; p < gray.size(); ++p) {
-      mapped[2 * p] = gray[p];
+    for (size_t p = 0; p < grey.size(); ++p) {
+      mapped[2 * p] = grey[p];
       mapped[2 * p + 1] = 128;
     }
   } else {
-    std::memcpy(mapped, gray.data(), gray.size());
+    std::memcpy(mapped, grey.data(), grey.size());
   }
   SyncDmaBuf(fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE);
 
@@ -152,7 +152,7 @@ int RunHeap(const std::string &pgm, int iterations, const apriltag_vulkan::Famil
   bool identical = true;
   for (int i = 0; i < iterations + 5; ++i) {
     auto t0 = Clock::now();
-    detector.Detect(gray.data());
+    detector.Detect(grey.data());
     const double c = MsSince(t0);
     const Quads ref = quad_decode.Decode(detector.last_line_fit_points);
     t0 = Clock::now();
@@ -266,7 +266,7 @@ int RunCamera(const std::string &dev, uint32_t want_w, uint32_t want_h, int fram
   int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
   ioctl(fd, VIDIOC_STREAMON, &type);
 
-  std::vector<uint8_t> gray(static_cast<size_t>(w) * h);
+  std::vector<uint8_t> grey(static_cast<size_t>(w) * h);
   std::vector<double> copy_ms, import_ms, flush_ms;
   int identical = 0, differing = 0;
   double points = 0;
@@ -293,8 +293,8 @@ int RunCamera(const std::string &dev, uint32_t want_w, uint32_t want_h, int fram
     }
 
     auto t0 = Clock::now();  // current path: CPU luma extraction + copy upload
-    for (size_t p = 0; p < gray.size(); ++p) gray[p] = cb.start[2 * p];
-    detector.Detect(gray.data());
+    for (size_t p = 0; p < grey.size(); ++p) grey[p] = cb.start[2 * p];
+    detector.Detect(grey.data());
     const double c = MsSince(t0);
     const Quads ref = quad_decode.Decode(detector.last_line_fit_points);
     t0 = Clock::now();  // zero-copy path: the GPU reads the capture buffer in place

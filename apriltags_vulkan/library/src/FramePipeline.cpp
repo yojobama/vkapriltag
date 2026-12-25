@@ -123,7 +123,7 @@ const DetectionList *FramePipeline::DecodeHarvested() {
   return &tag_decoder_.Decode(quads_, done_frame_, done_width_, done_height_, done_reversed_border_);
 }
 
-const DetectionList *FramePipeline::Push(const uint8_t *gray_frame, uint32_t width, uint32_t height,
+const DetectionList *FramePipeline::Push(const uint8_t *grey_frame, uint32_t width, uint32_t height,
                                          bool reversed_border, const uint8_t *decode_frame) {
   const DetectorConfig &config = slots_[next_]->detector->config();
   if (width != config.width || height != config.height) {
@@ -133,8 +133,8 @@ const DetectionList *FramePipeline::Push(const uint8_t *gray_frame, uint32_t wid
   const bool harvested = slot.in_flight;
   if (harvested) HarvestInFlight(slot);
 
-  slot.frame = gray_frame;
-  slot.decode_frame = decode_frame != nullptr ? decode_frame : gray_frame;
+  slot.frame = grey_frame;
+  slot.decode_frame = decode_frame != nullptr ? decode_frame : grey_frame;
   slot.width = width;
   slot.height = height;
   slot.reversed_border = reversed_border;

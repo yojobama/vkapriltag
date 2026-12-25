@@ -239,7 +239,7 @@ struct Stat3 {
   double mean = 0.0, median = 0.0, worst = 0.0;
   int n = 0;
 };
-Stat3 Summarize(std::vector<double> v) {
+Stat3 Summarise(std::vector<double> v) {
   Stat3 s;
   s.n = static_cast<int>(v.size());
   if (v.empty()) return s;
@@ -518,9 +518,9 @@ int Run(int argc, char **argv) {
                   b.both_ok, b.lib_missed, b.vk_missed);
       continue;
     }
-    const Stat3 lr = Summarize(b.lib_rot), vr = Summarize(b.vk_rot), mr = Summarize(b.mutual_rot);
-    const Stat3 ld = Summarize(b.lib_dt), vd = Summarize(b.vk_dt);
-    const Stat3 lc = Summarize(b.lib_crms), vc = Summarize(b.vk_crms);
+    const Stat3 lr = Summarise(b.lib_rot), vr = Summarise(b.vk_rot), mr = Summarise(b.mutual_rot);
+    const Stat3 ld = Summarise(b.lib_dt), vd = Summarise(b.vk_dt);
+    const Stat3 lc = Summarise(b.lib_crms), vc = Summarise(b.vk_crms);
     std::printf("%-9s %6d %8d %8d | %5.3f/%5.3f %5.3f/%5.3f %5.3f/%5.3f | %5.3f/%5.3f %5.3f/%5.3f | "
                 "%4.2f/%4.2f %4.2f/%4.2f\n",
                 b.label.c_str(), b.both_ok, b.lib_missed, b.vk_missed, lr.mean, lr.worst, vr.mean,
@@ -545,8 +545,8 @@ int Run(int argc, char **argv) {
     std::printf("VERDICT: FAIL (no cases both sides decoded and produced a valid pose)\n");
     return 1;
   }
-  const Stat3 lr = Summarize(all_lib_rot), vr = Summarize(all_vk_rot), mr = Summarize(all_mutual_rot);
-  const Stat3 ld = Summarize(all_lib_dt), vd = Summarize(all_vk_dt), md = Summarize(all_mutual_dt);
+  const Stat3 lr = Summarise(all_lib_rot), vr = Summarise(all_vk_rot), mr = Summarise(all_mutual_rot);
+  const Stat3 ld = Summarise(all_lib_dt), vd = Summarise(all_vk_dt), md = Summarise(all_mutual_dt);
   std::printf("Overall rotation error vs GROUND TRUTH (deg): libapriltag mean=%.4f worst=%.4f | "
               "vkapriltag mean=%.4f worst=%.4f\n",
               lr.mean, lr.worst, vr.mean, vr.worst);

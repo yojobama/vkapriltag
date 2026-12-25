@@ -48,12 +48,12 @@ MultiLevelDetector::MultiLevelDetector(vk::Context &ctx, const DetectorConfig &b
   }
 }
 
-std::vector<DetectedQuad> MultiLevelDetector::Detect(const uint8_t *gray) {
+std::vector<DetectedQuad> MultiLevelDetector::Detect(const uint8_t *grey) {
   std::vector<DetectedQuad> merged;
   std::vector<QuadShape> shapes;
   last_gpu_ms_ = 0.0;
   for (Level &level : levels_) {
-    level.detector->Detect(gray);
+    level.detector->Detect(grey);
     last_gpu_ms_ += level.detector->last_profile().gpu_ms;
     for (const DetectedQuad &q : level.quad_decode->Decode(level.detector->last_line_fit_points)) {
       const QuadShape shape = ShapeOf(q);

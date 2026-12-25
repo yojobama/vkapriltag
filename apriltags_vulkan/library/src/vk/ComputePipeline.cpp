@@ -71,7 +71,7 @@ void DispatchTrace::Note(const std::string &line) {
 ComputePipeline::ComputePipeline(const Context &ctx, const ShaderSource &shader_source,
                                  const std::vector<VkBuffer> &buffers,
                                  uint32_t push_constant_bytes, WorkgroupSize workgroup_size,
-                                 std::vector<uint32_t> extra_specialization_constants)
+                                 std::vector<uint32_t> extra_specialisation_constants)
     : device_(ctx.device()),
       shader_(ctx.device(), shader_source),
       push_constant_bytes_(push_constant_bytes),
@@ -131,10 +131,10 @@ ComputePipeline::ComputePipeline(const Context &ctx, const ShaderSource &shader_
   CheckVk(vkCreatePipelineLayout(device_, &pipeline_layout_info, nullptr, &pipeline_layout_),
           "vkCreatePipelineLayout");
 
-  // Workgroup dimensions are specialization constants 0/1/2; caller constants follow from ID 3.
+  // Workgroup dimensions are specialisation constants 0/1/2; caller constants follow from ID 3.
   std::vector<uint32_t> spec_data = {workgroup_size_.x, workgroup_size_.y, workgroup_size_.z};
-  spec_data.insert(spec_data.end(), extra_specialization_constants.begin(),
-                   extra_specialization_constants.end());
+  spec_data.insert(spec_data.end(), extra_specialisation_constants.begin(),
+                   extra_specialisation_constants.end());
   std::vector<VkSpecializationMapEntry> spec_entries(spec_data.size());
   for (uint32_t i = 0; i < spec_data.size(); ++i) {
     spec_entries[i].constantID = i;
