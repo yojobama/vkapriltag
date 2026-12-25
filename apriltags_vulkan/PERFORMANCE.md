@@ -5,10 +5,6 @@ switch (section 2, generated), the current measured numbers (section 3), per-dev
 measure and validate (section 5). How the pipeline works is in [ARCHITECTURE.md](ARCHITECTURE.md), why it is built this
 way in [DESIGN.md](DESIGN.md), and what was tried, with numbers, in [DECISIONS.md](DECISIONS.md).
 
-The chronological record of the measurements (the old sections 3a to 8be) is frozen in
-[archive/PERFORMANCE-history.md](archive/PERFORMANCE-history.md); a section number such as "8ac" in the changelog or in
-`research/` refers to that file.
-
 Targets: embedded ARM Mali-G610 (the deployment target), discrete AMD (Radeon RX 9060 XT / RDNA4), and discrete NVIDIA.
 The pipeline needs **only core Vulkan 1.1**. Optional extensions (8-bit storage, 64-bit atomics, conditional rendering,
 host-pointer import, dma-buf import) and subgroup operations are used when the device has them, and each has a fallback
@@ -52,7 +48,7 @@ apriltag_vulkan: using Mali-LODX (integrated GPU, Vulkan 1.2.165)
 ```
 
 Note the Mali line: `float64=no, int64=no`. Nothing in the pipeline requires
-either, and that is deliberate (see `archive/OPTIMIZATION_NOTES.md`, item 8).
+either, and that is deliberate.
 
 Sanity checks: `vulkaninfo --summary` should list your GPU; on Linux you need
 a working `/dev/dri`.
@@ -193,17 +189,15 @@ variables with no configuration field are environment only. For the reasoning be
 ## 3. Measured performance
 
 **How current these numbers are.** The Orange Pi was timed as a whole with 2.0.0-pre3 on 2026-12-23 (section 3.1). The
-desktop's last whole-corpus timing is the v1.10.0 validation (archived section 8az); later changes were timed there one
-at a time and are listed separately. The 1.7-era table
-and the "560 us fixed + 3.3 us per 1k pixels" model that used to stand here are superseded and live in
-`archive/PERFORMANCE-history.md` (old section 3).
+desktop's last whole-corpus timing is the v1.10.0 validation; later changes were timed there one
+at a time and are listed separately.
 
 Machines: the **Orange Pi 5 Plus** (Mali-G610, RK3588 with 4x A76 + 4x A55, Linux, GCC, `Release`, governors on
 `performance`, section 4) and the **desktop** (RX 9060 XT, Ryzen 5 5600X, Windows 11, MSVC, `Release`). All
 numbers are medians unless said otherwise; the desktop GPU alternates between two clock states from one
 process to the next, so its GPU rows move by a few percent between runs.
 
-### 3.1 Whole-frame time, v1.10.0 (archived section 8az)
+### 3.1 Whole-frame time, v1.10.0
 
 Per-frame total (upload, GPU, CPU tail), over the whole corpus (4,003 frames on the desktop, 1,116 on the
 Orange Pi; `tools/napa_corpus`), median / 95th percentile in ms, best of two rounds per frame:
@@ -232,19 +226,19 @@ candidates and box decimation exposes more candidates in noise.
 
 ### 3.2 Changes since 1.10.0 (desktop, interleaved ABBA, harness `cpu` = quad fit + decode)
 
-| Change | Effect | Source |
-| --- | --- | --- |
-| Early reject of non-tag candidates | CPU -22% / -20% (clutter-only, decimation 2 / 1), -18% / -9% busy-background, -17% / -5% jpeg; +6% / +4% on dense-tags; total -4 to -7% on clutter | archive section 8be, `research/PROGRESS-early-reject.md` |
-| Own decode (replaces patched libapriltag) | CPU -2% to -14% per frame (one-tag -2%, dense-tags -6% / -10%, jpeg -11% / -14% at decimation 2 / 1); the decode attempt alone 1.97x faster | `research/PROGRESS-own-decode.md` |
-| Blur level pass | +0.07 to +0.08 ms on blurred frames, +1.5% / +0.6% mean over sharp scenarios | archive section 8bd |
-| One shared worker pool | no measurable change (three pools become one) | `research/PROGRESS-one-pool.md` |
-| Geometry header, candidate steps, options registry, deletions, own types | within run-to-run noise (about 2%) | the matching `research/PROGRESS-*.md` |
+| Change | Effect |
+| --- | --- |
+| Early reject of non-tag candidates | CPU -22% / -20% (clutter-only, decimation 2 / 1), -18% / -9% busy-background, -17% / -5% jpeg; +6% / +4% on dense-tags; total -4 to -7% on clutter |
+| Own decode (replaces patched libapriltag) | CPU -2% to -14% per frame (one-tag -2%, dense-tags -6% / -10%, jpeg -11% / -14% at decimation 2 / 1); the decode attempt alone 1.97x faster |
+| Blur level pass | +0.07 to +0.08 ms on blurred frames, +1.5% / +0.6% mean over sharp scenarios |
+| One shared worker pool | no measurable change (three pools become one) |
+| Geometry header, candidate steps, options registry, deletions, own types | within run-to-run noise (about 2%) |
 
-CPU time per frame on the desktop at decimation 2 with the own decode (`vk_eval --iterations 8 --warmup 5`,
-`research/PROGRESS-own-decode.md`): one-tag 0.060 ms, many-tags 0.123, small-tags 0.093, clutter-only 0.163,
+CPU time per frame on the desktop at decimation 2 with the own decode (`vk_eval --iterations 8 --warmup 5`): one-tag
+0.060 ms, many-tags 0.123, small-tags 0.093, clutter-only 0.163,
 busy-background 0.191, dense-tags 0.266, jpeg 0.346.
 
-### 3.3 Camera rate (frames with gaps), archive section 8bc
+### 3.3 Camera rate (frames with gaps)
 
 A GPU idle for a few milliseconds is slow to start the next frame. RX 9060 XT, 640x480 one tag, decimation 2, mean
 ms per frame: back to back 0.214; 16 ms gaps 0.833 without and 0.415 with the pre-warm; 33 ms gaps 0.841 without and
@@ -259,18 +253,18 @@ with no false detections at decimation 1 and one at decimation 2 (the `tag16h5` 
 error 0.012 px at both (2.0.0-pre3; 1.10.0: 0.018 / 0.017 px). v1.9.0 found 94.4% / 92.5% with 3 and 7 wrong ids outside the tag16h5 set. Opt-in
 accuracy features (`SMALL_RESCUE`, `HULL_QUAD`, `POLISH`) are in `DECISIONS.md` with their numbers.
 
-The CPU reference NAPA 0.5.1, built with gcc -O3 and run single-threaded on the same corpus on the desktop
-(`research/PROGRESS-napa-runner.md`): 97.3% recall, median 0.021 px, p95 0.100 px, frame median 0.094 ms (minimum tag
+The CPU reference NAPA 0.5.1, built with gcc -O3 and run single-threaded on the same corpus on the desktop: 97.3% recall,
+median 0.021 px, p95 0.100 px, frame median 0.094 ms (minimum tag
 size 32 px) and 0.273 ms (16 px). That version was about 3.6 times faster than vkapriltag 1.10 at decimation 2 on the desktop
-(archive section 8at; vkapriltag's floor is about 0.3 ms against NAPA's 0.03 to 0.12 ms) and 2 to 6 times faster on the
-Orange Pi (archive section 8ar). Current versions have not been compared. The GPU path pays off where per-pixel work dominates (large frames, decimation 1).
+(vkapriltag's floor is about 0.3 ms against NAPA's 0.03 to 0.12 ms) and 2 to 6 times faster on the
+Orange Pi. Current versions have not been compared. The GPU path pays off where per-pixel work dominates (large frames, decimation 1).
 Corner accuracy and recall are on par.
 
 ### 3.5 Where the time goes (reading guide)
 
 - Desktop: the GPU phase is about 0.25 to 0.3 ms and the CPU tail dominates on candidate-rich frames.
 - Mali: 19 dependent dispatches before the lean tail (about 16 with it, counted from the code, not timed); a chain of 19 trivial dependent dispatches takes 464 to 504 us there and
-  82 to 87 us on the RX 9060 XT (archive section 8at), so a flat frame has a floor of about 0.5 to 0.75 ms.
+  82 to 87 us on the RX 9060 XT, so a flat frame has a floor of about 0.5 to 0.75 ms.
 - Decimation is the largest lever: decimation 4 is about 2.1x faster than 2 on the Pi, at a cost in detection range.
   Width and height must each divide by the decimation.
 - One dispatch plus a fence wait is 49 to 54 us on the Mali and 57 to 69 us on the desktop; a frame is one submission
@@ -422,7 +416,7 @@ tens of megabytes at exit.
 On Mali, `hwcnt_run <command>` (`tools/mali_counters`, built with
 `-DVKAPRILTAG_BUILD_MALI_COUNTERS=ON`) prints every hardware counter over a run, and `hwcnt_timeline
 200 out.csv <command>` samples the main ones every 200 us; run the detector paced (`bench_multiqueue
---fps 20`) and align the frames to attribute counters to stages (section 8q). For static shader
+--fps 20`) and align the frames to attribute counters to stages. For static shader
 analysis, `malioc -c Mali-G610 --vulkan --compute <shader>.spv` from Arm Performance Studio (Linux
 x86-64 or Windows host).
 

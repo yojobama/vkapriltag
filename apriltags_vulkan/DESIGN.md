@@ -2,9 +2,7 @@
 
 Why the library is shaped the way it is. This page is short on purpose: the pipeline as built is in
 [ARCHITECTURE.md](ARCHITECTURE.md), every idea tried (kept or dropped, with numbers) is in [DECISIONS.md](DECISIONS.md), the
-numbers and switches are in [PERFORMANCE.md](PERFORMANCE.md). The per-file notes that used to live here (many of them stale:
-they describe `label_pixels` and the Batcher sort, both removed) are frozen in
-[archive/DESIGN-history.md](archive/DESIGN-history.md).
+numbers and switches are in [PERFORMANCE.md](PERFORMANCE.md).
 
 ## 1. The problem and the target
 
@@ -91,5 +89,5 @@ The requirement is core Vulkan 1.1 only; every optional extension has a fallback
 ## 7. Deliberately out of scope
 
 No lens-distortion model (undistort corners before pose), one border polarity and one decimation per detector, no pose inside `Detect`,
-no multi-frame fusion other than the optional tracker. Restructuring ideas that were deferred (a resolved pipeline plan and stage table,
-a front-end interface, a CPU front end for sparse frames) are listed in `research/RESTRUCTURING-REPORT-2026-11.md` section 6.
+no multi-frame fusion other than the optional tracker. Restructuring ideas that were deferred: a front-end
+interface and a CPU front end for sparse frames.

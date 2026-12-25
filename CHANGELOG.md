@@ -1,10 +1,7 @@
 # Changelog
 
-All notable changes to vkapriltag. Per-version detail with measurements for 1.8.0 and 1.9.0 is in the
-"What changed" sections of the old README ([archive](apriltags_vulkan/archive/README-1.10-history.md)); the current
-measurements are in [apriltags_vulkan/PERFORMANCE.md](apriltags_vulkan/PERFORMANCE.md), and the measurements behind older
-changes (sections such as 8ac or 8bb cited below) are in
-[apriltags_vulkan/archive/PERFORMANCE-history.md](apriltags_vulkan/archive/PERFORMANCE-history.md). The decision log is
+All notable changes to vkapriltag. The current measurements are in
+[apriltags_vulkan/PERFORMANCE.md](apriltags_vulkan/PERFORMANCE.md), and the decision log is
 [apriltags_vulkan/DECISIONS.md](apriltags_vulkan/DECISIONS.md).
 
 ## Unreleased
@@ -154,9 +151,8 @@ Tested on the Orange Pi 5 Plus. The RX 9060 XT has not been tested since 2.0.0-p
 
 ### Documentation
 
-- `ARCHITECTURE.md` and `DECISIONS.md` added; `DESIGN.md` is now a short rationale page; `OPTIMIZATION_NOTES.md`, the two root idea
-  files, the chronological sections of `PERFORMANCE.md` and the old `DESIGN.md` and README moved unchanged to `apriltags_vulkan/archive/`;
-  `tools/check_links.py` checks the Markdown links.
+- `ARCHITECTURE.md` and `DECISIONS.md` added; `DESIGN.md` is now a short rationale page; the older notes are no longer part of the
+  documents; `tools/check_links.py` checks the Markdown links.
 
 ### Changed (API)
 
@@ -405,7 +401,7 @@ Library users set the matching `DetectorConfig` fields.
 Persistent-kernel tail, calling-thread CPU tail, shuffle and shared-memory variants of the labelling kernels,
 fused threshold and init scan, fused dispatch arguments, multi-level detection as a default, and four device
 extensions (subgroup size control, uniform control flow, scheduling controls, subgroup shuffle) gave no gain
-or a loss on the Mali; the measurements are in PERFORMANCE.md sections 8ac to 8ay.
+or a loss on the Mali.
 
 ### Release checks
 
@@ -413,5 +409,4 @@ Both machines (RX 9060 XT, Windows, MSVC; Orange Pi 5 Plus, Linux, GCC): the lib
 in Release; the validation tools against upstream libapriltag, the pose tools and the synthetic ground truth
 pass (21 of 21 checks on each; there are no `ctest` tests); the Khronos validation layer with
 synchronisation validation reports nothing in 75 runs on each; AddressSanitizer on the desktop (75 runs) and
-AddressSanitizer with UBSan and ThreadSanitizer on the Orange Pi (75 runs each) report nothing. Details in
-PERFORMANCE.md section 8bb.
+AddressSanitizer with UBSan and ThreadSanitizer on the Orange Pi (75 runs each) report nothing.

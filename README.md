@@ -13,11 +13,10 @@ upstream `apriltag`.
 | Document | What it is |
 | --- | --- |
 | [apriltags_vulkan/ARCHITECTURE.md](apriltags_vulkan/ARCHITECTURE.md) | The pipeline as built: GPU stages, submit structure, device-class forks, CPU tail, composites, tests, gotchas |
-| [apriltags_vulkan/DECISIONS.md](apriltags_vulkan/DECISIONS.md) | Every idea tried, kept or dropped, with the key number and where it is recorded |
+| [apriltags_vulkan/DECISIONS.md](apriltags_vulkan/DECISIONS.md) | Every idea tried, kept or dropped, with the key number and what superseded it |
 | [apriltags_vulkan/PERFORMANCE.md](apriltags_vulkan/PERFORMANCE.md) | Environment switch reference (generated), current numbers, per-device guidance, how to measure |
 | [apriltags_vulkan/DESIGN.md](apriltags_vulkan/DESIGN.md) | Why it is built this way |
 | [CHANGELOG.md](CHANGELOG.md) | Per-version changes |
-| [apriltags_vulkan/archive/](apriltags_vulkan/archive/) | Frozen history: optimisation notes, performance history, old design notes, old README |
 
 ## Pipeline
 
@@ -157,9 +156,8 @@ Medians over the 26-scenario corpus at the defaults:
 | Frame total, RX 9060 XT, decimation 1 / 2 | 0.923 / 0.556 ms | 0.356 / 0.299 ms | 0.340 / 0.240 ms |
 | Frame total, Orange Pi 5 Plus, decimation 1 / 2 | 2.549 / 1.230 ms | 1.058 / 0.743 ms | 0.872 / 0.513 ms |
 
-A good CPU detector can be faster on small frames; the GPU path pays off on large frames and at decimation 1. On the Orange Pi set the A76 CPU governors to `performance` (`PERFORMANCE.md` section 4). Per-version detail for 1.8.0
-and 1.9.0 is in [apriltags_vulkan/archive/README-1.10-history.md](apriltags_vulkan/archive/README-1.10-history.md) and the
-[changelog](CHANGELOG.md); its tables predate the current defaults and name refinement methods that no longer exist.
+A good CPU detector can be faster on small frames; the GPU path pays off on large frames and at decimation 1. On the Orange Pi set the A76 CPU governors to `performance` (`PERFORMANCE.md` section 4). Per-version detail is in the
+[changelog](CHANGELOG.md).
 
 ## Verifying correctness
 
@@ -179,8 +177,7 @@ apriltags_vulkan/
   tools/       vk_eval, eval.sh, track_eval, the corpus generators and scorers, validation tools, benchmarks, Mali counters
   tests/       unit, golden, differential and lint tests, the committed corpus subset
   cmake/       shader compilation and embedding
-  ARCHITECTURE.md  DECISIONS.md  PERFORMANCE.md  DESIGN.md  archive/
-research/      surveys and per-topic progress logs of the 2026-11 work
+  ARCHITECTURE.md  DECISIONS.md  PERFORMANCE.md  DESIGN.md
 ```
 
 ## License

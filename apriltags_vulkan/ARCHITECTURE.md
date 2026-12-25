@@ -3,7 +3,7 @@
 The pipeline as it is now (after the 2026-11 restructuring), verified against the code. This is the single
 current-truth page: [DESIGN.md](DESIGN.md) says why it is built this way, [DECISIONS.md](DECISIONS.md) records what was
 tried and what was dropped, [PERFORMANCE.md](PERFORMANCE.md) holds the numbers, the generated options reference and the
-measuring notes. The documents in [archive/](archive/) are frozen and contain statements that this page overturns.
+measuring notes.
 
 Every statement below is checkable in the code; files are named relative to `apriltags_vulkan/library/` unless a path
 starts with `tests/`, `tools/` or `apps/`, and functions are named instead of line numbers.
@@ -458,7 +458,7 @@ Compiler tuning (`cmake/BuildTuning.cmake`), all off by default so the default b
 (`-flto -ffat-lto-objects`; MSVC `/GL` `/LTCG`, which ties consumers of the installed `.lib` to the same MSVC version),
 `VKAPRILTAG_TUNE` (flags such as `-mcpu=cortex-a76`, `-march=x86-64-v3`, `/arch:AVX2`; the binary then needs that CPU, so never for the generic `.deb`),
 `VKAPRILTAG_CODEGEN` (extra flags) and `VKAPRILTAG_PGO=GENERATE|USE` (`VKAPRILTAG_PGO_DIR`; train with `tools/pgo/train.sh`; GCC needs the same build directory for both steps).
-Measurements are in `research/PROGRESS-build-tuning.md`: `/arch:AVX2` is the only measurable gain (desktop cpu part -9% to -17%, pipeline 0 to -5%); the Pi gains under 1%.
+Measured: `/arch:AVX2` is the only measurable gain (desktop cpu part -9% to -17%, pipeline 0 to -5%); the Pi gains under 1%.
 `find_package(vkapriltag)` needs only Vulkan and Threads. `.github/workflows/release.yml` builds the `.deb` packages (glslang 16.2.0)
 and checks they contain the dot product shader and nothing from upstream; `vkapriltag-parity.yml` runs the default `ctest` on
 lavapipe, then the upstream parity gate.
@@ -507,7 +507,7 @@ Regenerate the goldens after an intended behaviour change, from a build of that 
   tightly packed frames, and the decoded image for `TagDecoder` must be the same full-resolution frame the GPU saw.
 - **The unrefined paths read the first family only** (section 6.2): a multi-family detector gets fewer of the early rejects.
 - **Labelling connectivity.** `uf_init_scan` and `uf_merge` join left and down neighbours, so white regions are 4-connected; upstream
-  unions white diagonally (`research/00-SUMMARY.md`, finding 0.1). The corpus agrees tag for tag; no one has measured the difference
+  unions white diagonally. The corpus agrees tag for tag; no one has measured the difference
   on adversarial images.
 - **Sparse and dense paths give the same detections** (golden test with `SPARSE=0`), as do the other fallbacks on the golden set; the 32-bit
   shader family can differ on noisy frames (section 4.2).

@@ -350,3 +350,7 @@ FodyWeavers.xsd
 /apriltags_vulkan/.idea/modules.xml
 /apriltags_vulkan/.idea/vcs.xml
 /.idea/workspace.xml
+
+# Local notes, not published
+/research/
+/apriltags_vulkan/archive/
