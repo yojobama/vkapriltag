@@ -879,7 +879,6 @@ int Run(int Argc, char **pArgv) {
       std::printf("  %-9s %-12.3e %-11.3e %-13.6f %-11.3e %-8ld %-7d %-7d %.3f\n", Tolbuf,
                   r.RotVsFixed, r.DtVsFixed, r.TruthRot, r.TruthDt, r.Iters, r.MaxIters,
                   r.Capped, r.ms);
-      (void)BaseIters;
     }
     if (BaseIters > 0) {
       std::printf("  iterations saved vs off:");

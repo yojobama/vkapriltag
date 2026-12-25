@@ -1,9 +1,7 @@
 // Records the GPU work of the first frame (dispatches, barriers, fills, copies, submits) and compares it with a
 // committed trace for this device; the trace must not change when the frame recording is restructured.
 #include <cctype>
-#include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>

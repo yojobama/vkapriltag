@@ -1,11 +1,13 @@
 #include "vkapriltag/Detector.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <exception>
 #include <iterator>
+#include <stdexcept>
 #include <utility>
 
 #include "vkapriltag/FramePipeline.h"
@@ -13,6 +15,7 @@
 #include "vkapriltag/TagDecoder.h"
 #include "vkapriltag/TrackingDetector.h"
 #include "vkapriltag/common/Errors.h"
+#include "vkapriltag/common/Profiler.h"
 #include "vkapriltag/gpu/GpuDetector.h"
 #include "vkapriltag/gpu/GpuPolisher.h"
 #include "vkapriltag/gpu/GpuRefiner.h"
@@ -61,11 +64,19 @@ struct Device::Impl {
   std::unique_ptr<vk::Context> pContext;
 };
 
-Device::Device() : m_pImpl(std::make_unique<Impl>()) {}
-Device::~Device() = default;
+// The devices that exist; the last one to go writes the trace.
+static std::atomic<int> g_LiveDevices{0};
+
+Device::Device() : m_pImpl(std::make_unique<Impl>()) { ++g_LiveDevices; }
+
+Device::~Device() {
+  m_pImpl.reset();
+  if (--g_LiveDevices == 0 && !prof::EnvTracePath().empty()) prof::WriteTrace(prof::EnvTracePath());
+}
 
 std::shared_ptr<Device> Device::Create(const DeviceOptions &DeviceSettings) {
   return Guard([&] {
+    prof::EnableFromEnv();
     vk::ContextOptions co;
     co.DeviceIndex = DeviceSettings.DeviceIndex;
     co.AllowCpuDevice = DeviceSettings.AllowCpuDevice;
@@ -149,6 +160,7 @@ struct Detector::Impl {
     Config.MinTagPixels = DetectorSettings.MinTagPixels;
     Config.ProbeMargin = DetectorSettings.ProbeMargin;
     Config.CpuThreads = DetectorSettings.CpuThreads;
+    Config.MaxBoundaryPoints = DetectorSettings.MaxBoundaryPoints;
     Config.CpuBigCores = DetectorSettings.PinToBigCores;
     Config.GpuRefine = DetectorSettings.GpuRefine;
     Config.GpuPolish = DetectorSettings.GpuPolish;

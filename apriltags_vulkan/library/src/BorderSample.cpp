@@ -4,7 +4,6 @@
 #include "OwnDecode.h"
 
 #include <algorithm>
-#include <cmath>
 
 namespace vkat {
 

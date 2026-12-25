@@ -3,7 +3,6 @@
 #include "Geometry.h"
 
 #include <cmath>
-#include <cstring>
 #include <stdexcept>
 
 namespace vkat {

@@ -41,14 +41,11 @@ class FramePipeline {
   FramePipeline(const FramePipeline &) = delete;
   FramePipeline &operator=(const FramePipeline &) = delete;
 
-  // Returns the number of frames in flight before a Push() returns detections: 1, or 2 with a second detector.
-  size_t GetDepth() const { return m_pSlots.size(); }
-
-  // Starts the GPU pass for a frame and meanwhile decodes the frame pushed GetDepth() calls earlier. Returns that
-  // frame's detections (null until GetDepth() frames have been pushed), owned by the TagDecoder and valid until the
-  // next Push() or Flush(). Rethrows an exception from the earlier frame's GPU pass, in which case this frame is not
-  // started; throws std::invalid_argument if the size differs from the detector's.
-  // pGreyFrame: the greyscale frame; keep it valid until GetDepth() further Push() or Flush() calls have returned.
+  // Starts the GPU pass for a frame and meanwhile decodes the oldest frame in flight once every slot is taken. Returns
+  // that frame's detections (null while a slot is still free), owned by the TagDecoder and valid until the next Push()
+  // or Flush(). Rethrows an exception from the earlier frame's GPU pass, in which case this frame is not started;
+  // throws std::invalid_argument if the size differs from the detector's.
+  // pGreyFrame: the greyscale frame; keep it valid until its detections have been returned.
   // Width: in pixels.
   // Height: in pixels.
   // ReversedBorder: the families' border polarity.
@@ -69,9 +66,6 @@ class FramePipeline {
 
   // Returns the candidate quads of that same frame.
   const std::vector<DetectedQuad> &GetLastQuads() const { return m_Quads; }
-
-  // Returns the selected blob extents of that same frame.
-  const std::vector<MinMaxExtentsGpu> &GetLastSelectedExtents() const { return m_DoneExtents; }
 
  private:
   // One detector, the thread that drives it, and the frame it is working on.
@@ -116,13 +110,12 @@ class FramePipeline {
   size_t m_Next = 0;
 
   bool m_HaveDone = false;
-  // The CPU tail's image of the frame whose results are staged in m_DoneExtents/m_DonePoints.
+  // The CPU tail's image of the frame whose results are staged in m_DonePoints.
   const uint8_t *m_pDoneFrame = nullptr;
   uint32_t m_DoneWidth = 0, m_DoneHeight = 0;
   bool m_DoneReversedBorder = false;
 
-  // Extents are swapped with the detector's vector; points are copied (see HarvestInFlight).
-  std::vector<MinMaxExtentsGpu> m_DoneExtents;
+  // Copied from the detector (see HarvestInFlight).
   std::vector<RawLineFitPoint> m_DonePoints;
   GpuDetector::DetectProfile m_DoneProfile{};
   std::vector<DetectedQuad> m_Quads;

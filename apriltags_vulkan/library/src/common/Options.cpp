@@ -27,20 +27,20 @@ using P = OptionPrecedence;
 // Grouped by category; within a group, by the file that reads them.
 const OptionDescriptor kTable[] = {
     // --- Environment variables. ---
-    {"APRILTAG_VK_ALLOW_CPU", T::kBool, "off", C::kEnvironment, P::kEnableOnly, "ContextOptions::allow_cpu_device",
+    {"APRILTAG_VK_ALLOW_CPU", T::kBool, "off", C::kEnvironment, P::kEnableOnly, "ContextOptions::AllowCpuDevice",
      "Permit a software Vulkan device (benchmarking and CI only)."},
-    {"APRILTAG_VK_DEVICE", T::kInt, "-1 (best score)", C::kEnvironment, P::kWins, "ContextOptions::device_index",
+    {"APRILTAG_VK_DEVICE", T::kInt, "-1 (best score)", C::kEnvironment, P::kWins, "ContextOptions::DeviceIndex",
      "Pick a physical device by index."},
-    {"APRILTAG_VK_PIPELINE_CACHE", T::kBool, "on", C::kEnvironment, P::kDisableOnly, "ContextOptions::use_pipeline_cache",
+    {"APRILTAG_VK_PIPELINE_CACHE", T::kBool, "on", C::kEnvironment, P::kDisableOnly, "ContextOptions::UsePipelineCache",
      "Any value other than a non-zero one disables the on-disk pipeline cache."},
     {"APRILTAG_VK_CACHE_DIR", T::kString, "platform cache directory", C::kEnvironment, P::kAlone, "",
      "Directory of the on-disk pipeline cache."},
-    {"APRILTAG_VK_VALIDATION", T::kBool, "off", C::kEnvironment, P::kEnableOnly, "ContextOptions::enable_validation",
+    {"APRILTAG_VK_VALIDATION", T::kBool, "off", C::kEnvironment, P::kEnableOnly, "ContextOptions::EnableValidation",
      "Enable the Khronos validation layer if installed."},
     {"APRILTAG_VK_TIMESTAMPS", T::kInt, "off", C::kEnvironment, P::kAlone, "",
      "Non-zero emits the per-dispatch GPU timestamp breakdown (tracing also enables it)."},
     {"APRILTAG_VK_TRACE", T::kString, "off", C::kEnvironment, P::kAlone, "",
-     "Write a Chrome-trace JSON of the CPU and GPU spans to this file."},
+     "Write a Chrome-trace JSON of the CPU and GPU spans to this file when the last device is closed."},
 
     // --- Platform variables the library reads (not APRILTAG switches). ---
     {"LOCALAPPDATA", T::kString, "unset", C::kPlatform, P::kFallback, "",
@@ -51,13 +51,13 @@ const OptionDescriptor kTable[] = {
      "Elsewhere, without XDG_CACHE_HOME: the cache is kept under $HOME/.cache/vkapriltag."},
 
     // --- Internal settings: set through Options::Override, never read from the environment. ---
-    {"quadfit", T::kEnum, "dp", C::kInternal, P::kWins, "DetectorConfig::quad_fit_method",
+    {"quadfit", T::kEnum, "dp", C::kInternal, P::kWins, "DetectorConfig::FitMethod",
      "Corner seeding: dp or peaks (other values are ignored)."},
-    {"box_decimate", T::kBool, "on", C::kInternal, P::kWins, "DetectorConfig::box_decimate",
+    {"box_decimate", T::kBool, "on", C::kInternal, P::kWins, "DetectorConfig::BoxDecimate",
      "Average each decimation block instead of copying its top-left pixel."},
-    {"adaptive_floor", T::kFloat, "2.0", C::kInternal, P::kWins, "DetectorConfig::adaptive_floor_scale",
+    {"adaptive_floor", T::kFloat, "2.0", C::kInternal, P::kWins, "DetectorConfig::AdaptiveFloorScale",
      "Contrast floor as a multiple of the frame's median block range; 0 keeps the fixed floor."},
-    {"max_points", T::kInt, "0 (dense worst case)", C::kInternal, P::kWins, "DetectorConfig::max_boundary_points",
+    {"max_points", T::kInt, "0 (dense worst case)", C::kInternal, P::kWins, "DetectorConfig::MaxBoundaryPoints",
      "Cap on boundary points per frame; must be positive."},
     {"sort_wg", T::kInt, "device maximum (256 integrated, 1024 other)", C::kInternal, P::kAlone, "",
      "Workgroup size of the point sort."},
@@ -67,9 +67,9 @@ const OptionDescriptor kTable[] = {
      "Sort blobs of more than 256 points by counting points per angle bin, in place of runs and merges."},
     {"sort_rank_all", T::kInt, "256", C::kInternal, P::kAlone, "",
      "Blobs of at most this many points are sorted by ranking every key; 0 disables."},
-    {"keepalive_ms", T::kInt, "-1 (6 integrated, 0 other)", C::kInternal, P::kWins, "DetectorConfig::keepalive_ms",
+    {"keepalive_ms", T::kInt, "-1 (6 integrated, 0 other)", C::kInternal, P::kWins, "DetectorConfig::KeepaliveMs",
      "Milliseconds between keep-alive dispatches; 0 disables."},
-    {"prewarm_lead_us", T::kInt, "-1 (3000)", C::kInternal, P::kWins, "DetectorConfig::prewarm_lead_us",
+    {"prewarm_lead_us", T::kInt, "-1 (3000)", C::kInternal, P::kWins, "DetectorConfig::PrewarmLeadUs",
      "Microseconds before the next frame is due that a pre-warm burst starts; 0 disables."},
     {"fuse_submits", T::kBool, "on when the readbacks are direct", C::kInternal, P::kDisableOnly, "",
      "Record the last three submissions of a frame as one; 0 keeps the unfused flow."},
@@ -89,7 +89,7 @@ const OptionDescriptor kTable[] = {
      "Count blob sizes per run piece (needs the init scan)."},
     {"bit_runs", T::kBool, "on for integrated GPUs", C::kInternal, P::kAlone, "",
      "Label run starts found on bit masks instead of pixels (needs sparse labelling and a width of at least 4)."},
-    {"sparse", T::kBool, "on", C::kInternal, P::kWins, "DetectorConfig::sparse_labelling",
+    {"sparse", T::kBool, "on", C::kInternal, P::kWins, "DetectorConfig::SparseLabelling",
      "Dispatch the labelling over the cells that hold contrast only (needs fused threshold, init scan, count runs)."},
     {"merge_x4", T::kBool, "on for integrated GPUs", C::kInternal, P::kAlone, "",
      "Merge four pixels per thread (needs 8-bit storage and a width divisible by 4)."},
@@ -97,19 +97,19 @@ const OptionDescriptor kTable[] = {
      "Rows merged in bands of this many (power of two) before the band boundaries; 0 is one pass."},
     {"lean_tail", T::kMask, "3 integrated, 0 other", C::kInternal, P::kAlone, "",
      "Leaner tail: bit 1 fixed-grid kernels, bit 2 offsets from select."},
-    {"wg", T::kInt, "device", C::kInternal, P::kWins, "ContextOptions::workgroup_size_override",
+    {"wg", T::kInt, "device", C::kInternal, P::kWins, "ContextOptions::WorkgroupSizeOverride",
      "1D workgroup size (power of two, clamped to limits); must be positive."},
-    {"wg2d", T::kSize, "device", C::kInternal, P::kWins, "ContextOptions::workgroup_size_2d_x/y",
+    {"wg2d", T::kSize, "device", C::kInternal, P::kWins, "ContextOptions::WorkgroupSize2dX/Y",
      "2D workgroup size as <w>x<h>."},
-    {"force_no_8bit", T::kBool, "off", C::kInternal, P::kEnableOnly, "ContextOptions::force_no_8bit_storage",
+    {"force_no_8bit", T::kBool, "off", C::kInternal, P::kEnableOnly, "ContextOptions::ForceNo8bitStorage",
      "Use the 32-bit-per-pixel shader family even where 8-bit storage exists."},
-    {"force_no_subgroup", T::kBool, "off", C::kInternal, P::kEnableOnly, "ContextOptions::force_no_subgroup",
+    {"force_no_subgroup", T::kBool, "off", C::kInternal, P::kEnableOnly, "ContextOptions::ForceNoSubgroup",
      "Use the scalar shader variants even where subgroup operations exist."},
-    {"force_no_int64_atomic", T::kBool, "off", C::kInternal, P::kEnableOnly, "ContextOptions::force_no_int64_atomics",
+    {"force_no_int64_atomic", T::kBool, "off", C::kInternal, P::kEnableOnly, "ContextOptions::ForceNoInt64Atomics",
      "Use the 32-bit atomic extents reduction."},
     {"force_no_conditional_rendering", T::kBool, "off", C::kInternal, P::kEnableOnly,
-     "ContextOptions::force_no_conditional_rendering", "Skip converged compression passes with the in-shader guard."},
-    {"max_invocations", T::kInt, "device", C::kInternal, P::kWins, "ContextOptions::max_invocations_override",
+     "ContextOptions::ForceNoConditionalRendering", "Skip converged compression passes with the in-shader guard."},
+    {"max_invocations", T::kInt, "device", C::kInternal, P::kWins, "ContextOptions::MaxInvocationsOverride",
      "Pretend the device caps workgroups at this many invocations; must be positive."},
     {"gpu_polish_tags", T::kInt, "16", C::kInternal, P::kAlone, "",
      "Tags the last frame must have had for the GPU to polish this one."},
@@ -171,15 +171,6 @@ const char *OptionTypeName(OptionType Type) {
     case T::kString: return "string";
     case T::kMask: return "bit mask";
     case T::kSize: return "WxH";
-  }
-  return "";
-}
-
-const char *OptionCategoryName(OptionCategory Category) {
-  switch (Category) {
-    case C::kEnvironment: return "Environment variables";
-    case C::kPlatform: return "Platform variables read";
-    case C::kInternal: return "Internal settings";
   }
   return "";
 }

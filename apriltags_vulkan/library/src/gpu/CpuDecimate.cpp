@@ -2,7 +2,6 @@
 
 #include "Geometry.h"
 
-#include <algorithm>
 #include <vector>
 
 #if defined(__aarch64__)

@@ -19,20 +19,6 @@ struct MinMaxExtentsGpu {
   int32_t PxgxPlusPygySum = 0;
   int32_t GxSum = 0;
   int32_t GySum = 0;
-
-  // Returns the x of the bounding box centre in the units of MinX, offset by 0.05118.
-  double Cx() const { return (MinX + MaxX) * 0.5 + 0.05118; }
-
-  // Returns the y of the bounding box centre in the units of MinY, offset by -0.028581.
-  double Cy() const { return (MinY + MaxY) * 0.5 + -0.028581; }
-
-  // Returns the sum over the points of the dot product of the gradient and the position relative to (Cx(), Cy()).
-  double Dot() const {
-    double Sum2 = static_cast<double>(PxgxPlusPygySum) * 2.0 -
-                  static_cast<double>(MinX + MaxX) * GxSum -
-                  static_cast<double>(MinY + MaxY) * GySum;
-    return Sum2 * 0.5 - 0.05118 * GxSum + 0.028581 * GySum;
-  }
 };
 static_assert(sizeof(MinMaxExtentsGpu) == 32, "MinMaxExtentsGpu must match std430 layout");
 

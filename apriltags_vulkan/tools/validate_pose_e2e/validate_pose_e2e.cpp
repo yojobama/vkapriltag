@@ -125,16 +125,6 @@ double CornerRms(const double a[4][2], const double b[4][2]) {
   return std::sqrt(sq / 4.0);
 }
 
-struct MatchDelta {
-  int Id = 0;
-  double RotDeg = 0.0;
-  double dt_abs = 0.0;
-  double dt_rel = 0.0;
-  // Same comparison against the reference's other ambiguity solution.
-  double RotDegVsAlt = 0.0;
-  bool BranchFlip = false;
-};
-
 struct ImageSummary {
   std::string File;
   int RefCount = 0;

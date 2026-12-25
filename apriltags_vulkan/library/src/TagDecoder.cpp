@@ -8,7 +8,6 @@
 #include <cstring>
 #include <optional>
 #include <stdexcept>
-#include <string>
 
 #include "BorderSample.h"
 #include "DecodeSwitches.h"
@@ -539,9 +538,8 @@ void TrySmallRescue(const DecodeEnv &Env, Candidate &c) {
 }
 
 // Drops detections with more corrected bits than MaxCorrectedBits() allows; those with exactly three are kept.
-// Env: the frame's inputs and switches.
 // c: the candidate.
-void ApplyFamilyLimits(const DecodeEnv &Env, Candidate &c) {
+void ApplyFamilyLimits(Candidate &c) {
   for (int j = static_cast<int>(c.pFound->size()) - 1; j >= 0; --j) {
     const Detection &Det = (*c.pFound)[j];
     // the third-bit match is the deliberate exception to the family limit
@@ -586,9 +584,9 @@ Outcome RunSteps(const DecodeEnv &Env, Candidate &c) {
   TryThirdBit(Env, c);
   TrySmallRescue(Env, c);
 
-  ApplyFamilyLimits(Env, c);
-  PolishFound(Env, c);
+  ApplyFamilyLimits(c);
   c.Clock.Lap(&c.DecodeMs);
+  PolishFound(Env, c);
   return Outcome::kFinished;
 }
 

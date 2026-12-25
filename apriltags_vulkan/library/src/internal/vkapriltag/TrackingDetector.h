@@ -92,17 +92,6 @@ class TrackingDetector {
   // on: whether to polish.
   void SetPolish(bool on) { m_pFullDecoder->SetPolish(on); }
 
-  // Turns tracking on or off; forgets every track.
-  // Enabled: off runs the full detector on every frame.
-  void SetEnabled(bool Enabled);
-
-  // Returns whether tracking is on.
-  bool IsEnabled() const { return m_Tracking.Enabled; }
-
-  // Switches the asynchronous mode; forgets every track.
-  // Async: whether to find new tags on a background thread.
-  void SetAsync(bool Async);
-
   // Returns whether the asynchronous mode is on.
   bool IsAsync() const { return m_Tracking.Async; }
 

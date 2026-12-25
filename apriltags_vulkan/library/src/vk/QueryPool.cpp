@@ -1,6 +1,5 @@
 #include "vkapriltag/vk/QueryPool.h"
 
-#include <utility>
 
 namespace vkat::vk {
 

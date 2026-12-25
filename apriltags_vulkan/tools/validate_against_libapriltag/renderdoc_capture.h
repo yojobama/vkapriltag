@@ -3,7 +3,6 @@
 // Captures chosen frames with RenderDoc's in-application API when the tool runs under RenderDoc
 // (built with VKAPRILTAG_HAVE_RENDERDOC); otherwise every call does nothing.
 
-#include <cstdint>
 #include <cstdio>
 #include <string>
 

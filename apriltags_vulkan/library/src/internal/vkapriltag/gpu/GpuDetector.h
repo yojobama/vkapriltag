@@ -210,9 +210,6 @@ class GpuDetector {
   // Returns the timings and counts of the last Detect().
   const DetectProfile &GetLastProfile() const { return m_LastProfile; }
 
-  // Returns the bytes of device memory allocated for the pipeline's buffers.
-  uint64_t GetDeviceBytes() const { return m_DeviceBytes; }
-
   // Returns a one-line summary of the sizing: frame, capacities, memory and upload and readback paths.
   std::string DescribeSizing() const;
 

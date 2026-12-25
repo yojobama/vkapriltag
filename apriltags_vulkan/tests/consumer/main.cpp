@@ -1,7 +1,6 @@
 // Detects the tags of one grey image with an installed vkapriltag and prints "id <n>" per detection.
 // usage: consumer <image.png|image.pgm> [family]
 #include <cstdio>
-#include <cstdlib>
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG

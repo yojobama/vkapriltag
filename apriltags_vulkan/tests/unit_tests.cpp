@@ -1234,7 +1234,7 @@ std::vector<IntPoint> RefHull(const std::vector<int32_t> &x, const std::vector<i
 // x, y: the point coordinates, 0 to 16383.
 // n: number of points.
 // pEnough: receives whether there are at least 8 candidates.
-std::vector<IntPoint> NewHull(const std::vector<int32_t> &x, const std::vector<int32_t> &y, size_t n, bool *pEnough) {
+std::vector<IntPoint> ColumnHull(const std::vector<int32_t> &x, const std::vector<int32_t> &y, size_t n, bool *pEnough) {
   std::vector<int32_t> px(x), py(y), pw(n + 8, 1);
   px.resize(n + 8), py.resize(n + 8);
   const qf::Points p{px.data(), py.data(), pw.data()};
@@ -1287,7 +1287,7 @@ void TestHullGeomF32() {
     }
     const size_t n = x.size();
     bool Enough = false;
-    const std::vector<IntPoint> Got = NewHull(x, y, n, &Enough);
+    const std::vector<IntPoint> Got = ColumnHull(x, y, n, &Enough);
     if (!Enough) continue;
     const std::vector<IntPoint> Want = RefHull(x, y, n);
     CHECK(Got == Want);
@@ -1334,35 +1334,32 @@ void TestHullGeomF32() {
         ux[i] = Len[i] > 0 ? (c.first - a.first) / Len[i] : 0;
         uy[i] = Len[i] > 0 ? (c.second - a.second) / Len[i] : 0;
       }
-      for (const double ReachUnused : {0.0}) {
-        (void)ReachUnused;
-        auto CornerOk = [&](size_t a, size_t b) {
-          if (std::fabs(ux[a] * ux[b] + uy[a] * uy[b]) > 0.8) return false;
-          const auto &pa = v[a], &pb = v[b];
-          double cx, cy;
-          if (!av::geom::IntersectDirected(pa.first, pa.second, ux[a], uy[a], pb.first, pb.second, ux[b], uy[b], &cx, &cy)) return false;
-          const auto &ea = v[(a + 1) % k];
-          return std::hypot(cx - ea.first, cy - ea.second) <= 0.4 * Len[a] && std::hypot(cx - pb.first, cy - pb.second) <= 0.4 * Len[b];
-        };
-        double BestLen = 0;
-        size_t Best[4] = {};
-        for (size_t a = 0; a < k; ++a)
-          for (size_t b = a + 1; b < k; ++b) {
-            if (!CornerOk(a, b)) continue;
-            for (size_t c = b + 1; c < k; ++c) {
-              if (!CornerOk(b, c)) continue;
-              for (size_t d = c + 1; d < k; ++d) {
-                if (!CornerOk(c, d) || !CornerOk(d, a)) continue;
-                const double Total = Len[a] + Len[b] + Len[c] + Len[d];
-                if (Total > BestLen) BestLen = Total, Best[0] = a, Best[1] = b, Best[2] = c, Best[3] = d;
-              }
+      auto CornerOk = [&](size_t a, size_t b) {
+        if (std::fabs(ux[a] * ux[b] + uy[a] * uy[b]) > 0.8) return false;
+        const auto &pa = v[a], &pb = v[b];
+        double cx, cy;
+        if (!av::geom::IntersectDirected(pa.first, pa.second, ux[a], uy[a], pb.first, pb.second, ux[b], uy[b], &cx, &cy)) return false;
+        const auto &ea = v[(a + 1) % k];
+        return std::hypot(cx - ea.first, cy - ea.second) <= 0.4 * Len[a] && std::hypot(cx - pb.first, cy - pb.second) <= 0.4 * Len[b];
+      };
+      double BestLen = 0;
+      size_t Best[4] = {};
+      for (size_t a = 0; a < k; ++a)
+        for (size_t b = a + 1; b < k; ++b) {
+          if (!CornerOk(a, b)) continue;
+          for (size_t c = b + 1; c < k; ++c) {
+            if (!CornerOk(b, c)) continue;
+            for (size_t d = c + 1; d < k; ++d) {
+              if (!CornerOk(c, d) || !CornerOk(d, a)) continue;
+              const double Total = Len[a] + Len[b] + Len[c] + Len[d];
+              if (Total > BestLen) BestLen = Total, Best[0] = a, Best[1] = b, Best[2] = c, Best[3] = d;
             }
           }
-        size_t GotBest[4] = {};
-        const double GotLen = qf::ChooseEdges(v.data(), k, Len.data(), ux.data(), uy.data(), GotBest);
-        CHECK(GotLen == BestLen && std::memcmp(Best, GotBest, sizeof Best) == 0);
-        ComparedEdges += BestLen > 0;
-      }
+        }
+      size_t GotBest[4] = {};
+      const double GotLen = qf::ChooseEdges(v.data(), k, Len.data(), ux.data(), uy.data(), GotBest);
+      CHECK(GotLen == BestLen && std::memcmp(Best, GotBest, sizeof Best) == 0);
+      ComparedEdges += BestLen > 0;
     }
   }
   std::printf("  hull geometry: %d hulls, %d kept vertices, %d edge choices with a result\n", Hulls, KeptTotal, ComparedEdges);
@@ -1587,12 +1584,12 @@ void TestOptions() {
 
 // ---------------------------------------------------------------- decode steps on one quad
 
-struct Detector {
+struct DecoderSetup {
   av::TagDecoderConfig Config;
 
   // Sets up a decoder configuration for one family, with edge refinement.
   // f: the family.
-  explicit Detector(const av::Family *f) {
+  explicit DecoderSetup(const av::Family *f) {
     Config.pFamilies = {f};
     Config.RefineQuadEdges = true;
   }
@@ -1676,7 +1673,7 @@ std::vector<int> Neighbours(const av::Family *f, int a) {
 // Checks which quads are rejected before refinement.
 void TestPreRefineChecks() {
   Family Fam("tag36h11");
-  Detector Det(Fam.f);
+  DecoderSetup Det(Fam.f);
   const av::DecodeSwitches on;
 
   TagScene Tag(Fam.f, 7);
@@ -1715,7 +1712,7 @@ void TestPreRefineChecks() {
 // Checks the recovery steps of decoding one quad.
 void TestRecoverySteps() {
   Family Fam("tag36h11");
-  Detector Det(Fam.f);
+  DecoderSetup Det(Fam.f);
   const av::DecodeSwitches on;
   const int Id = 7;
 
@@ -1763,7 +1760,7 @@ void TestRecoverySteps() {
 // Checks that tag16h5 corrects no bits.
 void TestFamilyLimits() {
   Family Fam("tag16h5");
-  Detector Det(Fam.f);
+  DecoderSetup Det(Fam.f);
   const av::DecodeSwitches on;
   TagScene OneWrong(Fam.f, 3, 255, {5});
   double Border[4][2];
@@ -1780,7 +1777,7 @@ void TestFamilyLimits() {
 // Checks that an image with row padding gives the steps and corners of the packed one.
 void TestStridedImage() {
   Family Fam("tag36h11");
-  Detector Det(Fam.f);
+  DecoderSetup Det(Fam.f);
   const av::DecodeSwitches on;
   TagScene Tag(Fam.f, 7);
   double Border[4][2];

@@ -2,7 +2,6 @@
 
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -159,11 +158,7 @@ void WorkerPool::WorkerMain(unsigned Slot) {
 void WorkerPool::ParallelFor(size_t Count, const std::function<void(size_t, unsigned)> &fn) {
   if (Count == 0) return;
   if (g_pRunningPool == this) throw std::logic_error("WorkerPool::ParallelFor called from one of its own tasks");
-  if (!m_CallMutex.try_lock()) {
-    m_Contended.fetch_add(1, std::memory_order_relaxed);
-    m_CallMutex.lock();
-  }
-  const std::lock_guard<std::mutex> CallLock(m_CallMutex, std::adopt_lock);
+  const std::lock_guard<std::mutex> CallLock(m_CallMutex);
 
   // A single item (or a single-threaded pool) runs inline on the calling thread as slot 0.
   if (m_Workers.empty() || Count == 1) {

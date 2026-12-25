@@ -116,7 +116,7 @@ void CheckResult(const vkat::DetectionList &Detections) {
 // pArgv: the options listed at the top of the file.
 int main(int Argc, char **pArgv) {
   std::string PgmPath, Mode = "per-stream";
-  int Streams = 1, Iterations = 300, CpuThreads = 0, TagFamily = -1;
+  int Streams = 1, Iterations = 300, CpuThreads = 0, QueueFamily = -1;
   double Fps = 0.0;
   bool AsyncUpload = false;  // stage-copy the frame on a transfer-only queue
   bool ImportFrames = false;  // zero-copy host-pointer import of the frame buffers
@@ -142,7 +142,7 @@ int main(int Argc, char **pArgv) {
     } else if (Arg == "--fps") {
       Fps = std::stod(Next());
     } else if (Arg == "--family") {
-      TagFamily = std::stoi(Next());
+      QueueFamily = std::stoi(Next());
     } else if (Arg == "--import") {
       ImportFrames = true;
     } else if (Arg == "--probe-margin") {
@@ -187,7 +187,7 @@ int main(int Argc, char **pArgv) {
   int ExitStatus = 0;
   try {
     vkat::vk::ContextOptions Opts;
-    Opts.QueueFamily = TagFamily;
+    Opts.QueueFamily = QueueFamily;
     Opts.QueuesPerFamily = (Mode == "auto") ? 1u : static_cast<uint32_t>(Streams);
     Opts.UseTransferFamily = AsyncUpload;
     Opts.UseSecondaryComputeFamily = (Mode == "alternate");

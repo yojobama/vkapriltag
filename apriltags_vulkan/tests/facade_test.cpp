@@ -6,10 +6,12 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -645,6 +647,32 @@ void TestOptions() {
   Same(Automatic, Run([](av::DetectorOptions &o) { o.PollForCompletion = av::Toggle::kOn; }));
   Same(Run([](av::DetectorOptions &o) { o.PinToBigCores = true; }),
        Run([](av::DetectorOptions &o) { o.PinToBigCores = false; }));
+
+  // A cap on the boundary points above what the frames have saves memory and changes nothing.
+  constexpr uint32_t kCap = 60000;
+  Same(Automatic, Run([](av::DetectorOptions &o) { o.MaxBoundaryPoints = kCap; }));
+  av::DetectorOptions Capped = Options(InputFrames[0]);
+  Capped.MaxBoundaryPoints = kCap;
+  CHECK(av::Detector(Capped).Describe().find("capped") != std::string::npos);
+}
+
+// Checks that APRILTAG_VK_TRACE makes the library write a trace when the last device is closed.
+void TestTrace() {
+  const auto InputFrames = Frames("one-tag");
+  const std::string Path = "facade_test_trace.json";
+  std::remove(Path.c_str());
+  av::Options::Override("APRILTAG_VK_TRACE", Path.c_str());
+  {
+    av::Detector TagDetector(Options(InputFrames[0]));
+    CHECK(TagDetector.Detect(InputFrames[0].Grey.data()).Detections.size() == 1);
+    CHECK(!std::ifstream(Path).good());
+  }
+  av::Options::Override("APRILTAG_VK_TRACE", nullptr);
+  std::stringstream Text;
+  Text << std::ifstream(Path).rdbuf();
+  CHECK(Text.str().find("traceEvents") != std::string::npos);
+  CHECK(Text.str().find("tag.quad") != std::string::npos);
+  std::remove(Path.c_str());
 }
 
 // Returns the ids detected with changed candidate filters. Grey-margin frame 0 holds ids 551 (largest tag), 134 and 340
@@ -778,6 +806,7 @@ int main(int Argc, char **pArgv) {
     if (All || Which == "filters") TestFilters(), TestFilterLevels();
     if (All || Which == "errors") TestErrors();
     if (All || Which == "options") TestOptions();
+    if (Which == "trace") TestTrace();
   } catch (const std::exception &e) {
     std::printf("FAIL: unexpected exception: %s\n", e.what());
     return 1;

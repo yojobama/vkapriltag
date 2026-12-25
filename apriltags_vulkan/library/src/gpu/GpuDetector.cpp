@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
@@ -1357,7 +1356,7 @@ void GpuDetector::FinishFused(const FrameStart &Frame, Clock::time_point Submitt
                          m_LastProfile.SortGroupMs + m_LastProfile.LinefitMs;
   m_LastProfile.TotalMs = MsSince(Frame.Begin, End);
   m_LastProfile.UploadBytes = Frame.GreyBytes;
-  m_LastProfile.ReadbackBytes = 16;  // the counter slots; both payloads are read in place
+  m_LastProfile.ReadbackBytes = kCounterSlots * sizeof(uint32_t);  // both payloads are read in place
   m_LastProfile.SelectedBlobs = SelectedBlobs;
   m_LastProfile.Points = NumPoints;
   m_LastProfile.BoundaryPoints = QbpCount;
@@ -1655,7 +1654,7 @@ void GpuDetector::DetectUnfused(const uint8_t *pGreyFrame) {
                          m_LastProfile.SortGroupMs + m_LastProfile.LinefitMs;
   m_LastProfile.TotalMs = MsSince(Begin, End);
   m_LastProfile.UploadBytes = GreyBytes;
-  m_LastProfile.ReadbackBytes = ExtentsBytes + LinefitBytes + 16;
+  m_LastProfile.ReadbackBytes = ExtentsBytes + LinefitBytes + kCounterSlots * sizeof(uint32_t);
   m_LastProfile.SelectedBlobs = NumSelectedBlobs;
   m_LastProfile.Points = NumPoints;
   m_LastProfile.BoundaryPoints = QbpCount;

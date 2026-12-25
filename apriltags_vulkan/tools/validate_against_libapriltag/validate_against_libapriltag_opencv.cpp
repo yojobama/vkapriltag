@@ -121,6 +121,8 @@ int Run(int Argc, char **pArgv) {
       DumpDetectionsPath = Next("--dump-detections");
     } else if (Arg == "--renderdoc-capture") {
       RenderdocFrame = std::stoi(Next("--renderdoc-capture"));
+      // RenderDoc needs the commands recorded inside the captured frame.
+      vkat::Options::Override("prerecord", "0");
     } else if (Arg == "--renderdoc-file") {
       RenderdocPath = Next("--renderdoc-file");
     } else if (Arg == "--stress") {

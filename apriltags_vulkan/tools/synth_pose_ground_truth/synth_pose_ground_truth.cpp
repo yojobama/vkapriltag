@@ -11,7 +11,6 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -259,14 +258,6 @@ struct SideResult {
   double R[3][3] = {};
   double t[3] = {};
   double Corners[4][2] = {};
-};
-
-struct CaseResult {
-  bool BothDecoded = false;
-  double PxSize = 0.0;
-  double LibRotVsTruth = 0.0, LibDtRelVsTruth = 0.0, LibCornerRms = 0.0;
-  double VkRotVsTruth = 0.0, VkDtRelVsTruth = 0.0, VkCornerRms = 0.0;
-  double MutualRot = 0.0, MutualDtRel = 0.0;
 };
 
 // Returns the root mean square distance between corresponding corners.

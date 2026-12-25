@@ -78,9 +78,6 @@ void Reset();
 // Returns the number of recorded events.
 uint64_t EventCount();
 
-// Returns the number of events discarded because a thread's buffer reached its cap (kMaxEventsPerThread).
-uint64_t DroppedEvents();
-
 // Returns a table with one row per span name (and per virtual track), sorted by total time: count, total, mean, p50,
 // p99 and max.
 std::string Summary();

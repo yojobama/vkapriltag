@@ -40,7 +40,7 @@ class WorkerPool {
   WorkerPool &operator=(const WorkerPool &) = delete;
 
   // Invokes fn(i, Slot) once for each i in [0, Count) and returns when all have completed. Calls from different threads
-  // run one after another (see GetContendedCalls()); a call from inside one of this pool's own tasks throws
+  // run one after another; a call from inside one of this pool's own tasks throws
   // std::logic_error. If fn throws, the remaining items are skipped and the first exception is rethrown here once every
   // thread has left the batch.
   // Count: number of items; 0 does nothing.
@@ -50,10 +50,6 @@ class WorkerPool {
 
   // Returns the total parallelism including the calling thread.
   unsigned GetThreads() const { return 1 + static_cast<unsigned>(m_Workers.size()); }
-
-  // Returns the number of calls that had to wait for another thread inside ParallelFor; non-zero means a pool meant for
-  // one thread at a time is shared by two.
-  uint64_t GetContendedCalls() const { return m_Contended.load(std::memory_order_relaxed); }
 
  private:
   // Runs a worker thread: sleeps between batches and drains those it gets a ticket for.
@@ -71,7 +67,6 @@ class WorkerPool {
   std::vector<std::thread> m_Workers;
 
   std::mutex m_CallMutex;  // held for a whole ParallelFor
-  std::atomic<uint64_t> m_Contended{0};
   const std::function<void(size_t, unsigned)> *m_Fn = nullptr;
   size_t m_Count = 0;
   std::atomic<bool> m_Stop{false};

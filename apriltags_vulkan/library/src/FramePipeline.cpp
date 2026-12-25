@@ -1,7 +1,6 @@
 #include "vkapriltag/FramePipeline.h"
 
 #include <stdexcept>
-#include <utility>
 
 #include "vkapriltag/common/Profiler.h"
 
@@ -104,7 +103,6 @@ void FramePipeline::HarvestInFlight(Slot &WorkSlot) {
 
   // The slot's worker is idle, so no lock is needed.
   GpuDetector &Detector = *WorkSlot.pDetector;
-  std::swap(m_DoneExtents, Detector.LastSelectedExtents);
   // LastLineFitPoints is a non-owning span overwritten by the next Detect(), so it is copied.
   m_DonePoints.assign(Detector.LastLineFitPoints.begin(),
                       Detector.LastLineFitPoints.end());

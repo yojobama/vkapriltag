@@ -2,7 +2,7 @@
 //   dmabuf_import_test --pgm <file> [--iterations N] [--decimation N]  (dma-heap buffer from a PGM)
 //   dmabuf_import_test --camera /dev/video0 [--width W --height H] [--frames N]
 // Each path runs Detect() on a normal copied frame and on the imported buffer, and requires the
-// resulting line-fit points to be identical; timings are host wall time per Detect() including the
+// quads fitted from the results to be identical; timings are host wall time per Detect() including the
 // work needed to make the frame available (the luma extraction for the camera's YUYV).
 #include <fcntl.h>
 #include <linux/dma-buf.h>
@@ -18,7 +18,6 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
-#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -190,7 +189,7 @@ int RunHeap(const std::string &Pgm, int Iterations, const vkat::Family *tf, bool
   }
   std::sort(CopyMs.begin(), CopyMs.end());
   std::sort(ImportMs.begin(), ImportMs.end());
-  std::cout << "heap dma-buf: line-fit points identical to the copy path: "
+  std::cout << "heap dma-buf: quads identical to the copy path: "
             << (Identical ? "YES" : "NO") << "\n  Detect() median: copy=" << CopyMs[CopyMs.size() / 2]
             << " ms, import=" << ImportMs[ImportMs.size() / 2] << " ms ("
             << Detector.LastLineFitPoints.size() << " points)\n";
@@ -302,7 +301,7 @@ int RunCamera(const std::string &Dev, uint32_t WantW, uint32_t WantH, int Frames
   std::vector<uint8_t> Grey(static_cast<size_t>(w) * h);
   std::vector<double> CopyMs, ImportMs, FlushMs;
   int Identical = 0, Differing = 0;
-  double CornerPointCount = 0;
+  double QuadCount = 0;
   for (int i = 0; i < Frames + 5; ++i) {
     v4l2_buffer b{};
     b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -336,7 +335,7 @@ int RunCamera(const std::string &Dev, uint32_t WantW, uint32_t WantH, int Frames
     if (i >= 5) {
       CopyMs.push_back(c);
       ImportMs.push_back(m);
-      CornerPointCount += static_cast<double>(Ref.size());
+      QuadCount += static_cast<double>(Ref.size());
       (SameQuads(Ref, QuadDecoder.Decode(Detector.LastLineFitPoints)) ? Identical : Differing)++;
     }
     ioctl(fd, VIDIOC_QBUF, &b);
@@ -345,8 +344,8 @@ int RunCamera(const std::string &Dev, uint32_t WantW, uint32_t WantH, int Frames
   std::sort(CopyMs.begin(), CopyMs.end());
   std::sort(ImportMs.begin(), ImportMs.end());
   std::cout << "camera dma-buf import: frames identical to the copy path: " << Identical << " / "
-            << Identical + Differing << " (mean " << CornerPointCount / std::max(1, Identical + Differing)
-            << " line-fit points per frame)\n  host time per frame (median): copy path (luma + upload + Detect)="
+            << Identical + Differing << " (mean " << QuadCount / std::max(1, Identical + Differing)
+            << " quads per frame)\n  host time per frame (median): copy path (luma + upload + Detect)="
             << CopyMs[CopyMs.size() / 2] << " ms, import path (Detect)="
             << ImportMs[ImportMs.size() / 2] << " ms";
   if (!FlushMs.empty()) {

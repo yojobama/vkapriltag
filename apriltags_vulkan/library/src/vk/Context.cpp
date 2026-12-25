@@ -7,8 +7,6 @@
 #include "vkapriltag/common/Options.h"
 
 #include <algorithm>
-#include <cerrno>
-#include <climits>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -800,144 +798,6 @@ void Context::QueryCaps(const ContextOptions &ContextSettings) {
   m_Caps.ScanWg = std::max(FloorPow2(WantScan), 1u);
 }
 
-std::vector<DeviceCaps> Context::EnumerateDevices() {
-    VkApplicationInfo AppInfo{};
-    AppInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    AppInfo.pApplicationName = "apriltag_vulkan";
-    // 1.1 keeps older mobile drivers eligible.
-    AppInfo.apiVersion = VK_API_VERSION_1_1;
-
-    VkInstanceCreateInfo CreateInfo{};
-    CreateInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    CreateInfo.pApplicationInfo = &AppInfo;
-
-    VkInstance Instance;
-    CheckVk(vkCreateInstance(&CreateInfo, nullptr, &Instance), "vkCreateInstance");
-    // Destroys the instance on every return and throw below.
-    struct InstanceGuard {
-        VkInstance Instance;
-        ~InstanceGuard() { vkDestroyInstance(Instance, nullptr); }
-    } Guard{Instance};
-
-    
-    uint32_t Count = 0;
-    vkEnumeratePhysicalDevices(Instance, &Count, nullptr);
-    if (Count == 0) {
-        throw DeviceError(
-            "No Vulkan physical devices found. No usable Vulkan driver (ICD) is installed - "
-            "check that a *_icd.json for your GPU exists under /usr/share/vulkan/icd.d and that "
-            "vulkaninfo --summary lists your device.");
-    }
-    std::vector<VkPhysicalDevice> pDevices(Count);
-    vkEnumeratePhysicalDevices(Instance, &Count, pDevices.data());
-
-    std::vector<VkPhysicalDeviceProperties> Props(Count);
-    for (uint32_t i = 0; i < Count; ++i) {
-        vkGetPhysicalDeviceProperties(pDevices[i], &Props[i]);
-    }
-
-	std::vector<DeviceCaps> CapsList;
-    CapsList.reserve(Count);
-
-    for (const VkPhysicalDevice& Device : pDevices) {
-		DeviceCaps Caps;
-		VkPhysicalDeviceProperties DeviceProps;
-        vkGetPhysicalDeviceProperties(Device, &DeviceProps);
-    
-        VkPhysicalDeviceProperties Props{};
-        vkGetPhysicalDeviceProperties(Device, &Props);
-        VkPhysicalDeviceFeatures Features{};
-        vkGetPhysicalDeviceFeatures(Device, &Features);
-        VkPhysicalDeviceMemoryProperties MemProps{};
-        vkGetPhysicalDeviceMemoryProperties(Device, &MemProps);
-
-        Caps.Name = Props.deviceName;
-        Caps.Type = Props.deviceType;
-        Caps.ApiVersion = Props.apiVersion;
-        Caps.VendorId = Props.vendorID;
-
-        const VkPhysicalDeviceLimits& l = Props.limits;
-        Caps.MaxWorkgroupInvocations = l.maxComputeWorkGroupInvocations;
-        for (int i = 0; i < 3; ++i) {
-            Caps.MaxWorkgroupSize[i] = l.maxComputeWorkGroupSize[i];
-            Caps.MaxWorkgroupCount[i] = l.maxComputeWorkGroupCount[i];
-        }
-        Caps.MaxSharedMemoryBytes = l.maxComputeSharedMemorySize;
-
-        Caps.HasShaderFloat64 = Features.shaderFloat64 == VK_TRUE;
-        Caps.HasShaderInt64 = Features.shaderInt64 == VK_TRUE;
-
-        // Timestamp support: needs a non-zero period and a queue family that can
-        // actually write timestamps.
-        uint32_t QfCount = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(Device, &QfCount, nullptr);
-        std::vector<VkQueueFamilyProperties> Qfs(QfCount);
-        vkGetPhysicalDeviceQueueFamilyProperties(Device, &QfCount, Qfs.data());
-
-        int QueueFamily = UINT32_MAX;
-        for (uint32_t i = 0; i < QfCount; ++i) {
-            if (Qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) {
-                QueueFamily = i;
-                break;
-            }
-        }
-        if (QueueFamily == UINT32_MAX) {
-			std::cerr << "Device " << Props.deviceName << " has no compute queue family; skipping." << std::endl;
-            continue;
-        }
-
-        const uint32_t ValidBits =
-            (QueueFamily < QfCount) ? Qfs[QueueFamily].timestampValidBits : 0;
-        Caps.TimestampPeriodNs = l.timestampPeriod;
-        Caps.TimestampsSupported = ValidBits > 0 && l.timestampPeriod > 0.0f;
-
-        // Memory topology.
-        Caps.UnifiedMemory = Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
-            Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
-        Caps.HasHostCached = false;
-        for (uint32_t i = 0; i < MemProps.memoryTypeCount; ++i) {
-            const VkMemoryPropertyFlags f = MemProps.memoryTypes[i].propertyFlags;
-            if ((f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) {
-                Caps.HasHostCached = true;
-            }
-        }
-        Caps.NonCoherentAtomSize = std::max<VkDeviceSize>(l.nonCoherentAtomSize, 1);
-
-        // --- Derived launch geometry ---
-        // 1D: 256 is a good default on desktop; Mali-class parts do better with
-        // 128, and the hard ceiling is whatever the device reports.
-        uint32_t Want1d = (Caps.Type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ? 128u : 256u;
-        Want1d = std::min(Want1d, Caps.MaxWorkgroupInvocations);
-        Want1d = std::min(Want1d, Caps.MaxWorkgroupSize[0]);
-        // bitonic_local.comp stages three uint32 arrays of one element per
-        // invocation in shared memory, so the workgroup must also fit that budget.
-        Want1d = std::min(Want1d, std::max<uint32_t>(Caps.MaxSharedMemoryBytes / 12u, 1u));
-        Caps.Wg1d = std::max(FloorPow2(Want1d), 1u);
-
-        // 2D: prefer 16x16, else 8x8 if 256 invocations are unsupported.
-        if (Caps.MaxWorkgroupInvocations >= 256 && Caps.MaxWorkgroupSize[0] >= 16 &&
-            Caps.MaxWorkgroupSize[1] >= 16) {
-            Caps.Wg2dX = 16;
-            Caps.Wg2dY = 16;
-        }
-        else {
-            Caps.Wg2dX = 8;
-            Caps.Wg2dY = 8;
-        }
-
-        // Scan: a bigger block means fewer scan levels, but it must fit both the
-        // invocation limit and the shared-memory budget (4 bytes per element).
-        uint32_t WantScan = std::min<uint32_t>(1024, Caps.MaxWorkgroupInvocations);
-        WantScan = std::min(WantScan, Caps.MaxWorkgroupSize[0]);
-        WantScan = std::min(WantScan, std::max<uint32_t>(Caps.MaxSharedMemoryBytes / 4u, 1u));
-        Caps.ScanWg = std::max(FloorPow2(WantScan), 1u);
-    
-		CapsList.push_back(Caps);
-    }
-
-    return CapsList;
-}
-
 void Context::CreateCommandResources() {
   m_pDefaultLane = CreateLane(0);
 }
@@ -1037,16 +897,6 @@ uint32_t Context::FindMemoryType(uint32_t TypeBits, VkMemoryPropertyFlags Requir
     }
   }
   return UINT32_MAX;
-}
-
-uint32_t Context::FindMemoryTypeOrThrow(uint32_t TypeBits, VkMemoryPropertyFlags Required,
-                                        VkMemoryPropertyFlags Preferred) const {
-  uint32_t Index = FindMemoryType(TypeBits, Required, Preferred);
-  if (Index == UINT32_MAX) {
-    throw std::runtime_error("No Vulkan memory type satisfies the required properties (0x" +
-                             std::to_string(Required) + ")");
-  }
-  return Index;
 }
 
 namespace {
@@ -1212,14 +1062,152 @@ void Lane::SubmitPersistentAndWait(VkCommandBuffer Cmd, VkSemaphore Wait,
     std::lock_guard<std::mutex> Lock(*m_pSubmitMutex);
     CheckVk(vkQueueSubmit(m_Queue, 1, &SubmitInfo, m_PersistentFence), "vkQueueSubmit");
   }
+  // Stays set if the call leaves with the fence not waited on, so that the next one waits.
+  m_PersistentPending = true;
   ++SubmitCount;
   if (DispatchTrace::Active()) DispatchTrace::Note("submit");
   if (pMeanwhile != nullptr) (*pMeanwhile)();
-  if (pFlag != nullptr && pFlag->Wait(std::chrono::milliseconds(2))) {
-    m_PersistentPending = true;
-    return;
-  }
+  if (pFlag != nullptr && pFlag->Wait(std::chrono::milliseconds(2))) return;
   WaitFence(m_Device, m_PersistentFence);
+  m_PersistentPending = false;
+}
+
+std::vector<DeviceCaps> Context::EnumerateDevices() {
+    VkApplicationInfo AppInfo{};
+    AppInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    AppInfo.pApplicationName = "apriltag_vulkan";
+    // 1.1 keeps older mobile drivers eligible.
+    AppInfo.apiVersion = VK_API_VERSION_1_1;
+
+    VkInstanceCreateInfo CreateInfo{};
+    CreateInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    CreateInfo.pApplicationInfo = &AppInfo;
+
+    VkInstance Instance;
+    CheckVk(vkCreateInstance(&CreateInfo, nullptr, &Instance), "vkCreateInstance");
+    // Destroys the instance on every return and throw below.
+    struct InstanceGuard {
+        VkInstance Instance;
+        ~InstanceGuard() { vkDestroyInstance(Instance, nullptr); }
+    } Guard{Instance};
+
+    
+    uint32_t Count = 0;
+    vkEnumeratePhysicalDevices(Instance, &Count, nullptr);
+    if (Count == 0) {
+        throw DeviceError(
+            "No Vulkan physical devices found. No usable Vulkan driver (ICD) is installed - "
+            "check that a *_icd.json for your GPU exists under /usr/share/vulkan/icd.d and that "
+            "vulkaninfo --summary lists your device.");
+    }
+    std::vector<VkPhysicalDevice> pDevices(Count);
+    vkEnumeratePhysicalDevices(Instance, &Count, pDevices.data());
+
+    std::vector<VkPhysicalDeviceProperties> Props(Count);
+    for (uint32_t i = 0; i < Count; ++i) {
+        vkGetPhysicalDeviceProperties(pDevices[i], &Props[i]);
+    }
+
+	std::vector<DeviceCaps> CapsList;
+    CapsList.reserve(Count);
+
+    for (const VkPhysicalDevice& Device : pDevices) {
+		DeviceCaps Caps;
+		VkPhysicalDeviceProperties DeviceProps;
+        vkGetPhysicalDeviceProperties(Device, &DeviceProps);
+    
+        VkPhysicalDeviceProperties Props{};
+        vkGetPhysicalDeviceProperties(Device, &Props);
+        VkPhysicalDeviceFeatures Features{};
+        vkGetPhysicalDeviceFeatures(Device, &Features);
+        VkPhysicalDeviceMemoryProperties MemProps{};
+        vkGetPhysicalDeviceMemoryProperties(Device, &MemProps);
+
+        Caps.Name = Props.deviceName;
+        Caps.Type = Props.deviceType;
+        Caps.ApiVersion = Props.apiVersion;
+        Caps.VendorId = Props.vendorID;
+
+        const VkPhysicalDeviceLimits& l = Props.limits;
+        Caps.MaxWorkgroupInvocations = l.maxComputeWorkGroupInvocations;
+        for (int i = 0; i < 3; ++i) {
+            Caps.MaxWorkgroupSize[i] = l.maxComputeWorkGroupSize[i];
+            Caps.MaxWorkgroupCount[i] = l.maxComputeWorkGroupCount[i];
+        }
+        Caps.MaxSharedMemoryBytes = l.maxComputeSharedMemorySize;
+
+        Caps.HasShaderFloat64 = Features.shaderFloat64 == VK_TRUE;
+        Caps.HasShaderInt64 = Features.shaderInt64 == VK_TRUE;
+
+        // Timestamp support: needs a non-zero period and a queue family that can
+        // actually write timestamps.
+        uint32_t QfCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(Device, &QfCount, nullptr);
+        std::vector<VkQueueFamilyProperties> Qfs(QfCount);
+        vkGetPhysicalDeviceQueueFamilyProperties(Device, &QfCount, Qfs.data());
+
+        int QueueFamily = UINT32_MAX;
+        for (uint32_t i = 0; i < QfCount; ++i) {
+            if (Qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) {
+                QueueFamily = i;
+                break;
+            }
+        }
+        if (QueueFamily == UINT32_MAX) {
+			std::cerr << "Device " << Props.deviceName << " has no compute queue family; skipping." << std::endl;
+            continue;
+        }
+
+        const uint32_t ValidBits =
+            (QueueFamily < QfCount) ? Qfs[QueueFamily].timestampValidBits : 0;
+        Caps.TimestampPeriodNs = l.timestampPeriod;
+        Caps.TimestampsSupported = ValidBits > 0 && l.timestampPeriod > 0.0f;
+
+        // Memory topology.
+        Caps.UnifiedMemory = Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
+            Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+        Caps.HasHostCached = false;
+        for (uint32_t i = 0; i < MemProps.memoryTypeCount; ++i) {
+            const VkMemoryPropertyFlags f = MemProps.memoryTypes[i].propertyFlags;
+            if ((f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) {
+                Caps.HasHostCached = true;
+            }
+        }
+        Caps.NonCoherentAtomSize = std::max<VkDeviceSize>(l.nonCoherentAtomSize, 1);
+
+        // --- Derived launch geometry ---
+        // 1D: 256 is a good default on desktop; Mali-class parts do better with
+        // 128, and the hard ceiling is whatever the device reports.
+        uint32_t Want1d = (Caps.Type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ? 128u : 256u;
+        Want1d = std::min(Want1d, Caps.MaxWorkgroupInvocations);
+        Want1d = std::min(Want1d, Caps.MaxWorkgroupSize[0]);
+        // bitonic_local.comp stages three uint32 arrays of one element per
+        // invocation in shared memory, so the workgroup must also fit that budget.
+        Want1d = std::min(Want1d, std::max<uint32_t>(Caps.MaxSharedMemoryBytes / 12u, 1u));
+        Caps.Wg1d = std::max(FloorPow2(Want1d), 1u);
+
+        // 2D: prefer 16x16, else 8x8 if 256 invocations are unsupported.
+        if (Caps.MaxWorkgroupInvocations >= 256 && Caps.MaxWorkgroupSize[0] >= 16 &&
+            Caps.MaxWorkgroupSize[1] >= 16) {
+            Caps.Wg2dX = 16;
+            Caps.Wg2dY = 16;
+        }
+        else {
+            Caps.Wg2dX = 8;
+            Caps.Wg2dY = 8;
+        }
+
+        // Scan: a bigger block means fewer scan levels, but it must fit both the
+        // invocation limit and the shared-memory budget (4 bytes per element).
+        uint32_t WantScan = std::min<uint32_t>(1024, Caps.MaxWorkgroupInvocations);
+        WantScan = std::min(WantScan, Caps.MaxWorkgroupSize[0]);
+        WantScan = std::min(WantScan, std::max<uint32_t>(Caps.MaxSharedMemoryBytes / 4u, 1u));
+        Caps.ScanWg = std::max(FloorPow2(WantScan), 1u);
+    
+		CapsList.push_back(Caps);
+    }
+
+    return CapsList;
 }
 
 std::string Context::DescribeDevice() const {

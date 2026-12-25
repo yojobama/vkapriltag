@@ -58,12 +58,6 @@ class PoseEstimator {
   // Out: resized to match and filled in input order.
   void EstimateAll(std::span<const Detection> Detections, std::vector<TagPose> &Out) const;
 
-  // Returns the camera intrinsics, in pixels; the reference lasts as long as the estimator.
-  const CameraIntrinsics &GetIntrinsics() const { return m_Intrinsics; }
-
-  // Returns the tag size.
-  double GetTagSize() const { return m_TagSize; }
-
   // Returns the early-exit threshold; 0 if disabled.
   double GetConvergenceTol() const { return m_ConvergenceTol; }
 

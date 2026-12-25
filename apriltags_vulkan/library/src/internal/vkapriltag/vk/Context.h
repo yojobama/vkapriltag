@@ -6,7 +6,6 @@
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -165,9 +164,6 @@ public:
   Context(const Context &) = delete;
   Context &operator=(const Context &) = delete;
 
-  // Returns the Vulkan instance.
-  VkInstance GetInstance() const { return m_Instance; }
-
   // Returns the selected physical device.
   VkPhysicalDevice GetPhysicalDevice() const { return m_PhysicalDevice; }
 
@@ -196,13 +192,6 @@ public:
   // Preferred: further properties wanted; 0 for none.
   uint32_t FindMemoryType(uint32_t TypeBits, VkMemoryPropertyFlags Required,
                           VkMemoryPropertyFlags Preferred = 0) const;
-
-  // As FindMemoryType, but throws std::runtime_error if none has the required bits.
-  // TypeBits: bit mask of the memory type indices allowed.
-  // Required: properties it must have.
-  // Preferred: further properties wanted; 0 for none.
-  uint32_t FindMemoryTypeOrThrow(uint32_t TypeBits, VkMemoryPropertyFlags Required,
-                                 VkMemoryPropertyFlags Preferred = 0) const;
 
   // Returns the property flags of a memory type.
   // TypeIndex: a valid index, as returned by FindMemoryType.
@@ -286,7 +275,7 @@ public:
 
   // Returns the capabilities of every device with a compute queue, using a temporary instance. Only the limits, core
   // features, timestamps, memory topology and launch geometry are filled. Throws DeviceError if there is no device or
-  // the instance cannot be made.
+  // the instance cannot be made. The library itself does not use it; the PhotonVision plug-in lists the devices with it.
   static std::vector<DeviceCaps> EnumerateDevices();
  private:
   // Creates the Vulkan instance, with the validation layer if asked for and installed. Throws DeviceError on failure.

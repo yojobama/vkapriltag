@@ -105,17 +105,6 @@ void TrackingDetector::Reset() {
   m_Backoff = 1;
 }
 
-void TrackingDetector::SetEnabled(bool Enabled) {
-  m_Tracking.Enabled = Enabled;
-  Reset();
-}
-
-void TrackingDetector::SetAsync(bool Async) {
-  m_Tracking.Async = Async;
-  m_pGpu->SetDecimationPool(Async ? nullptr : m_pPool);
-  Reset();
-}
-
 const DetectionList &TrackingDetector::Detect(const uint8_t *pGreyFrame) {
   ++m_FrameIndex;
   m_pGpu->SetAutoPrewarm(!m_Tracking.Enabled);

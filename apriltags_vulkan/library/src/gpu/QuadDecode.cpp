@@ -13,7 +13,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <span>
-#include <string>
 
 namespace vkat {
 namespace {

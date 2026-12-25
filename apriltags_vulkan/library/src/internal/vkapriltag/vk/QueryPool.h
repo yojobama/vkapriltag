@@ -36,14 +36,12 @@ class QueryPool {
   // Returns true if there is a Vulkan query pool.
   bool IsValid() const { return m_Pool != VK_NULL_HANDLE; }
 
-  // Returns the number of queries.
-  uint32_t GetCount() const { return m_Count; }
-
   // Records a reset of every query to "unavailable"; does nothing if !IsValid().
   // Cmd: command buffer being recorded.
   void Reset(VkCommandBuffer Cmd) const;
 
-  // Records a timestamp once prior commands complete a stage; does nothing if !IsValid() or Index >= GetCount().
+  // Records a timestamp once prior commands complete a stage; does nothing if !IsValid() or Index is
+  // not below the number of queries.
   // Cmd: command buffer being recorded.
   // Index: the query to write.
   // Stage: the pipeline stage to wait for.

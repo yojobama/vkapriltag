@@ -50,7 +50,8 @@ class TagDecoder {
   // Config: families and settings; it is copied.
   // Decimation: must match DetectorConfig::Decimation (it sets the edge refinement's search radius).
   // CpuThreads: total parallelism (0 = hardware_concurrency).
-  // ProbeMargin: the margin gate in grey levels (0 = off), see SetProbeMargin().
+  // ProbeMargin: the margin gate in grey levels (0 = off): a quad whose unrefined decision margin is below it, or whose
+  // border polarity is wrong, is dropped before refinement. It applies only with one family and edge refinement on.
   // PoolOptions: options of the decoder's own worker pool.
   // BackgroundThread: the decoder is used from a background thread, so its pool does not pin threads.
   // SmallTagRescue: DetectorConfig::SmallTagRescue.
@@ -122,14 +123,6 @@ class TagDecoder {
 
   // Returns whether decoded tags are polished.
   bool IsPolish() const { return m_Polish; }
-
-  // Sets the margin gate: a quad whose unrefined decision margin is below it, or whose border polarity is wrong, is
-  // dropped before refinement. It applies only with one family and edge refinement on.
-  // GreyLevels: the margin in grey levels; 0 turns the gate off.
-  void SetProbeMargin(float GreyLevels) { m_ProbeMargin = GreyLevels; }
-
-  // Returns the margin gate in grey levels.
-  float GetProbeMargin() const { return m_ProbeMargin; }
 
  private:
   // Runs the decode steps on one quad; the detections go to m_PerQuad[i].

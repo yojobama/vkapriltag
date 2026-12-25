@@ -42,10 +42,6 @@ std::span<const OptionDescriptor> OptionTable();
 // Type: the value type; an unlisted value gives an empty string.
 const char *OptionTypeName(OptionType Type);
 
-// Returns the heading of a setting category.
-// Category: the category; an unlisted value gives an empty string.
-const char *OptionCategoryName(OptionCategory Category);
-
 // Returns the words for how a setting relates to its configuration field.
 // Precedence: the relation; an unlisted value gives an empty string.
 const char *OptionPrecedenceName(OptionPrecedence Precedence);

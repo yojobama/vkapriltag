@@ -87,9 +87,6 @@ class ComputePipeline {
   // Other: the source.
   ComputePipeline &operator=(ComputePipeline &&Other) noexcept;
 
-  // Returns the workgroup size the pipeline was built with.
-  const WorkgroupSize &GetWorkgroupSize() const { return m_WorkgroupSize; }
-
   // Records a dispatch of enough workgroups for a number of invocations in X; a zero count records nothing.
   // Cmd: command buffer being recorded.
   // Elements: number of invocations needed.

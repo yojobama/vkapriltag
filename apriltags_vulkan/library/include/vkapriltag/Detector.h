@@ -120,6 +120,10 @@ struct DetectorOptions {
   uint32_t CpuThreads = 0;  // threads for the CPU stages including the caller's; 0 uses the whole CPU
   uint32_t Stream = 0;      // queue of a shared device (wraps past the queue count); every detector has its own lane
 
+  // Most boundary points kept per frame, which sets most of the device memory; 0 sizes it for the worst case. Points
+  // beyond it are dropped and tags can be lost: use about twice what the busiest scene has.
+  uint32_t MaxBoundaryPoints = 0;
+
   // Speed choices: the same tags are found; `GpuPolish` can move a corner by a few ten-thousandths of a pixel.
   bool GpuRefine = false;     // refine part of the candidates of crowded frames on the GPU (integrated GPUs, kSync)
   bool GpuPolish = false;     // polish the tags of crowded frames on the GPU (integrated GPUs, kSync, with `Polish`)

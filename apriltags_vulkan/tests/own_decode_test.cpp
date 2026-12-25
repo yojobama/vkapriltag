@@ -4,7 +4,6 @@
 // usage: own_decode_test <random|reconcile|families|corpus|bench|all> <vectors.bin> [corpus-dir [family]]
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>

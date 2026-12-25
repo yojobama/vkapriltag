@@ -187,14 +187,6 @@ uint64_t EventCount() {
   return n;
 }
 
-uint64_t DroppedEvents() {
-  Registry &r = Reg();
-  std::lock_guard<std::mutex> Lock(r.Mutex);
-  uint64_t n = 0;
-  for (auto &b : r.pBuffers) n += b->Dropped;
-  return n;
-}
-
 std::string Summary() {
   Registry &r = Reg();
   std::lock_guard<std::mutex> Lock(r.Mutex);

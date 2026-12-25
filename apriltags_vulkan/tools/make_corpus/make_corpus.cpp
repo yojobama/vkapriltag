@@ -5,7 +5,6 @@
 #include <cstdio>
 #include <stdexcept>
 #include <algorithm>
-#include <cstdint>
 #include <filesystem>
 #include <iostream>
 #include <sstream>
