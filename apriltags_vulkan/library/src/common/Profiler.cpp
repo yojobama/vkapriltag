@@ -121,7 +121,7 @@ void Enable(bool on) {
 }
 
 bool EnableFromEnv() {
-  const std::optional<std::string> path = Options::FromEnvironment().String("APRILTAG_VK_TRACE");
+  const std::optional<std::string> path = Options::Current().String("APRILTAG_VK_TRACE");
   if (!path || path->empty()) return false;
   Reg().env_trace_path = *path;
   Enable(true);

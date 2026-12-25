@@ -21,7 +21,7 @@ struct DetectedQuad;
 // clipped-exposure measurement of RefineEdges.cpp, sampling the full frame through the texture unit.
 class GpuRefiner {
  public:
-  // Null unless APRILTAG_VK_GPU_REFINE is on and the device and configuration allow it.
+  // Null unless config.gpu_refine is set and the device and configuration allow it.
   static std::shared_ptr<GpuRefiner> Create(const vk::Context &ctx, const vk::Lane &lane, const DetectorConfig &config);
   ~GpuRefiner();
   GpuRefiner(const GpuRefiner &) = delete;

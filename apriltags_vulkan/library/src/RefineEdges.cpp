@@ -1,7 +1,5 @@
 #include "vkapriltag/RefineEdges.h"
 
-#include "vkapriltag/common/Options.h"
-
 #include "Geometry.h"
 #include "LobeKernels.h"
 #include "TapKernels.h"
@@ -11,20 +9,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <string>
 
 namespace apriltag_vulkan {
 namespace {
-
-// Set by the first profile pass when it gives the quad up unrefined.
-thread_local bool g_stop = false;
-
-// From APRILTAG_VK_REFINE_ABORT (read once): the usable fraction of a side's profiles below which the first
-// pass gives the quad up; negative switches it off.
-double RefineAbortFraction() {
-  static const double fraction = Options::FromEnvironment().Float("APRILTAG_VK_REFINE_ABORT", -1.0);
-  return fraction;
-}
 
 using geom::BilinearAt;
 
@@ -200,17 +187,6 @@ constexpr double kProfileSpacing = 1.5;  // pixels between profiles along a side
 constexpr float kLobeCut = 0.05f;        // the lobe ends where the gradient falls below this fraction
 constexpr float kMinStep = 3.0f;         // weakest accepted step, in grey levels over two taps
 
-// Refinements of the profile fit, from APRILTAG_VK_PROFILE_FEATURES (a bit mask, read once; all six by default).
-enum ProfileFeature : unsigned {
-  kDropOutliers = 1u, kCoarseToFine = 2u, kHalfwayCrossing = 4u, kClipBias = 8u, kWidenBlur = 16u,
-  kWholePixels = 32u
-};
-unsigned ProfileFeatures() {
-  static const unsigned features = static_cast<unsigned>(
-      Options::FromEnvironment().ULong("APRILTAG_VK_PROFILE_FEATURES").value_or(63ul));
-  return features;
-}
-
 constexpr double kTruncatedFraction = 0.25;  // profiles touching a window end that mark a blurred quad
 constexpr double kMinBlurRamp = 2.0;  // narrowest 20% to 80% rise, in pixels, of a blurred edge
 constexpr double kLevelTaps = 20;      // taps across the window of the level pass (finest step 0.25 px)
@@ -227,7 +203,7 @@ constexpr int kPrefetchProfiles = 8;      // how far ahead it asks for the pixel
 constexpr double kCrossingCells = 0.6;  // ramps wider than this many cells use the halfway crossing
 
 // Weighted total-least-squares line through the points (relative to the side's midpoint): its centre
-// and normal angle. With kDropOutliers, points far from the line are dropped and the line refitted.
+// and normal angle. Points far from the line are dropped and the line refitted.
 void FitSide(double *bxs, double *bys, double *ws, int used, double range, double *mx, double *my,
              double *normal_theta) {
   auto fit = [&](int n) {
@@ -248,25 +224,23 @@ void FitSide(double *bxs, double *bys, double *ws, int used, double range, doubl
     *normal_theta = 0.5 * std::atan2(-2 * Cxy, Cyy - Cxx);
   };
   fit(used);
-  if ((ProfileFeatures() & kDropOutliers) != 0) {
-    // Drop points further than about a pixel from the line and refit, if most of them agree.
-    const double tol = 1.0 + 0.1 * range;
-    const double lx = -std::sin(*normal_theta), ly = std::cos(*normal_theta);  // the line's direction
-    int kept = 0;
-    for (int i = 0; i < used; ++i) {
-      if (std::fabs((bxs[i] - *mx) * -ly + (bys[i] - *my) * lx) > tol) continue;
-      bxs[kept] = bxs[i];
-      bys[kept] = bys[i];
-      ws[kept] = ws[i];
-      ++kept;
-    }
-    if (kept < used && kept >= 3 && 2 * kept >= used) fit(kept);
+  // Drop points further than about a pixel from the line and refit, if most of them agree.
+  const double tol = 1.0 + 0.1 * range;
+  const double lx = -std::sin(*normal_theta), ly = std::cos(*normal_theta);  // the line's direction
+  int kept = 0;
+  for (int i = 0; i < used; ++i) {
+    if (std::fabs((bxs[i] - *mx) * -ly + (bys[i] - *my) * lx) > tol) continue;
+    bxs[kept] = bxs[i];
+    bys[kept] = bys[i];
+    ws[kept] = ws[i];
+    ++kept;
   }
+  if (kept < used && kept >= 3 && 2 * kept >= used) fit(kept);
 }
 
 // One pass: profiles within `range` pixels either side of each current side, the sides refitted and
 // intersected into new corners. Reports the mean width of the gradient lobes in *edge_width.
-// With `cell` > 0 and kHalfwayCrossing, an edge whose ramp is wider than 0.6 of a cell is placed where
+// With `cell` > 0, an edge whose ramp is wider than 0.6 of a cell is placed where
 // the image crosses halfway between the white and black a half cell either side of it, which stays
 // exact for any symmetric blur under about two cells (the gradient's centre of mass does not).
 // Returns false, leaving the quad as it was, if a side's fit is degenerate.
@@ -275,11 +249,9 @@ bool ProfilePass(float range, double cell, const Image *im, Quad *quad,
   const int taps = 2 * static_cast<int>(range / kProfileStep) + 3;
   constexpr int kMaxTaps = 96;
   if (taps > kMaxTaps) return false;
-  const bool halfway = (ProfileFeatures() & kHalfwayCrossing) != 0;
   double width_sum = 0;
   int width_n = 0, touching = 0;
   double lines[4][4];
-  const double abort_below = truncated != nullptr ? RefineAbortFraction() : -1.0;
 
   for (int edge = 0; edge < 4; edge++) {
     const SideSampler side(quad, edge);
@@ -291,13 +263,6 @@ bool ProfilePass(float range, double cell, const Image *im, Quad *quad,
     int used = 0;
 
     for (int s = 0; s < np; s++) {
-      // First pass only: half way along a side with too few usable profiles, give the quad up unrefined.
-      if (abort_below >= 0 && s == np / 2 && s >= 8 && used < abort_below * s) {
-        g_stop = true;
-        *edge_width = 0;
-        *truncated = 0;
-        return true;
-      }
       const double alpha = (1.0 + s) / (np + 1);
       double x0, y0;
       side.PointAt(alpha, &x0, &y0);
@@ -325,8 +290,7 @@ bool ProfilePass(float range, double cell, const Image *im, Quad *quad,
       width_sum += (jr - jl + 1) * kProfileStep;
       ++width_n;
       double cj = gj / gs;  // the edge's position, in taps
-      if (cell > 0 && halfway &&
-          (jr - jl + 1) * kProfileStep > kCrossingCells * cell) {
+      if (cell > 0 && (jr - jl + 1) * kProfileStep > kCrossingCells * cell) {
         const double half = 0.5 * cell;
         for (int iter = 0; iter < 3; ++iter) {
           const double pos = -range - kProfileStep + kProfileStep * cj;
@@ -357,14 +321,6 @@ bool ProfilePass(float range, double cell, const Image *im, Quad *quad,
       bys[used] = y0 + n0 * ny - ym;
       ws[used] = best;
       used++;
-    }
-    {
-      if (abort_below >= 0 && (used < 3 || used < abort_below * np)) {
-        g_stop = true;
-        *edge_width = 0;
-        *truncated = 0;
-        return true;
-      }
     }
     if (used < 3) {
       // Too few usable profiles: keep this side where it was.
@@ -868,7 +824,6 @@ bool PixelPass(float range, double cell, const Image *im, Quad *quad) {
 
 // Moves the sides out where the clipped exposure of the tag shrank it.
 void CorrectClipBias(int width_at_border, const Image *im, Quad *quad) {
-  if ((ProfileFeatures() & kClipBias) == 0) return;
   const double delta = ClipBias(quad, width_at_border, im);
   if (delta != 0) GrowQuad(quad, delta);
 }
@@ -886,7 +841,7 @@ void RefineEdgesProfile(int quad_decimate, int width_at_border, const Image *im,
       if (gpu->delta != 0) GrowQuad(quad, gpu->delta);
       return;
     }
-  } else if ((ProfileFeatures() & kWholePixels) != 0 && cell > 0) {
+  } else if (cell > 0) {
     const float window = std::max(reach, static_cast<float>(std::min(kPixelReach, 0.45 * cell)));
     if (PixelPass(window, cell, im, quad)) {
       CorrectClipBias(width_at_border, im, quad);
@@ -897,15 +852,11 @@ void RefineEdgesProfile(int quad_decimate, int width_at_border, const Image *im,
     RefineEdgesT<double>(quad_decimate, im, quad);
     return;
   }
-  if (g_stop) {
-    g_stop = false;
-    return;
-  }
   if (cell <= 0) return;
 
   // Lobes running into the window ends mean a blurred quad: place its edges by the halfway crossing.
   bool widened = false;
-  if ((ProfileFeatures() & kWidenBlur) != 0 && truncated > kTruncatedFraction) {
+  if (truncated > kTruncatedFraction) {
     Quad before = *quad;
     double ramp = 0;
     if (LevelPass(cell, im, quad, &ramp) && ramp >= kMinBlurRamp) {
@@ -917,7 +868,7 @@ void RefineEdgesProfile(int quad_decimate, int width_at_border, const Image *im,
 
   // Narrow the window to the measured edge width (never above half a cell, so the next payload edge
   // stays out) and refit around the refined sides, while that still shrinks it.
-  for (int pass = 0; pass < 3 && !widened && (ProfileFeatures() & kCoarseToFine) != 0; ++pass) {
+  for (int pass = 0; pass < 3 && !widened; ++pass) {
     double next = std::max(1.5, 1.25 * edge_width);
     if (cell >= 3.0) next = std::min(next, 0.45 * cell);
     if (next >= 0.9 * reach) break;
@@ -935,6 +886,8 @@ void RefineEdgesProfile(int quad_decimate, int width_at_border, const Image *im,
 
 namespace testing {
 
+void RefineEdgesExact(int decimation, const Image *im, Quad *quad) { RefineEdgesT<double>(decimation, im, quad); }
+
 void IntersectLines(const double lines[4][4], Quad *quad) { apriltag_vulkan::IntersectLines(lines, quad); }
 void FitSide(double *bxs, double *bys, double *ws, int used, double range, double *mx, double *my,
              double *normal_theta) {
@@ -943,28 +896,8 @@ void FitSide(double *bxs, double *bys, double *ws, int used, double range, doubl
 
 }  // namespace testing
 
-RefineEdgesMethod ResolveRefineEdgesMethod(RefineEdgesMethod configured) {
-  switch (Options::FromEnvironment().Choice("APRILTAG_VK_REFINE", {"exact", "profile"})) {
-    case 0: return RefineEdgesMethod::kExact;
-    case 1: return RefineEdgesMethod::kProfile;
-    default: return configured;
-  }
-}
-
-bool GpuRefinementMatches() {
-  return (ProfileFeatures() & (kDropOutliers | kClipBias | kWholePixels)) == (kDropOutliers | kClipBias | kWholePixels);
-}
-
-void RefineEdges(RefineEdgesMethod method, int decimation, int width_at_border, const Image *im, Quad *quad,
-                 const GpuRefined *gpu) {
-  switch (method) {
-    case RefineEdgesMethod::kExact:
-      RefineEdgesT<double>(decimation, im, quad);
-      return;
-    case RefineEdgesMethod::kProfile:
-      RefineEdgesProfile(decimation, width_at_border, im, quad, gpu);
-      return;
-  }
+void RefineEdges(int decimation, int width_at_border, const Image *im, Quad *quad, const GpuRefined *gpu) {
+  RefineEdgesProfile(decimation, width_at_border, im, quad, gpu);
 }
 
 }  // namespace apriltag_vulkan

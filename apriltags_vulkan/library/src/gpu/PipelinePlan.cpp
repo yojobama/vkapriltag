@@ -34,7 +34,7 @@ PipelinePlan ResolvePlan(const vk::DeviceCaps &caps, const DetectorConfig &confi
   // power of two, limited to 256 threads on integrated GPUs and 1,024 on others.
   p.local_sort_cap = PrevPow2(std::max(caps.max_workgroup_invocations, 1u));
   p.local_sort_cap = std::min(p.local_sort_cap, integrated ? 256u : 1024u);
-  if (const auto v = env.ULong("APRILTAG_VK_SORT_WG")) {
+  if (const auto v = env.ULong("sort_wg")) {
     const uint32_t wanted = static_cast<uint32_t>(*v);
     if (wanted >= 1u) {
       p.local_sort_cap = std::min(PrevPow2(wanted), PrevPow2(std::max(caps.max_workgroup_invocations, 1u)));
@@ -45,12 +45,12 @@ PipelinePlan ResolvePlan(const vk::DeviceCaps &caps, const DetectorConfig &confi
   // length; at most 4096 (the 12-bit packed index) and bounded by shared memory.
   const uint32_t shared_cap = std::min(4096u, PrevPow2(std::max(caps.max_shared_memory_bytes / 4u, 1u)));
   p.local_sort_split = std::min(1024u, shared_cap);
-  if (const auto v = env.ULong("APRILTAG_VK_SORT_SPLIT")) {
+  if (const auto v = env.ULong("sort_split")) {
     const uint32_t wanted = static_cast<uint32_t>(*v);
     if (wanted >= 1u) p.local_sort_split = PrevPow2(wanted);
   }
   p.local_sort_split = std::min(p.local_sort_split, shared_cap);
-  if (const auto v = env.ULong("APRILTAG_VK_SORT_RANK_ALL")) {
+  if (const auto v = env.ULong("sort_rank_all")) {
     p.sort_rank_all = static_cast<uint32_t>(*v) & ~3u;
   }
   // The shared memory of sort_points_local (two arrays of local_sort_split words and the ranking array) must fit.
@@ -63,11 +63,11 @@ PipelinePlan ResolvePlan(const vk::DeviceCaps &caps, const DetectorConfig &confi
 
   // The counting sort's sums (1,024 + 64 words, for at most 1,024 threads) must also fit; the smaller blobs
   // must sort whole.
-  p.sort_counting = env.Bool("APRILTAG_VK_SORT_COUNTING", integrated && !env.Has("APRILTAG_VK_SORT_SPLIT")) &&
+  p.sort_counting = env.Bool("sort_counting", integrated && !env.Has("sort_split")) &&
                     p.local_sort_split >= kSortCountMin && p.local_sort_cap <= 1024u &&
                     p.local_sort_split * 2u + p.sort_rank_all + 1088u <= shared_words;
 
-  p.uf_verify = env.Bool("APRILTAG_VK_UF_VERIFY", false);
+  p.uf_verify = env.Bool("uf_verify", false);
   p.predicated_compress = caps.has_conditional_rendering;
 
   // The 8-bit-storage shader family; the decimated and thresholded buffers switch together.
@@ -78,8 +78,8 @@ PipelinePlan ResolvePlan(const vk::DeviceCaps &caps, const DetectorConfig &confi
   // Subgroup aggregation is used only for the extents reduction, and not on integrated GPUs.
   p.subgroup = caps.has_subgroup_ballot && caps.has_subgroup_arithmetic && caps.has_subgroup_shuffle && !integrated;
 
-  p.box_decimate = env.Bool("APRILTAG_VK_BOX_DECIMATE", config.box_decimate) && config.decimation > 1;
-  const bool dot_off = env.Has("APRILTAG_VK_DOT") && !env.Bool("APRILTAG_VK_DOT", true);
+  p.box_decimate = env.Bool("box_decimate", config.box_decimate) && config.decimation > 1;
+  const bool dot_off = env.Has("dot") && !env.Bool("dot", true);
 #ifdef VKAPRILTAG_HAVE_DOT_SHADER
   p.box_dot = p.box_decimate && p.u8 && caps.has_integer_dot_product &&
               (config.decimation == 2 || config.decimation == 4) && !dot_off;
@@ -90,31 +90,31 @@ PipelinePlan ResolvePlan(const vk::DeviceCaps &caps, const DetectorConfig &confi
 
   // One thread per 4x4 block; the adaptive contrast floor is set per frame on the device and needs it.
   p.threshold_block =
-      p.u8 && !(env.Has("APRILTAG_VK_FUSED_THRESHOLD") && !env.Bool("APRILTAG_VK_FUSED_THRESHOLD", true));
+      p.u8 && !(env.Has("fused_threshold") && !env.Bool("fused_threshold", true));
   // The host decimates into a mapped decimated buffer; FinalisePlan confirms it once the buffer exists.
-  p.want_cpu_decimate = (config.decimation == 2 || config.decimation == 4) && env.Bool("APRILTAG_VK_CPU_DECIMATE", true);
+  p.want_cpu_decimate = (config.decimation == 2 || config.decimation == 4) && env.Bool("cpu_decimate", true);
   p.minmax_decimate = p.threshold_block && !p.alias_decimated && !p.box_decimate && !p.want_cpu_decimate;
-  const double floor_scale = env.Float("APRILTAG_VK_ADAPTIVE_FLOOR", config.adaptive_floor_scale);
+  const double floor_scale = env.Float("adaptive_floor", config.adaptive_floor_scale);
   p.floor_scale_tenths = static_cast<uint32_t>(std::max(0.0, floor_scale * 10.0 + 0.5));
   p.adaptive_floor = p.threshold_block && p.floor_scale_tenths > 0;
 
   // Needs subgroup arithmetic and at most 64 subgroups per workgroup.
   p.uf_init_scan = !p.uf_verify && caps.has_subgroup_arithmetic && caps.subgroup_size > 0 &&
                    p.wg1d.x / caps.subgroup_size <= 64u;
-  if (env.Has("APRILTAG_VK_UF_INIT_SCAN")) {
-    p.uf_init_scan = p.uf_init_scan && env.Bool("APRILTAG_VK_UF_INIT_SCAN", true);
+  if (env.Has("uf_init_scan")) {
+    p.uf_init_scan = p.uf_init_scan && env.Bool("uf_init_scan", true);
   }
   // Blob sizes counted per run piece on integrated GPUs with uf_init_scan.
   p.count_runs = p.uf_init_scan && integrated;
-  if (env.Has("APRILTAG_VK_COUNT_RUNS")) {
-    p.count_runs = p.uf_init_scan && env.Bool("APRILTAG_VK_COUNT_RUNS", true);
+  if (env.Has("count_runs")) {
+    p.count_runs = p.uf_init_scan && env.Bool("count_runs", true);
   }
-  const bool want_sparse = env.Bool("APRILTAG_VK_SPARSE", config.sparse_labelling);
+  const bool want_sparse = env.Bool("sparse", config.sparse_labelling);
   p.sparse = p.threshold_block && p.uf_init_scan && p.count_runs && want_sparse;
 
   // The masks take 4 bytes per 16 pixels in the thresholded buffer.
-  p.bit_runs = p.sparse && decimated_width >= 4u && env.Bool("APRILTAG_VK_BIT_RUNS", integrated);
-  p.want_cpu_threshold = p.bit_runs && p.want_cpu_decimate && env.Bool("APRILTAG_VK_CPU_THRESHOLD", false);
+  p.bit_runs = p.sparse && decimated_width >= 4u && env.Bool("bit_runs", integrated);
+  p.want_cpu_threshold = p.bit_runs && p.want_cpu_decimate && config.cpu_threshold;
   // A small frame has too few words to fill the device with one thread each.
   const uint64_t pixels = uint64_t(decimated_width) * (config.height / config.decimation);
   p.boundary_threads = pixels < 150000u ? 2u : 1u;
@@ -127,12 +127,12 @@ PipelinePlan ResolvePlan(const vk::DeviceCaps &caps, const DetectorConfig &confi
   // Four pixels per thread on integrated GPUs, with 8-bit storage and a width that is a multiple of 4.
   const bool merge_x4_possible = p.u8 && decimated_width % 4u == 0u;
   p.merge_x4 = merge_x4_possible && integrated;
-  if (env.Has("APRILTAG_VK_MERGE_X4")) {
-    p.merge_x4 = merge_x4_possible && env.Bool("APRILTAG_VK_MERGE_X4", true);
+  if (env.Has("merge_x4")) {
+    p.merge_x4 = merge_x4_possible && env.Bool("merge_x4", true);
   }
   // Rows merged in bands of this many (a power of two) before the band boundaries, on discrete GPUs.
   p.merge_band = integrated || p.sparse ? 0u : 8u;
-  if (const auto v = env.ULong("APRILTAG_VK_MERGE_BAND")) {
+  if (const auto v = env.ULong("merge_band")) {
     const uint32_t wanted = static_cast<uint32_t>(*v);
     p.merge_band = wanted >= 2u ? PrevPow2(wanted) : 0u;
   }
@@ -155,21 +155,21 @@ void FinalisePlan(PipelinePlan &plan, const vk::DeviceCaps &caps, const Options 
 
   // With both readbacks in place, the last three submissions record as one.
   plan.fused_submits = outcome.linefit_direct_read && outcome.extents_direct_read;
-  if (env.Has("APRILTAG_VK_FUSE_SUBMITS")) {
-    plan.fused_submits = env.Bool("APRILTAG_VK_FUSE_SUBMITS", true) && plan.fused_submits;
+  if (env.Has("fuse_submits")) {
+    plan.fused_submits = env.Bool("fuse_submits", true) && plan.fused_submits;
   }
 
   plan.cpu_threshold = plan.want_cpu_threshold && plan.cpu_decimate && plan.fused_submits && outcome.masks_direct_write;
 
   // Replays pre-recorded command buffers on the fused path; not used with the transfer-queue upload.
   plan.prerecord = plan.fused_submits && !has_transfer_lane;
-  if (env.Has("APRILTAG_VK_PRERECORD")) {
-    plan.prerecord = plan.prerecord && env.Bool("APRILTAG_VK_PRERECORD", true);
+  if (env.Has("prerecord")) {
+    plan.prerecord = plan.prerecord && env.Bool("prerecord", true);
   }
 
   // A leaner tail where a dispatch is costly (bit 1: fixed-grid kernels, bit 2: offsets from select).
   plan.lean_tail = caps.type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 3u : 0u;
-  if (const auto v = env.ULong("APRILTAG_VK_LEAN_TAIL")) plan.lean_tail = static_cast<uint32_t>(*v);
+  if (const auto v = env.ULong("lean_tail")) plan.lean_tail = static_cast<uint32_t>(*v);
   if (!plan.fused_submits) plan.lean_tail &= ~2u;
   // The fixed-grid kernels need the 4-point reduction and the fused path, not the subgroup reduction.
   if (!(plan.fused_submits && plan.reduce_x4 && !plan.subgroup)) plan.lean_tail &= ~1u;

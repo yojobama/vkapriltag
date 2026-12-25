@@ -78,7 +78,7 @@ uint64_t HashShaderDir(const std::string &shader_dir) {
 
 // Cache directory: APRILTAG_VK_CACHE_DIR, then platform conventions; empty disables caching.
 std::string CacheDirectory() {
-  const Options env = Options::FromEnvironment();
+  const Options env = Options::Current();
   if (const auto override_dir = env.String("APRILTAG_VK_CACHE_DIR")) {
     if (!override_dir->empty()) return *override_dir;
   }

@@ -5,7 +5,7 @@
 # error median/p95 and time against the baseline JSON (default tests/eval_baseline.json).
 #   -u  store this run as the baseline for LABEL      -s  exit non-zero on a regression
 # Options after -- go to vk_eval, e.g. `-- --decimation 1`; the default is --decimation 2.
-# Environment switches (APRILTAG_VK_*) pass through. LABEL defaults to d<decimation>.
+# Settings pass through as vk_eval options, e.g. `-- --polish --set bit_runs=0`. LABEL defaults to d<decimation>.
 HERE=$(cd "$(dirname "$0")" && pwd)
 EXE=${VK_EVAL:-}; CORPUS="$HERE/../tests/corpus"; OUT=""; BASE="$HERE/../tests/eval_baseline.json"; LABEL=""; EXTRA=()
 while [ $# -gt 0 ]; do

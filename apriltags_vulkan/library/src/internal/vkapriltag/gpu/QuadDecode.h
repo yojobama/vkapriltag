@@ -33,7 +33,7 @@ std::shared_ptr<WorkerPool> MakeWorkerPool(const DetectorConfig &config);
 // parallel on a worker pool; results are returned in blob order.
 class QuadDecode {
  public:
-  // Honours APRILTAG_CPU_THREADS when config.cpu_threads is left at 0. `pool` (see MakeWorkerPool) is
+  // config.cpu_threads 0 uses the whole CPU. `pool` (see MakeWorkerPool) is
   // shared with other stages that run one after another with this one; null builds its own.
   explicit QuadDecode(const DetectorConfig &config, std::shared_ptr<WorkerPool> pool = nullptr);
 

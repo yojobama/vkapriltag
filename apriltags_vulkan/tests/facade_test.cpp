@@ -28,12 +28,15 @@
 #include "test_check.h"
 #include "vkapriltag/Detector.h"
 #include "vkapriltag/Types.h"
+#include "vkapriltag/common/Options.h"
+#include "vkapriltag/vk/Context.h"
 
 namespace av = apriltag_vulkan;
 
 namespace {
 
 std::string g_corpus;
+bool g_gpu_options = false;  // --gpu-options
 
 std::vector<eval::Image> Frames(const char *scenario) {
   std::vector<std::filesystem::path> files;
@@ -50,6 +53,9 @@ av::DetectorOptions Options(const eval::Image &im) {
   av::DetectorOptions o;
   o.width = static_cast<uint32_t>(im.width);
   o.height = static_cast<uint32_t>(im.height);
+  o.gpu_refine = g_gpu_options;
+  o.gpu_polish = g_gpu_options;
+  o.polish = g_gpu_options;
   return o;
 }
 
@@ -270,15 +276,6 @@ int TestYuyvImport() {
 #endif
 }
 
-// Run without a Vulkan driver: opening a device is a device error.
-void SetEnv(const char *name, const char *value) {
-#ifdef _WIN32
-  _putenv_s(name, value != nullptr ? value : "");
-#else
-  if (value != nullptr) setenv(name, value, 1); else unsetenv(name);
-#endif
-}
-
 constexpr int kCrowdAcross = 10, kCrowdDown = 8;
 
 // A 1280x960 frame of 80 turned tags, ids 0 to 79; `centres` receives where they are.
@@ -316,25 +313,27 @@ std::vector<uint8_t> DrawCrowd(int shift, std::vector<std::array<double, 2>> *ce
 // frame after a crowded one, and its share changes from frame to frame.
 void TestCrowded() {
   const struct {
-    const char *refine, *polish;
-    bool polished;
-  } kCases[] = {{"1", "0", false}, {"0", "1", true}, {"1", "1", true}};
+    bool refine, polish, polished;
+  } kCases[] = {{true, false, false}, {false, true, true}, {true, true, true}};
   constexpr int kFrames = 4;
   std::vector<std::array<double, 2>> centres[kFrames];
   std::vector<uint8_t> frames[kFrames];
   for (int f = 0; f < 2; ++f) frames[f] = frames[f + 2] = DrawCrowd(f, &centres[f]);
   centres[2] = centres[0];
   centres[3] = centres[1];
+  if (!av::vk::Context().caps().unified_memory) {
+    std::printf("  the GPU options have no effect without unified memory: CPU is compared with CPU\n");
+  }
   av::DetectorOptions options;
   options.width = 1280;
   options.height = 960;
   for (const auto &c : kCases) {
     options.polish = c.polished;
-    SetEnv("APRILTAG_VK_GPU_REFINE", "0");
-    SetEnv("APRILTAG_VK_GPU_POLISH", "0");
+    options.gpu_refine = false;
+    options.gpu_polish = false;
     av::Detector cpu(options);
-    SetEnv("APRILTAG_VK_GPU_REFINE", c.refine);
-    SetEnv("APRILTAG_VK_GPU_POLISH", c.polish);
+    options.gpu_refine = c.refine;
+    options.gpu_polish = c.polish;
     av::Detector gpu(options);
     double worst = 0;
     for (int f = 0; f < kFrames; ++f) {
@@ -346,13 +345,12 @@ void TestCrowded() {
         for (int k = 0; k < 4; ++k) worst = std::max(worst, std::hypot(a[i].p[k][0] - b[i].p[k][0], a[i].p[k][1] - b[i].p[k][1]));
       }
     }
-    std::printf("  refine %s polish %s: corners within %.4f px of the CPU's\n", c.refine, c.polish, worst);
+    std::printf("  refine %d polish %d: corners within %.4f px of the CPU's\n", c.refine, c.polish, worst);
     CHECK(worst < 0.02);
   }
-  SetEnv("APRILTAG_VK_GPU_REFINE", nullptr);
-  SetEnv("APRILTAG_VK_GPU_POLISH", nullptr);
 }
 
+// Run without a Vulkan driver: opening a device is a device error.
 void TestNoDevice() {
   CHECK(Throws(av::ErrorCode::kDevice, [] { av::Device::Create(); }));
 }
@@ -589,6 +587,34 @@ void TestErrors() {
   CHECK(Throws(av::ErrorCode::kInvalidArgument, [&] { av::DetectorOptions o = base; o.width = 642; o.decimation = 4; av::Detector d(o); }));
 }
 
+// poll_for_completion and pin_to_big_cores change how a frame is waited for and worked on, not what is detected.
+void TestOptions() {
+  const auto frames = Frames("many-tags");
+  const auto run = [&](const std::function<void(av::DetectorOptions &)> &set) {
+    av::DetectorOptions o = Options(frames[0]);
+    set(o);
+    av::Detector detector(o);
+    std::vector<std::vector<av::Detection>> results;
+    for (const auto &f : frames) results.push_back(detector.Detect(f.grey.data()).detections);
+    return results;
+  };
+  const auto same = [&](const std::vector<std::vector<av::Detection>> &a, const std::vector<std::vector<av::Detection>> &b) {
+    CHECK(a.size() == b.size());
+    for (size_t f = 0; f < std::min(a.size(), b.size()); ++f) {
+      CHECK(!a[f].empty() && a[f].size() == b[f].size());
+      for (size_t i = 0; i < std::min(a[f].size(), b[f].size()); ++i) {
+        CHECK(a[f][i].id == b[f][i].id);
+        CHECK(LargestCornerGap(a[f][i], b[f][i]) < 0.02);
+      }
+    }
+  };
+  const auto automatic = run([](av::DetectorOptions &o) { o.poll_for_completion = av::Toggle::kAuto; });
+  same(automatic, run([](av::DetectorOptions &o) { o.poll_for_completion = av::Toggle::kOff; }));
+  same(automatic, run([](av::DetectorOptions &o) { o.poll_for_completion = av::Toggle::kOn; }));
+  same(run([](av::DetectorOptions &o) { o.pin_to_big_cores = true; }),
+       run([](av::DetectorOptions &o) { o.pin_to_big_cores = false; }));
+}
+
 // The candidate filters, on grey-margin frame 0: ids 551 (largest tag), 134 and 340 (smallest).
 std::multiset<int> FilteredIds(const eval::Image &im, const std::function<void(av::DetectorOptions &)> &set,
                                uint32_t *candidates = nullptr) {
@@ -682,12 +708,14 @@ void TestFilterLevels() {
 
 int main(int argc, char **argv) {
   if (argc < 2) {
-    std::printf("usage: facade_test CORPUS_DIR [group]\n");
+    std::printf("usage: facade_test CORPUS_DIR [group] [--gpu-options]\n");
     return 2;
   }
   g_corpus = argv[1];
   const std::string which = argc > 2 ? argv[2] : "all";
   const bool all = which == "all";
+  g_gpu_options = argc > 3 && std::string(argv[3]) == "--gpu-options";
+  if (g_gpu_options) av::Options::Override("gpu_polish_tags", "1");
   try {
     if (which == "yuyv") {
       const int code = TestYuyvImport();
@@ -708,6 +736,7 @@ int main(int argc, char **argv) {
     if (all || which.rfind("threads", 0) == 0) TestSharedDeviceThreads(which.size() > 8 ? which.substr(8) : "");
     if (all || which == "filters") TestFilters(), TestFilterLevels();
     if (all || which == "errors") TestErrors();
+    if (all || which == "options") TestOptions();
   } catch (const std::exception &e) {
     std::printf("FAIL: unexpected exception: %s\n", e.what());
     return 1;

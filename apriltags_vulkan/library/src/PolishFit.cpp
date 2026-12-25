@@ -1,6 +1,5 @@
 #include "vkapriltag/PolishFit.h"
 
-#include "vkapriltag/common/Options.h"
 
 #include "Geometry.h"
 #include "PackLanes.h"
@@ -28,31 +27,20 @@ constexpr int kMotionPixels = 800;  // working-set size of the motion-blur searc
 constexpr int kMaxT = 16;           // all parameters: geometry, blur, three levels, two slopes
 constexpr int kBlock = 256;         // pixels evaluated at a time, so that their columns stay in the L1 cache
 
-unsigned DevFlags() {
-  static const unsigned v = static_cast<unsigned>(
-      Options::FromEnvironment().ULong("APRILTAG_VK_POLISH_DEV").value_or(0ul));
-  return v;
-}
-
-int MaxPixels() {
-  static const int v = Options::FromEnvironment().Int("APRILTAG_VK_POLISH_N", 8000);
-  return v;
-}
-
-struct Knobs {
-  double blur_extra, win_mult, min_win, smax_mult, tol, iters, reach;
-  Knobs() {
-    const Options env = Options::FromEnvironment();
-    blur_extra = env.Float("APRILTAG_VK_POLISH_BLUREXTRA", 2.0);
-    win_mult = env.Float("APRILTAG_VK_POLISH_WINMULT", 0.8);
-    min_win = env.Float("APRILTAG_VK_POLISH_MINWIN", 0.5);
-    smax_mult = env.Float("APRILTAG_VK_POLISH_SMAXM", 1.3);
-    tol = env.Float("APRILTAG_VK_POLISH_TOL", 0.004);
-    iters = env.Float("APRILTAG_VK_POLISH_ITERS", 4);
-    reach = env.Float("APRILTAG_VK_POLISH_REACH", 1.6);
-  }
-};
-const Knobs kKnobs;
+// Most pixels the fit uses per tag.
+constexpr int kMaxFitPixels = 8000;
+// Extra blur width, in pixels, added to the window.
+constexpr double kBlurExtra = 2.0;
+// Window size as a multiple of the blur width, and the smallest window in pixels.
+constexpr double kWindowMultiple = 0.8;
+constexpr double kMinWindow = 0.5;
+// Largest blur width as a multiple of the starting estimate.
+constexpr double kMaxBlurMultiple = 1.3;
+// Convergence tolerance of the parameter step, and the most iterations.
+constexpr double kTolerance = 0.004;
+constexpr int kIterations = 4;
+// How far from the edge, in blur widths, pixels still count.
+constexpr double kReach = 1.6;
 
 #if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
 using V4 = __m128;
@@ -727,7 +715,7 @@ void BuildFit(Fit *f, const Mapping &map, double half_window_px, double reach_px
 void Freeze(Fit *f, double sigma_px, double extra_px = 0) {
   const int W = f->width;
   std::fill(f->group_end, f->group_end + 3, 0);
-  const float reach = static_cast<float>(kKnobs.reach * sigma_px + extra_px);
+  const float reach = static_cast<float>(kReach * sigma_px + extra_px);
   f->i0.resize(f->n);
   f->j0.resize(f->n);
   f->nu.resize(f->n);
@@ -1181,7 +1169,7 @@ inline void Coverage(Fit *f, const Params &p) {
 
 // Freeze for a scan: if no window is wider than two cells, sets all pixels up for PlainModel, which is faster.
 void FreezeScan(Fit *f, double sigma_px) {
-  const V4 reach = VSet(static_cast<float>(kKnobs.reach * sigma_px)), low = VSet(-1.0f), high = VSet(static_cast<float>(f->width)), one = VSet(1.0f);
+  const V4 reach = VSet(static_cast<float>(kReach * sigma_px)), low = VSet(-1.0f), high = VSet(static_cast<float>(f->width)), one = VSet(1.0f);
   for (int idx = 0; idx < f->n; idx += 4) {
     const V4 u = VLoad(&f->u0[idx]), v = VLoad(&f->v0[idx]), ru = VMul(reach, VLoad(&f->gu[idx])), rv = VMul(reach, VLoad(&f->gv[idx]));
     const auto cell = [&](V4 at) { return VMin(VMax(VFloor(at), low), high); };
@@ -1612,7 +1600,7 @@ bool Prepare(const Image *im, const Detection *det, Prepared *out) {
   for (int k = 0; k < 8; ++k) p.map.g[k] = gn[k] / gn[8];
   CellCorners(p.map, W, out->start_corners);
 
-  const int limit = MaxPixels();
+  const int limit = kMaxFitPixels;
   BoxInfo &box = out->box;
   box = BoxInfo();
   ComputeBox(fit, p.map, limit, im, &box);
@@ -1636,7 +1624,7 @@ bool Prepare(const Image *im, const Detection *det, Prepared *out) {
   }
   p.s[0] = p.s[1] = best_s;
   std::copy(best_lev, best_lev + 3, p.lev);
-  if (thin > 1 && (DevFlags() & 16) == 0) {
+  if (thin > 1) {
     // A tag too large for the working set keeps its profile fit unless it is blurred or clipped.
     size_t saturated = 0;
     for (int k = 0; k < scan.n; ++k) saturated += scan.obs[k] >= 255.0f;
@@ -1668,16 +1656,15 @@ bool Prepare(const Image *im, const Detection *det, Prepared *out) {
       }
     }
   }
-  const double window_mult = kKnobs.win_mult;
-  double window = std::min(window_mult * best_s + 0.3 + kKnobs.blur_extra * std::max(0.0, best_s - 1.2), 0.75 * cell_px + 0.5);
-  window = std::max(window, kKnobs.min_win);
-  const double reach_s = std::min(kKnobs.smax_mult * best_s, 8.0);
+  double window = std::min(kWindowMultiple * best_s + 0.3 + kBlurExtra * std::max(0.0, best_s - 1.2), 0.75 * cell_px + 0.5);
+  window = std::max(window, kMinWindow);
+  const double reach_s = std::min(kMaxBlurMultiple * best_s, 8.0);
   if (best_s >= 1.2) box.thin = std::max(box.thin, 2);
   p.smax = reach_s;
   out->fit = &fit;
   out->cell_px = cell_px;
   out->window = window;
-  out->reach = kKnobs.reach * reach_s;
+  out->reach = kReach * reach_s;
   return true;
 }
 
@@ -1731,12 +1718,10 @@ bool Solve(const Image *im, Prepared *prepared, Detection *det) {
 
   const double kcut = std::max(6.0, 4.0 * 1.4826 * MedianAbsResidual(fit, p));
   double start_cost = 0;
-  const double tol = kKnobs.tol;
-  const int iters = static_cast<int>(kKnobs.iters);
-  double cost = Optimise(&fit, &p, kcut, iters, tol, W, &start_cost);
+  double cost = Optimise(&fit, &p, kcut, kIterations, kTolerance, W, &start_cost);
 
   bool moving_accepted = false;
-  if (std::max(p.s[0], p.s[1]) > 1.4 && (DevFlags() & 8) == 0) {
+  if (std::max(p.s[0], p.s[1]) > 1.4) {
     // A wide blur may be motion: refit with a Gaussian blur plus a straight blur segment.
     const int motion_cap = kMotionPixels;
     static thread_local Fit sub;
@@ -1800,13 +1785,13 @@ bool Solve(const Image *im, Prepared *prepared, Detection *det) {
         Params moving2 = best_start;
         const double len = std::hypot(moving2.s[1], moving2.s[2]);
         Freeze(mf, std::sqrt(sigma0 * sigma0 + len * len / 12.0) * 1.15, 0.6 * len);
-        const double cost_moving = Optimise(mf, &moving2, kcut, 5, 2.5 * tol, W);
+        const double cost_moving = Optimise(mf, &moving2, kcut, 5, 2.5 * kTolerance, W);
         Accum tmp;
         Evaluate(mf, p, kcut, false, &tmp);
         if (cost_moving < 0.97 * tmp.cost) {
           if (thinned) {
             Freeze(&fit, std::sqrt(sigma0 * sigma0 + len * len / 12.0) * 1.15, 0.6 * len);
-            Optimise(&fit, &moving2, kcut, 1, 2.5 * tol, W);
+            Optimise(&fit, &moving2, kcut, 1, 2.5 * kTolerance, W);
           }
           p = moving2;
           moving_accepted = true;
@@ -1828,7 +1813,7 @@ bool PolishDetection(const Image *im, Detection *det) {
 
 bool PreparePolish(const Image *im, const Detection *det, PolishTask *task) {
   Prepared prepared;
-  if (DevFlags() != 0 || !Prepare(im, det, &prepared)) return false;
+  if (!Prepare(im, det, &prepared)) return false;
   const Fit &fit = *prepared.fit;
   const Params &p = prepared.p;
   const BoxInfo &box = prepared.box;
@@ -1846,9 +1831,9 @@ bool PreparePolish(const Image *im, const Detection *det, PolishTask *task) {
   g.widest = static_cast<float>(prepared.window * box.gmax * 1.02);
   g.smax = static_cast<float>(p.smax);
   g.sigma = static_cast<float>(p.s[0]);
-  g.tol = static_cast<float>(kKnobs.tol);
+  g.tol = static_cast<float>(kTolerance);
   g.cells = fit.width;
-  g.iterations = static_cast<int>(kKnobs.iters);
+  g.iterations = kIterations;
   g.x0 = box.x0;
   g.y0 = box.y0;
   g.columns = box.x1 - box.x0 + 1;

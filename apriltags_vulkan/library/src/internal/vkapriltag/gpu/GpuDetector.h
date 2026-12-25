@@ -222,7 +222,7 @@ class GpuDetector {
   VkSemaphore pending_wait_ = VK_NULL_HANDLE;
   DetectorConfig config_;
   PipelinePlan plan_;
-  Options env_;  // the environment, read once at construction
+  Options env_;  // the settings, read once at construction
 
   // Launch geometry, taken from the device's limits.
   uint32_t decimated_width_ = 0;
@@ -296,7 +296,7 @@ class GpuDetector {
   // True when the last three submissions are recorded as one (requires both direct-read paths).
   // True when each labelling chunk's last uf_compress is predicated on uf_changed_buf_ with
   // VK_EXT_conditional_rendering; otherwise uf_compress.comp's honour_changed_flag guard applies.
-  // True when a second uf_merge checks that the labelling converged (APRILTAG_VK_UF_VERIFY=1); one
+  // True when a second uf_merge checks that the labelling converged (the uf_verify setting); one
   // merge pass joins every component, so by default the frame trusts it.
   // True when reduce_extents_hash_atomic64_x4.comp is the reduction shader; select_blobs.comp then
   // unbiases gx_sum/gy_sum.
@@ -309,7 +309,7 @@ class GpuDetector {
   // Blobs of up to this many points (a power of two) are sorted whole in shared memory; larger
   // ones in runs of this length by several workgroups, then placed by one ranking pass.
   // Rank-merge run length (a power of two) and the largest blob ranked in one pass (0 disables);
-  // APRILTAG_VK_SORT_RANK_ALL overrides the latter.
+  // The sort_rank_all setting overrides the latter.
 
   // --- Pipelines (one per Stage, built from the stage table) ---
   std::array<vk::ComputePipeline, kNumStages> pl_;
@@ -358,7 +358,7 @@ class GpuDetector {
   uint32_t gpu_track_ = 0;
   int64_t frame_first_submit_ns_ = 0;
 
-  // --- Fused-path recording and pre-recording (on by default; APRILTAG_VK_PRERECORD=0 disables) ---
+  // --- Fused-path recording and pre-recording (on by default; the prerecord setting 0 disables) ---
   // The Record* functions only record, so their buffers can be cached and replayed; the unfused
   // path always records.
   enum class RecordingKind : uint8_t {
@@ -373,7 +373,7 @@ class GpuDetector {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
   };
   std::vector<RecordedFrame> recorded_frames_;
-  // APRILTAG_VK_LEAN_TAIL (bit mask; 3 on integrated GPUs, 0 elsewhere): bit 1 dispatches the tail's point and blob kernels over
+  // The lean_tail setting (bit mask; 3 on integrated GPUs, 0 elsewhere): bit 1 dispatches the tail's point and blob kernels over
   // a fixed number of workgroups instead of sizing each from a count on the device.
   // Bit 2 takes the selected blobs' point offsets and the sort's group count in select_blobs.comp,
   // without scan_blob_counts.comp.

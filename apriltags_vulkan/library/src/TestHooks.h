@@ -28,6 +28,9 @@ bool PreRefineRejects(const TagDecoderConfig &config, int decimation, const Imag
 StepResult RunCandidateSteps(const TagDecoderConfig &config, int decimation, const Image *im,
                              const double corners[4][2], bool reversed_border, const DecodeSwitches &switches);
 
+// Upstream's gradient refinement in double, which RefineEdges falls back to.
+void RefineEdgesExact(int decimation, const Image *im, Quad *quad);
+
 void IntersectLines(const double lines[4][4], Quad *quad);
 void FitSide(double *bxs, double *bys, double *ws, int used, double range, double *mx, double *my,
              double *normal_theta);

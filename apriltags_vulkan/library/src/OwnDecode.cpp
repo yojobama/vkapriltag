@@ -558,17 +558,6 @@ int Decoder::Decode(const float p[4][2], bool reversed_border, const Image *im, 
   return count;
 }
 
-int Decoder::MinHamming(uint64_t rcode) const {
-  if (families_.empty()) return 64;
-  const Family *family = families_[0]->family;
-  int best = 64;
-  for (int r = 0; r < kRotations; ++r) {
-    for (uint32_t c = 0; c < family->ncodes; ++c) best = std::min(best, std::popcount(rcode ^ family->codes[c]));
-    rcode = Rotate90(rcode, static_cast<int>(family->nbits));
-  }
-  return best;
-}
-
 Detection Decoder::ToDetection(const DecodedTag &tag) {
   Detection det;
   det.family = tag.family;

@@ -59,8 +59,6 @@ def scenarios(corpus):
 
 
 def run_profile(exe, corpus, profile, out_dir, extra=()):
-    env = dict(os.environ)
-    env.update(profile["env"])
     for scenario in scenarios(corpus):
         d = os.path.join(corpus, scenario)
         names = [l.strip() for l in open(os.path.join(d, "list.txt")) if l.strip()]
@@ -71,8 +69,8 @@ def run_profile(exe, corpus, profile, out_dir, extra=()):
                "--warmup", "0", "--decimation", str(profile["decimation"])]
         if scenario == "family16h5":
             cmd += ["--family", "tag16h5"]
-        cmd += list(extra)
-        r = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        cmd += profile["args"] + list(extra)
+        r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError(f"{scenario}: vk_eval failed ({r.returncode})\n{r.stdout}{r.stderr}")
 

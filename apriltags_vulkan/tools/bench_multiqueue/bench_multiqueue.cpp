@@ -216,8 +216,7 @@ int main(int argc, char **argv) {
       st.decoder_config.families = {tf};
       st.decoder_config.refine_edges = true;
       st.tag_decoder = std::make_unique<apriltag_vulkan::TagDecoder>(
-          st.decoder_config, decimation, static_cast<uint32_t>(cpu_threads),
-          apriltag_vulkan::RefineEdgesMethod::kExact, probe_margin);
+          st.decoder_config, decimation, static_cast<uint32_t>(cpu_threads), probe_margin);
       if (depth == 2) {
         st.lane2 = ctx.CreateLane(slot);
         if (st.transfer_lane) st.transfer_lane2 = ctx.CreateTransferLane(static_cast<size_t>(s));

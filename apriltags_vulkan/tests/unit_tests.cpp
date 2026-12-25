@@ -504,7 +504,7 @@ struct EdgeCase {
 };
 
 // Worst corner error after refining a quad that starts about a pixel off its true corners.
-double RefineError(av::RefineEdgesMethod method, const EdgeCase &c, double *signed_dx = nullptr, double *signed_dy = nullptr) {
+double RefineError(bool exact, const EdgeCase &c, double *signed_dx = nullptr, double *signed_dy = nullptr) {
   constexpr int W = 160, H = 160;
   const double cx = 79.6, cy = 80.3, a = c.angle_deg * kPi / 180.0;
   double truth[4][2];
@@ -525,7 +525,11 @@ double RefineError(av::RefineEdgesMethod method, const EdgeCase &c, double *sign
     q.p[k][1] = float(truth[k][1] + nudge[k][1]);
   }
   q.reversed_border = false;
-  av::RefineEdges(method, 1, int(fam.f->width_at_border), &im, &q);
+  if (exact) {
+    tst::RefineEdgesExact(1, &im, &q);
+  } else {
+    av::RefineEdges(1, int(fam.f->width_at_border), &im, &q);
+  }
   double worst = 0, sx = 0, sy = 0;
   for (int k = 0; k < 4; ++k) {
     worst = std::max(worst, std::hypot(q.p[k][0] - truth[k][0], q.p[k][1] - truth[k][1]));
@@ -584,7 +588,7 @@ double TagRefineError(double border, double gain) {
     q.p[k][0] = float(truth[k][0] + 0.4);
     q.p[k][1] = float(truth[k][1] - 0.3);
   }
-  av::RefineEdges(av::RefineEdgesMethod::kProfile, 1, kCells, &im, &q);
+  av::RefineEdges(1, kCells, &im, &q);
   double worst = 0;
   for (int k = 0; k < 4; ++k) worst = std::max(worst, std::hypot(q.p[k][0] - truth[k][0], q.p[k][1] - truth[k][1]));
   return worst;
@@ -619,14 +623,14 @@ void TestHostileQuads() {
       if (i % 5 == 0) q.p[1][0] = q.p[0][0], q.p[1][1] = q.p[0][1];
       if (i % 7 == 0) q.p[2][0] = q.p[1][0];
       q.reversed_border = i % 2 != 0;
-      av::RefineEdges(av::RefineEdgesMethod::kProfile, 1 + i % 2, 8, &im, &q);
+      av::RefineEdges(1 + i % 2, 8, &im, &q);
     }
   }
 }
 
 void TestEdges() {
   // Bounds on the worst corner error (px) for each method, about 1.5x what the methods reach today;
-  // the starting quad is about 1 px off. kExact drifts with blur, kProfile handles it by its level pass.
+  // the starting quad is about 1 px off. The exact refinement drifts with blur, the profile one handles it by its level pass.
   const struct {
     EdgeCase c;
     double exact_bound, profile_bound;
@@ -635,10 +639,10 @@ void TestEdges() {
                {{90, 12, 1.0}, 0.3, 0.5}};
   for (const auto &t : cases) {
     double dx = 0, dy = 0;
-    const double exact = RefineError(av::RefineEdgesMethod::kExact, t.c, &dx, &dy);
+    const double exact = RefineError(true, t.c, &dx, &dy);
     CHECK(exact <= t.exact_bound);
     CHECK(std::hypot(dx, dy) < 0.15);  // no systematic shift: the pixel-edge convention holds
-    const double prof = RefineError(av::RefineEdgesMethod::kProfile, t.c, &dx, &dy);
+    const double prof = RefineError(false, t.c, &dx, &dy);
     CHECK(prof <= t.profile_bound);
     CHECK(std::hypot(dx, dy) < 0.15);
     std::printf("  side %.0f angle %2.0f sigma %.1f: exact %.3f px, profile %.3f px\n", t.c.side, t.c.angle_deg, t.c.sigma, exact, prof);
@@ -1390,69 +1394,90 @@ void SetEnv(const char *name, const char *value) {
 
 void TestOptions() {
   std::set<std::string> names;
+  int environment = 0, internal = 0;
   for (const av::OptionDescriptor &d : av::OptionTable()) {
     CHECK(names.insert(d.name).second);
     CHECK(d.doc != nullptr && d.doc[0] != '\0');
     CHECK(d.default_text != nullptr && d.default_text[0] != '\0');
     CHECK(d.config != nullptr);
-    if (d.precedence == av::OptionPrecedence::kEnvWins || d.precedence == av::OptionPrecedence::kConfigWins) {
-      CHECK(d.config[0] != '\0');
+    if (d.precedence == av::OptionPrecedence::kWins) CHECK(d.config[0] != '\0');
+    if (d.category == av::OptionCategory::kEnvironment) {
+      ++environment;
+      CHECK(std::strncmp(d.name, "APRILTAG_VK_", 12) == 0);
+    } else if (d.category == av::OptionCategory::kInternal) {
+      ++internal;
+      for (const char *p = d.name; *p != '\0'; ++p) CHECK((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_');
     }
-    if (d.category != av::OptionCategory::kPlatform) CHECK(std::strncmp(d.name, "APRILTAG_", 9) == 0);
   }
-  CHECK(av::OptionTable().size() > 80);
+  CHECK(environment == 7);
+  CHECK(internal == 32);
 
-  const char *kVar = "APRILTAG_VK_SMALL_RESCUE";
-  SetEnv(kVar, nullptr);
-  CHECK(!av::Options::FromEnvironment().Has(kVar));
-  CHECK(av::ResolveSmallTagRescue(av::Options::FromEnvironment(), true));
-  CHECK(!av::ResolveSmallTagRescue(av::Options::FromEnvironment(), false));
-  SetEnv(kVar, "0");
-  CHECK(!av::ResolveSmallTagRescue(av::Options::FromEnvironment(), true));
-  SetEnv(kVar, "1");
-  CHECK(av::ResolveSmallTagRescue(av::Options::FromEnvironment(), false));
-  SetEnv(kVar, nullptr);
+  // An environment variable is read, an override wins over it and null removes the override.
+  SetEnv("APRILTAG_VK_DEVICE", "1");
+  CHECK(av::Options::Current().Int("APRILTAG_VK_DEVICE", -1) == 1);
+  av::Options::Override("APRILTAG_VK_DEVICE", "2");
+  CHECK(av::Options::Current().Int("APRILTAG_VK_DEVICE", -1) == 2);
+  av::Options::Override("APRILTAG_VK_DEVICE", nullptr);
+  CHECK(av::Options::Current().Int("APRILTAG_VK_DEVICE", -1) == 1);
+  SetEnv("APRILTAG_VK_DEVICE", nullptr);
 
-  // The accessors keep the parsing the library had before the registry.
-  SetEnv("APRILTAG_VK_MERGE_BAND", "12abc");
-  SetEnv("APRILTAG_VK_WG2D", "32x8");
-  SetEnv("APRILTAG_VK_DEVICE", "x");
-  SetEnv("APRILTAG_VK_QUADFIT", "peaks");
-  SetEnv("APRILTAG_VK_SPIN_WAIT", "0");
-  SetEnv("APRILTAG_VK_ADAPTIVE_FLOOR", "1.5");
-  const av::Options env = av::Options::FromEnvironment();
-  CHECK(env.ULong("APRILTAG_VK_MERGE_BAND").value_or(0) == 12);
-  CHECK(env.WxH("APRILTAG_VK_WG2D").value() == std::make_pair(32u, 8u));
-  CHECK(env.Choice("APRILTAG_VK_QUADFIT", {"dp", "peaks"}) == 1);
-  CHECK(!env.Flag("APRILTAG_VK_SPIN_WAIT"));
-  CHECK(env.Has("APRILTAG_VK_SPIN_WAIT"));
-  CHECK_NEAR(env.Float("APRILTAG_VK_ADAPTIVE_FLOOR", 2.0), 1.5, 1e-12);
-  CHECK_NEAR(env.Float("APRILTAG_VK_TRACKING_CONVERGE", 0.05), 0.05, 1e-12);
+  // Internal settings are never read from the environment.
+  SetEnv("bit_runs", "0");
+  CHECK(!av::Options::Current().Has("bit_runs"));
+  SetEnv("bit_runs", nullptr);
+
+  // The accessors' parsing.
+  av::Options::Override("merge_band", "12abc");
+  av::Options::Override("wg2d", "32x8");
+  av::Options::Override("max_invocations", "x");
+  av::Options::Override("quadfit", "peaks");
+  av::Options::Override("uf_verify", "0");
+  av::Options::Override("adaptive_floor", "1.5");
+  const av::Options env = av::Options::Current();
+  CHECK(env.ULong("merge_band").value_or(0) == 12);
+  CHECK(env.WxH("wg2d").value() == std::make_pair(32u, 8u));
+  CHECK(env.Choice("quadfit", {"dp", "peaks"}) == 1);
+  CHECK(!env.Flag("uf_verify"));
+  CHECK(env.Has("uf_verify"));
+  CHECK_NEAR(env.Float("adaptive_floor", 2.0), 1.5, 1e-12);
+  CHECK_NEAR(env.Float("keepalive_ms", 0.05), 0.05, 1e-12);
   bool threw = false;
   try {
-    env.StrictInt("APRILTAG_VK_DEVICE");
+    env.StrictInt("max_invocations");
   } catch (const std::runtime_error &) {
+    threw = true;
+  }
+  CHECK(threw);
+  for (const char *n : {"merge_band", "wg2d", "max_invocations", "quadfit", "uf_verify", "adaptive_floor"}) {
+    av::Options::Override(n, nullptr);
+    CHECK(!av::Options::Current().Has(n));
+  }
+
+  // Unknown names throw.
+  threw = false;
+  try {
+    env.Has("no_such_setting");
+  } catch (const std::logic_error &) {
     threw = true;
   }
   CHECK(threw);
   threw = false;
   try {
-    env.Has("APRILTAG_VK_NO_SUCH_SWITCH");
+    av::Options::Override("no_such_setting", "1");
   } catch (const std::logic_error &) {
     threw = true;
   }
   CHECK(threw);
-  for (const char *n : {"APRILTAG_VK_MERGE_BAND", "APRILTAG_VK_WG2D", "APRILTAG_VK_DEVICE", "APRILTAG_VK_QUADFIT",
-                        "APRILTAG_VK_SPIN_WAIT", "APRILTAG_VK_ADAPTIVE_FLOOR"}) {
-    SetEnv(n, nullptr);
-  }
 
-  // The one setting where the configuration beats the environment.
-  SetEnv("APRILTAG_CPU_THREADS", "3");
-  CHECK(av::ResolveThreadCount(5) == 5);
-  CHECK(av::ResolveThreadCount(0) == 3);
-  SetEnv("APRILTAG_CPU_THREADS", nullptr);
-  CHECK(av::ResolveThreadCount(0) == 0);
+  // Variables with the library's prefix that it does not read are reported.
+  const std::string unknown = std::string("APRILTAG_VK_") + "NO_SUCH_SWITCH";
+  SetEnv(unknown.c_str(), "1");
+  SetEnv("APRILTAG_VK_DEVICE", "0");
+  const std::vector<std::string> ignored = av::IgnoredEnvironmentVariables();
+  CHECK(std::count(ignored.begin(), ignored.end(), unknown) == 1);
+  CHECK(std::count(ignored.begin(), ignored.end(), std::string("APRILTAG_VK_DEVICE")) == 0);
+  SetEnv(unknown.c_str(), nullptr);
+  SetEnv("APRILTAG_VK_DEVICE", nullptr);
 }
 
 // ---------------------------------------------------------------- decode steps on one quad
@@ -1525,14 +1550,11 @@ void TestPreRefineChecks() {
   Family fam("tag36h11");
   Detector det(fam.f);
   const av::DecodeSwitches on;
-  av::DecodeSwitches grey_off = on;
-  grey_off.grey_margin = false;
 
   TagScene tag(fam.f, 7);
   double border[4][2];
   tag.Border(border);
   CHECK(!tst::PreRefineRejects(det.cfg, 1, tag.image(), border, false, on));
-  CHECK(!tst::PreRefineRejects(det.cfg, 1, tag.image(), border, false, grey_off));
 
   // A solid black square has the border of a tag but fewer white payload cells than any code.
   std::vector<uint8_t> black(size_t(TagScene::kSize) * TagScene::kSize, 255);
@@ -1540,10 +1562,6 @@ void TestPreRefineChecks() {
   av::Image black_im = {black.data(), TagScene::kSize, TagScene::kSize, TagScene::kSize};
   const double square[4][2] = {{48, 48}, {112, 48}, {112, 112}, {48, 112}};
   CHECK(tst::PreRefineRejects(det.cfg, 1, &black_im, square, false, on));
-  CHECK(tst::PreRefineRejects(det.cfg, 1, &black_im, square, false, grey_off));
-  av::DecodeSwitches dark_off = on;
-  dark_off.dark_reject = false;
-  CHECK(!tst::PreRefineRejects(det.cfg, 1, &black_im, square, false, dark_off));
 
   // Quads over uniform noise: almost all fail the border or the payload check.
   std::mt19937 rng(7);
@@ -1585,10 +1603,6 @@ void TestRecoverySteps() {
   TagScene::Square(0, fam.f->total_width, outline);
   r = tst::RunCandidateSteps(det.cfg, 1, grey.image(), outline, false, on);
   CHECK(r.count == 1 && r.id == id);
-  av::DecodeSwitches grey_off = on;
-  grey_off.grey_margin = false;
-  r = tst::RunCandidateSteps(det.cfg, 1, grey.image(), outline, false, grey_off);
-  CHECK(r.count == 0);
 
   // Three touching payload cells wrong: only the third-bit match recovers the tag.
   std::vector<int> flips;
@@ -1601,20 +1615,11 @@ void TestRecoverySteps() {
   r = tst::RunCandidateSteps(det.cfg, 1, damaged.image(), border, false, on);
   std::printf("  three touching bits wrong: count %d id %d hamming %d\n", r.count, r.id, r.hamming);
   CHECK(r.count == 1 && r.id == id && r.hamming == 3);
-  av::DecodeSwitches third_off = on;
-  third_off.third_bit = false;
-  r = tst::RunCandidateSteps(det.cfg, 1, damaged.image(), border, false, third_off);
-  CHECK(r.count == 0);
 
   // A dark line one cell above the tag puts the top side out; the side-one-out step moves it back.
   TagScene lined(fam.f, id);
   lined.Fill(48, 41, 112, 43, 0);
   const double out[4][2] = {{48, 41}, {112, 41}, {112, 112}, {48, 112}};
-  av::DecodeSwitches side_off = on;
-  side_off.side_one_out = false;
-  r = tst::RunCandidateSteps(det.cfg, 1, lined.image(), out, false, side_off);
-  CHECK(r.count == 1 && r.id == id && r.hamming == 2);
-  CHECK_NEAR(r.corners[2][1], 41.0, 0.5);
   r = tst::RunCandidateSteps(det.cfg, 1, lined.image(), out, false, on);
   CHECK(r.count == 1 && r.id == id && r.hamming == 0);
   CHECK_NEAR(r.corners[2][1], 48.0, 0.5);
@@ -1630,15 +1635,11 @@ void TestFamilyLimits() {
   Family fam("tag16h5");
   Detector det(fam.f);
   const av::DecodeSwitches on;
-  av::DecodeSwitches limits_off = on;
-  limits_off.family_limits = false;
   TagScene one_wrong(fam.f, 3, 255, {5});
   double border[4][2];
   one_wrong.Border(border);
   // One corrected bit is more than tag16h5's codes can bear.
-  tst::StepResult r = tst::RunCandidateSteps(det.cfg, 1, one_wrong.image(), border, false, limits_off);
-  CHECK(r.count == 1 && r.id == 3 && r.hamming == 1);
-  r = tst::RunCandidateSteps(det.cfg, 1, one_wrong.image(), border, false, on);
+  tst::StepResult r = tst::RunCandidateSteps(det.cfg, 1, one_wrong.image(), border, false, on);
   CHECK(r.count == 0);
   TagScene exact(fam.f, 3);
   exact.Border(border);
@@ -1753,8 +1754,9 @@ void TestPlan(const char *golden_dir) {
     const char *name;
     int decimation;
     void (*tweak)(av::vk::DeviceCaps &);
-    std::vector<std::pair<const char *, const char *>> env;
+    std::vector<std::pair<const char *, const char *>> settings;
     bool readback_direct = true;
+    bool cpu_threshold = false;
   };
   const std::vector<Case> cases = {
       {"default_d2", 2, nullptr, {}},
@@ -1765,25 +1767,25 @@ void TestPlan(const char *golden_dir) {
       {"no_subgroup_no_int64", 2, [](av::vk::DeviceCaps &c) { c.has_subgroup_ballot = c.has_subgroup_arithmetic = c.has_subgroup_shuffle = c.has_int64_atomics = false; }, {}},
       {"no_8bit", 2, [](av::vk::DeviceCaps &c) { c.has_8bit_storage = false; }, {}},
       {"no_conditional_rendering", 2, [](av::vk::DeviceCaps &c) { c.has_conditional_rendering = false; }, {}},
-      {"box_decimate_off", 2, nullptr, {{"APRILTAG_VK_BOX_DECIMATE", "0"}}},
-      {"cpu_decimate_off", 2, nullptr, {{"APRILTAG_VK_CPU_DECIMATE", "0"}}},
-      {"cpu_threshold_on", 2, nullptr, {{"APRILTAG_VK_CPU_THRESHOLD", "1"}}},
-      {"adaptive_floor_off", 2, nullptr, {{"APRILTAG_VK_ADAPTIVE_FLOOR", "0"}}},
-      {"fused_threshold_off", 2, nullptr, {{"APRILTAG_VK_FUSED_THRESHOLD", "0"}}},
-      {"uf_init_scan_off", 2, nullptr, {{"APRILTAG_VK_UF_INIT_SCAN", "0"}}},
-      {"uf_verify", 2, nullptr, {{"APRILTAG_VK_UF_VERIFY", "1"}}},
-      {"bit_runs_off", 2, nullptr, {{"APRILTAG_VK_BIT_RUNS", "0"}}},
-      {"sparse_off", 2, nullptr, {{"APRILTAG_VK_SPARSE", "0"}}},
-      {"merge_x4_on", 2, nullptr, {{"APRILTAG_VK_MERGE_X4", "1"}}},
-      {"merge_band_16", 2, nullptr, {{"APRILTAG_VK_MERGE_BAND", "16"}}},
-      {"lean_tail_0", 2, nullptr, {{"APRILTAG_VK_LEAN_TAIL", "0"}}},
-      {"lean_tail_3", 2, nullptr, {{"APRILTAG_VK_LEAN_TAIL", "3"}}},
-      {"fuse_submits_off", 2, nullptr, {{"APRILTAG_VK_FUSE_SUBMITS", "0"}}},
+      {"box_decimate_off", 2, nullptr, {{"box_decimate", "0"}}},
+      {"cpu_decimate_off", 2, nullptr, {{"cpu_decimate", "0"}}},
+      {"cpu_threshold_on", 2, nullptr, {}, true, true},
+      {"adaptive_floor_off", 2, nullptr, {{"adaptive_floor", "0"}}},
+      {"fused_threshold_off", 2, nullptr, {{"fused_threshold", "0"}}},
+      {"uf_init_scan_off", 2, nullptr, {{"uf_init_scan", "0"}}},
+      {"uf_verify", 2, nullptr, {{"uf_verify", "1"}}},
+      {"bit_runs_off", 2, nullptr, {{"bit_runs", "0"}}},
+      {"sparse_off", 2, nullptr, {{"sparse", "0"}}},
+      {"merge_x4_on", 2, nullptr, {{"merge_x4", "1"}}},
+      {"merge_band_16", 2, nullptr, {{"merge_band", "16"}}},
+      {"lean_tail_0", 2, nullptr, {{"lean_tail", "0"}}},
+      {"lean_tail_3", 2, nullptr, {{"lean_tail", "3"}}},
+      {"fuse_submits_off", 2, nullptr, {{"fuse_submits", "0"}}},
       {"no_host_cached_readback", 2, nullptr, {}, false},
-      {"prerecord_off", 2, nullptr, {{"APRILTAG_VK_PRERECORD", "0"}}},
-      {"sort_counting_off", 2, nullptr, {{"APRILTAG_VK_SORT_COUNTING", "0"}}},
-      {"sort_counting_on", 2, nullptr, {{"APRILTAG_VK_SORT_COUNTING", "1"}}},
-      {"sort_wg_128", 2, nullptr, {{"APRILTAG_VK_SORT_WG", "128"}, {"APRILTAG_VK_SORT_SPLIT", "512"}}},
+      {"prerecord_off", 2, nullptr, {{"prerecord", "0"}}},
+      {"sort_counting_off", 2, nullptr, {{"sort_counting", "0"}}},
+      {"sort_counting_on", 2, nullptr, {{"sort_counting", "1"}}},
+      {"sort_wg_128", 2, nullptr, {{"sort_wg", "128"}, {"sort_split", "512"}}},
       {"small_shared_memory", 2, [](av::vk::DeviceCaps &c) { c.max_shared_memory_bytes = 16384; }, {}},
   };
   for (size_t i = 0; i < av::kNumStages; ++i) {
@@ -1798,15 +1800,16 @@ void TestPlan(const char *golden_dir) {
     for (const Case &cs : cases) {
       av::vk::DeviceCaps caps = classes[k];
       if (cs.tweak != nullptr) cs.tweak(caps);
-      for (const auto &e : cs.env) SetEnv(e.first, e.second);
-      const av::Options env = av::Options::FromEnvironment();
+      for (const auto &e : cs.settings) av::Options::Override(e.first, e.second);
+      const av::Options env = av::Options::Current();
       av::DetectorConfig config;
       config.width = 640;
       config.height = 480;
       config.decimation = static_cast<uint32_t>(cs.decimation);
+      config.cpu_threshold = cs.cpu_threshold;
       av::PipelinePlan plan = av::ResolvePlan(caps, config, env);
       av::FinalisePlan(plan, caps, env, false, av::BufferOutcome{true, cs.readback_direct, cs.readback_direct, true, true});
-      for (const auto &e : cs.env) SetEnv(e.first, nullptr);
+      for (const auto &e : cs.settings) av::Options::Override(e.first, nullptr);
       text += std::string("# ") + cs.name + "\n" + plan.Describe();
     }
     const std::string path = std::string(golden_dir) + "/" + names[k] + ".txt";

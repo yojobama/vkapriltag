@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 #include "vkapriltag/common/WorkerPool.h"
 
@@ -21,13 +22,13 @@ struct DetectorConfig {
   // 4x4 block range (its sensor noise), so noise blocks are not labelled; 0 keeps the fixed floor.
   // Needs 8-bit storage (the fused threshold). Blocks with a range under twice the noise are dropped,
   // so a tag whose edge contrast is that low is lost.
-  // Env override: APRILTAG_VK_ADAPTIVE_FLOOR=<scale>
+  // Setting override: adaptive_floor=<scale>
   float adaptive_floor_scale = 2.0f;
 
   // Dispatches the labelling and boundary passes over only the 64 x 4 pixel cells that hold contrast,
   // so flat regions launch nothing. Used where a launch is costly (integrated GPUs, which also use
   // uf_count_runs) and with the fused threshold and subgroup arithmetic; elsewhere the dense passes run.
-  // Same detections either way. Env override: APRILTAG_VK_SPARSE=0|1
+  // Same detections either way. Setting override: sparse=0|1
   bool sparse_labelling = true;
   uint32_t min_cluster_pixels = 24;
   uint32_t max_cluster_pixels = 100000;
@@ -37,16 +38,13 @@ struct DetectorConfig {
 
   // Smallest tag side in full-resolution pixels; 0 disables. Otherwise min_cluster_pixels is
   // raised to the boundary-point count of a square tag of that size.
-  // Env override: APRILTAG_VK_MIN_TAG_PX=<n>
   uint32_t min_tag_pixels = 0;
 
   // Small-tag rescue (decimation above 1): labels blobs down to 8 boundary points, hands those that
   // fit no quad to TagDecoder as boxes, and refits them from the full-resolution image.
-  // Env override: APRILTAG_VK_SMALL_RESCUE=0|1
   bool small_tag_rescue = false;
 
   // Grey-level decision margin below which TagDecoder drops a candidate before refining it; 0 disables.
-  // Env override: APRILTAG_VK_PROBE_MARGIN=<grey levels>
   float probe_margin = 0.0f;
 
   // Largest tag side in full-resolution pixels; 0 disables. Otherwise max_cluster_pixels is lowered
@@ -54,24 +52,20 @@ struct DetectorConfig {
   uint32_t max_tag_pixels = 0;
 
   // Averages each decimation block instead of copying its top-left pixel (decimation above 1).
-  // Env override: APRILTAG_VK_BOX_DECIMATE=0|1
+  // Setting override: box_decimate=0|1
   bool box_decimate = true;
 
   // Milliseconds between the one-thread dispatches that keep the GPU awake between frames while
   // frames are arriving; 0 disables, a negative value picks 6 on integrated GPUs and 0 elsewhere.
-  // Env override: APRILTAG_VK_KEEPALIVE_MS=<ms>
+  // Setting override: keepalive_ms=<ms>
   int keepalive_ms = -1;
 
   // Predictive pre-warm: learns the frame period from Detect() calls and submits a short burst of
   // trivial dispatches this many microseconds before the next frame is due, only while the cadence
   // is regular. 0 disables; a negative value picks 3000. Prewarm()
   // works whenever this is non-zero or keepalive_ms is positive.
-  // Env override: APRILTAG_VK_PREWARM_LEAD_US=<us>
+  // Setting override: prewarm_lead_us=<us>
   int prewarm_lead_us = -1;
-  // Dispatches per pre-warm burst and the pause between them in microseconds.
-  // Env override: APRILTAG_VK_PREWARM_BURST=<n>, APRILTAG_VK_PREWARM_GAP_US=<us>
-  uint32_t prewarm_burst = 2;
-  uint32_t prewarm_gap_us = 1000;
 
   // Bounding-box aspect ratio cap (max(w,h)/min(w,h)) applied in select_blobs.comp; 0 disables.
   float aspect_max = 8.0f;
@@ -86,12 +80,12 @@ struct DetectorConfig {
   // Corner seeding for the per-blob quad fit. kPeaks: windowed error, peak detection and
   // combinatorial search. kDp: seeds 4 corners geometrically, falling back to kPeaks per blob
   // when the segments fail the max_line_fit_mse gate.
-  // Env override: APRILTAG_VK_QUADFIT=peaks|dp
+  // Setting override: quadfit=peaks|dp
   enum class QuadFitMethod { kPeaks, kDp };
   QuadFitMethod quad_fit_method = QuadFitMethod::kDp;
 
   // Retries a blob whose quad fit failed on the convex hull of its boundary points, for a tag whose
-  // border is partly covered. Env override: APRILTAG_VK_HULL_QUAD=0|1
+  // border is partly covered.
   bool hull_quad = false;
 
   // Caps on the raw (pre-selection) blob count.
@@ -107,17 +101,22 @@ struct DetectorConfig {
 
   // Labelling iterates to convergence; the convergence flag is read back once per chunk.
   uint32_t max_uf_iterations = 64;
-  // Iterations issued per chunk (a merge pass plus one to observe no change).
-  // Env override: APRILTAG_VK_UF_CHUNK=<n>
-  uint32_t uf_iterations_per_chunk = 2;
 
   // Degree of parallelism for the CPU tail (QuadDecode), counting the calling
   // thread. 0 = std::thread::hardware_concurrency(), 1 = fully serial.
-  // Env override: APRILTAG_CPU_THREADS=<n>
   uint32_t cpu_threads = 0;
 
-  // CPU tail worker pool options (see WorkerPoolOptions). Env override: APRILTAG_CPU_BIG_CORES
+  // CPU tail worker pool options (see WorkerPoolOptions).
   bool cpu_big_cores = true;
+
+  // Refines part of the candidates of crowded frames on the GPU (integrated GPUs, synchronous mode).
+  bool gpu_refine = false;
+  // Polishes the tags of frames with many of them on the GPU (integrated GPUs, synchronous mode, with polish).
+  bool gpu_polish = false;
+  // Thresholds on the CPU together with the decimation (needs bit runs and CPU decimation).
+  bool cpu_threshold = false;
+  // Detects completion by polling a flag or an event instead of waiting on a fence; unset picks from the device.
+  std::optional<bool> poll_for_completion;
 
   WorkerPoolOptions PoolOptions() const {
     WorkerPoolOptions o;

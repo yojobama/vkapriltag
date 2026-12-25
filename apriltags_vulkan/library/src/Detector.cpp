@@ -138,6 +138,11 @@ struct Detector::Impl {
     config.min_tag_pixels = options.min_tag_pixels;
     config.probe_margin = options.probe_margin;
     config.cpu_threads = options.cpu_threads;
+    config.cpu_big_cores = options.pin_to_big_cores;
+    config.gpu_refine = options.gpu_refine;
+    config.gpu_polish = options.gpu_polish;
+    config.cpu_threshold = options.cpu_threshold;
+    if (options.poll_for_completion != Toggle::kAuto) config.poll_for_completion = options.poll_for_completion == Toggle::kOn;
 
     TagDecoderConfig decoder_config;
     decoder_config.families = families;
@@ -174,8 +179,8 @@ struct Detector::Impl {
       tracker = std::make_unique<TrackingDetector>(ctx, decoder_config, config, tracking, lane_ptr);
       if (options.polish) tracker->SetPolish(true);
     } else {
-      decoder = std::make_unique<TagDecoder>(decoder_config, decimation, options.cpu_threads, RefineEdgesMethod::kProfile,
-                                             options.probe_margin, WorkerPoolOptions(), false, options.small_tag_rescue, pool);
+      decoder = std::make_unique<TagDecoder>(decoder_config, decimation, options.cpu_threads, options.probe_margin,
+                                             config.PoolOptions(), false, options.small_tag_rescue, pool);
       if (options.polish) decoder->SetPolish(true);
       if (!multi) {
         gpu = std::make_unique<GpuDetector>(ctx, *lane_ptr, config);
@@ -186,7 +191,7 @@ struct Detector::Impl {
           auto refiner = GpuRefiner::Create(ctx, *lane_ptr, config);
           gpu->SetRefiner(refiner);
           decoder->SetGpuRefiner(refiner);
-          if (decoder->polish()) decoder->SetGpuPolisher(GpuPolisher::Create(ctx, *lane_ptr));
+          if (decoder->polish()) decoder->SetGpuPolisher(GpuPolisher::Create(ctx, *lane_ptr, config));
         }
         if (options.mode == Mode::kPipelined) {
           if (options.pipeline_depth == 2) {

@@ -190,25 +190,26 @@ void Context::Init(const ContextOptions &options_in, const std::string *device_n
     }
   } cleanup{this};
   ContextOptions options = options_in;
-  // Environment overrides, so the same binary can be retargeted at runtime.
-  const Options env = Options::FromEnvironment();
+  // Environment variables and overrides, so the same binary can be retargeted at runtime.
+  WarnIgnoredEnvironmentVariables();
+  const Options env = Options::Current();
   if (env.Flag("APRILTAG_VK_ALLOW_CPU")) options.allow_cpu_device = true;
   if (env.Flag("APRILTAG_VK_VALIDATION")) options.enable_validation = true;
   if (const auto v = env.StrictInt("APRILTAG_VK_DEVICE")) options.device_index = *v;
-  if (const auto v = env.StrictInt("APRILTAG_VK_WG"); v && *v > 0) {
+  if (const auto v = env.StrictInt("wg"); v && *v > 0) {
     options.workgroup_size_override = static_cast<uint32_t>(*v);
   }
-  if (const auto v = env.WxH("APRILTAG_VK_WG2D")) {
+  if (const auto v = env.WxH("wg2d")) {
     options.workgroup_size_2d_x = v->first;
     options.workgroup_size_2d_y = v->second;
   }
-  if (env.Flag("APRILTAG_VK_FORCE_NO_8BIT")) options.force_no_8bit_storage = true;
-  if (env.Flag("APRILTAG_VK_FORCE_NO_SUBGROUP")) options.force_no_subgroup = true;
-  if (env.Flag("APRILTAG_VK_FORCE_NO_INT64_ATOMIC")) options.force_no_int64_atomics = true;
-  if (env.Flag("APRILTAG_VK_FORCE_NO_CONDITIONAL_RENDERING")) {
+  if (env.Flag("force_no_8bit")) options.force_no_8bit_storage = true;
+  if (env.Flag("force_no_subgroup")) options.force_no_subgroup = true;
+  if (env.Flag("force_no_int64_atomic")) options.force_no_int64_atomics = true;
+  if (env.Flag("force_no_conditional_rendering")) {
     options.force_no_conditional_rendering = true;
   }
-  if (const auto v = env.StrictInt("APRILTAG_VK_MAX_INVOCATIONS"); v && *v > 0) {
+  if (const auto v = env.StrictInt("max_invocations"); v && *v > 0) {
     options.max_invocations_override = static_cast<uint32_t>(*v);
   }
   if (env.Has("APRILTAG_VK_PIPELINE_CACHE") && !env.Flag("APRILTAG_VK_PIPELINE_CACHE")) {
@@ -1043,18 +1044,8 @@ uint32_t Context::FindMemoryTypeOrThrow(uint32_t type_bits, VkMemoryPropertyFlag
 
 namespace {
 
-// Waits for a fence. APRILTAG_VK_SPIN_WAIT=1 polls it for up to 2 ms before sleeping in the driver,
-// which avoids the thread wake-up latency of a blocking wait.
+// Waits for a fence.
 void WaitFence(VkDevice device, VkFence fence) {
-  static const bool spin = [] {
-    return Options::FromEnvironment().Flag("APRILTAG_VK_SPIN_WAIT");
-  }();
-  if (spin) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
-    while (std::chrono::steady_clock::now() < deadline) {
-      if (vkGetFenceStatus(device, fence) == VK_SUCCESS) return;
-    }
-  }
   CheckVk(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
 }
 

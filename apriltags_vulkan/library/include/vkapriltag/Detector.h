@@ -39,6 +39,9 @@ enum class Mode {
   kTracking,   // slow scenes skip the GPU: tags found on keyframes are followed on the frames between
 };
 
+// A choice that the detector can make itself from the device.
+enum class Toggle { kAuto, kOff, kOn };
+
 // One decimation level of a multi-level detector (levels run one after another and their candidates merge).
 struct Level {
   uint32_t decimation = 1;
@@ -73,8 +76,7 @@ class Device {
   std::unique_ptr<Impl> impl_;
 };
 
-// What a detector does. An APRILTAG_VK_* environment variable that is set overrides the matching option (for example
-// APRILTAG_VK_POLISH overrides `polish`); PERFORMANCE.md lists them.
+// What a detector does.
 struct DetectorOptions {
   uint32_t width = 0;   // frame size in pixels; each must divide by `decimation`
   uint32_t height = 0;
@@ -104,6 +106,13 @@ struct DetectorOptions {
 
   uint32_t cpu_threads = 0;        // threads for the CPU stages including the caller's; 0 uses the whole CPU
   uint32_t stream = 0;             // queue of a shared device (wraps past the queue count); every detector has its own lane
+
+  // Speed choices: the same tags are found; `gpu_polish` can move a corner by a few ten-thousandths of a pixel.
+  bool gpu_refine = false;         // refine part of the candidates of crowded frames on the GPU (integrated GPUs, kSync)
+  bool gpu_polish = false;         // polish the tags of crowded frames on the GPU (integrated GPUs, kSync, with `polish`)
+  bool cpu_threshold = false;      // threshold on the CPU together with the decimation
+  Toggle poll_for_completion = Toggle::kAuto;  // poll for the GPU's completion instead of waiting on a fence
+  bool pin_to_big_cores = true;    // pin CPU threads to the big cores where core capacities differ
 };
 
 // Per-frame times in milliseconds. The GPU figure is a wall-clock time from upload to readback.

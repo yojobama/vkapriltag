@@ -1,36 +1,16 @@
 #include "vkapriltag/vk/ComputePipeline.h"
 
-#include "vkapriltag/common/Options.h"
-
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
 #include <stdexcept>
-#include <thread>
 #include <vector>
 
 namespace apriltag_vulkan::vk {
 
 namespace {
-
-struct ProbeState {
-  std::mutex mutex;
-  const void *owner = nullptr;
-  std::thread::id recording;  // the thread recording the owner's frame
-  bool noted_other = false;
-  VkQueryPool pool = VK_NULL_HANDLE;
-  uint32_t idx = 0;
-  std::vector<std::string> names;
-  uint32_t frames = 0;
-  std::vector<std::pair<std::string, std::vector<double>>> rows;
-};
-ProbeState &Probe() {
-  static ProbeState s;
-  return s;
-}
-constexpr uint32_t kProbeSlots = 256;
 
 struct TraceState {
   std::mutex mutex;
@@ -86,104 +66,6 @@ void DispatchTrace::Note(const std::string &line) {
   std::lock_guard<std::mutex> lock(t.mutex);
   t.text += line;
   t.text += '\n';
-}
-
-bool DispatchProbe::Enabled() {
-  static const bool on = Options::FromEnvironment().Has("APRILTAG_VK_DISPATCH_TIMES");
-  return on;
-}
-
-void DispatchProbe::Begin(VkCommandBuffer cmd, VkDevice device, const void *owner) {
-  if (!Enabled()) return;
-  ProbeState &p = Probe();
-  std::lock_guard<std::mutex> lock(p.mutex);
-  if (p.owner == nullptr) {
-    VkQueryPoolCreateInfo qi{};
-    qi.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
-    qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-    qi.queryCount = kProbeSlots;
-    if (vkCreateQueryPool(device, &qi, nullptr, &p.pool) != VK_SUCCESS) {
-      p.pool = VK_NULL_HANDLE;
-      return;
-    }
-    p.owner = owner;
-  }
-  if (owner != p.owner) {
-    // Another detector's frame: its Marks on this thread must not land in the owner's pool.
-    if (p.recording == std::this_thread::get_id()) p.recording = std::thread::id();
-    if (!p.noted_other) {
-      std::fprintf(stderr, "APRILTAG_VK_DISPATCH_TIMES: timing the first detector only\n");
-      p.noted_other = true;
-    }
-    return;
-  }
-  p.recording = std::this_thread::get_id();
-  vkCmdResetQueryPool(cmd, p.pool, 0, kProbeSlots);
-  p.idx = 0;
-  p.names.clear();
-  vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, p.pool, p.idx++);
-  p.names.push_back("<start>");
-}
-
-void DispatchProbe::Mark(VkCommandBuffer cmd, const char *name) {
-  if (!Enabled()) return;
-  ProbeState &p = Probe();
-  std::lock_guard<std::mutex> lock(p.mutex);
-  if (p.pool == VK_NULL_HANDLE || p.recording != std::this_thread::get_id() ||
-      p.idx >= kProbeSlots) {
-    return;
-  }
-  vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, p.pool, p.idx++);
-  p.names.push_back(name);
-}
-
-void DispatchProbe::Collect(VkDevice device, double ns_per_tick, const void *owner) {
-  if (!Enabled()) return;
-  ProbeState &p = Probe();
-  std::lock_guard<std::mutex> lock(p.mutex);
-  if (owner != p.owner || p.pool == VK_NULL_HANDLE || p.idx < 2) return;
-  std::vector<uint64_t> t(p.idx);
-  if (vkGetQueryPoolResults(device, p.pool, 0, p.idx, t.size() * 8, t.data(), 8,
-                            VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
-    return;
-  }
-  if (p.rows.size() != p.idx - 1) {
-    p.rows.clear();
-    for (uint32_t i = 1; i < p.idx; ++i) p.rows.push_back({p.names[i], {}});
-  }
-  for (uint32_t i = 1; i < p.idx; ++i) {
-    p.rows[i - 1].second.push_back(double(t[i] - t[i - 1]) * ns_per_tick / 1000.0);
-  }
-  ++p.frames;
-}
-
-void DispatchProbe::Report(VkDevice device, const void *owner) {
-  if (!Enabled()) return;
-  ProbeState &p = Probe();
-  std::lock_guard<std::mutex> lock(p.mutex);
-  if (owner != p.owner) return;
-  if (p.pool != VK_NULL_HANDLE) vkDestroyQueryPool(device, p.pool, nullptr);
-  p.pool = VK_NULL_HANDLE;
-  p.owner = nullptr;
-  p.recording = std::thread::id();
-  std::fprintf(stderr, "dispatch times over %u frames (median us, previous timestamp to this one):\n",
-               p.frames);
-  double total = 0;
-  for (auto &r : p.rows) {
-    std::vector<double> v = r.second;
-    if (v.empty()) continue;
-    std::sort(v.begin(), v.end());
-    const double m = v[v.size() / 2];
-    total += m;
-    // Labels are shader paths when the SPIR-V is loaded from files.
-    std::string n = r.first;
-    const size_t slash = n.find_last_of("/\\");
-    if (slash != std::string::npos) n = n.substr(slash + 1);
-    std::fprintf(stderr, "  %-40s %9.1f\n", n.c_str(), m);
-  }
-  std::fprintf(stderr, "  %-40s %9.1f\n", "sum of medians", total);
-  p.rows.clear();
-  p.frames = 0;
 }
 
 ComputePipeline::ComputePipeline(const Context &ctx, const ShaderSource &shader_source,
@@ -398,7 +280,6 @@ void ComputePipeline::DispatchRaw(VkCommandBuffer cmd, uint32_t gx, uint32_t gy,
   }
   vkCmdDispatch(cmd, gx, gy, gz);
   Barrier(cmd, barrier);
-  DispatchProbe::Mark(cmd, label_.c_str());
 }
 
 void ComputePipeline::DispatchIndirect(VkCommandBuffer cmd, VkBuffer indirect_buffer,
@@ -419,7 +300,6 @@ void ComputePipeline::DispatchIndirect(VkCommandBuffer cmd, VkBuffer indirect_bu
   }
   vkCmdDispatchIndirect(cmd, indirect_buffer, offset);
   Barrier(cmd, barrier);
-  DispatchProbe::Mark(cmd, label_.c_str());
 }
 
 void ComputePipeline::Dispatch1D(VkCommandBuffer cmd, uint32_t elements,

@@ -10,44 +10,46 @@
 
 namespace apriltag_vulkan {
 
-// The one place the library reads the environment. Every variable is a row of Table(); reading an
+// The one place the library reads the environment. Every setting is a row of OptionTable(); using an
 // unregistered name throws std::logic_error.
 //
-// Precedence: an environment variable overrides the configuration field it matches. Each row's
-// `precedence` names the exceptions: APRILTAG_CPU_THREADS (a non-zero configured value wins), switches
-// that can only turn a feature on or only turn it off, and variables with no configuration field.
+// Environment variables (and the platform ones) are read from the process environment. Internal settings
+// are never read from it: Options::Override() sets them.
 //
-// Resolution: Options::FromEnvironment() copies every registered variable once; the accessors then read
-// that copy. A detector, decoder or context takes one copy at construction. A process-wide static takes
-// one at first use, so it is read once per process.
+// Resolution: Options::Current() copies the environment variables and applies the overrides once; the
+// accessors then read that copy. A detector, decoder or context takes one copy at construction. A
+// process-wide static takes one at first use, so it is read once per process.
 
 enum class OptionType { kBool, kInt, kFloat, kEnum, kString, kMask, kSize };
-enum class OptionCategory { kFeature, kTuning, kDeviceForcing, kDiagnostic, kPlatform };
-enum class OptionPrecedence { kEnvWins, kConfigWins, kEnvOnly, kEnableOnly, kDisableOnly, kPlatform };
+enum class OptionCategory { kEnvironment, kPlatform, kInternal };
+// How a value relates to the configuration field it names.
+enum class OptionPrecedence { kWins, kAlone, kEnableOnly, kDisableOnly, kFallback };
 
 struct OptionDescriptor {
   const char *name;
   OptionType type;
-  const char *default_text;  // the value used when the variable is unset; may depend on the device
+  const char *default_text;  // the value used when unset; may depend on the device
   OptionCategory category;
   OptionPrecedence precedence;
   const char *config;  // the configuration field it overrides ("" if none)
   const char *doc;     // one line
 };
 
-// Every registered variable, grouped by category.
+// Every registered setting, grouped by category.
 std::span<const OptionDescriptor> OptionTable();
 const char *OptionTypeName(OptionType type);
 const char *OptionCategoryName(OptionCategory category);
 const char *OptionPrecedenceName(OptionPrecedence precedence);
 
-// The switch reference as markdown, one table per category (printed by `vk_eval --list-options`).
+// The switch reference as markdown: a table of environment variables and one of internal settings.
 std::string OptionsMarkdown();
 
 class Options {
  public:
-  // Reads every registered variable once.
-  static Options FromEnvironment();
+  // The environment variables plus the overrides.
+  static Options Current();
+  // Sets a registered setting for the whole process, or removes the override if `value` is null. Thread safe.
+  static void Override(const char *name, const char *value);
 
   // Set, even to an empty string.
   bool Has(const char *name) const;
@@ -76,8 +78,9 @@ class Options {
   std::vector<std::optional<std::string>> values_;
 };
 
-// Small-tag rescue is one concept read by the GPU labelling, the quad fit and the tag decoder; all
-// three take their value from here.
-bool ResolveSmallTagRescue(const Options &env, bool configured);
+// The APRILTAG_VK_ and APRILTAG_CPU_ variables of the process environment that are not registered.
+std::vector<std::string> IgnoredEnvironmentVariables();
+// Prints one line naming them to stderr, the first time it finds any.
+void WarnIgnoredEnvironmentVariables();
 
 }  // namespace apriltag_vulkan

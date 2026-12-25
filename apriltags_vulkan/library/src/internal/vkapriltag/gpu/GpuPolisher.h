@@ -8,6 +8,7 @@
 
 #include "vkapriltag/PolishFit.h"
 #include "vkapriltag/Types.h"
+#include "vkapriltag/gpu/DetectorConfig.h"
 #include "vkapriltag/vk/Buffer.h"
 #include "vkapriltag/vk/CompletionFlag.h"
 #include "vkapriltag/vk/ComputePipeline.h"
@@ -21,8 +22,8 @@ class WorkerPool;
 // still decodes other candidates.
 class GpuPolisher {
  public:
-  // Null unless APRILTAG_VK_GPU_POLISH is on and the device allows it.
-  static std::shared_ptr<GpuPolisher> Create(const vk::Context &ctx, const vk::Lane &lane);
+  // Null unless config.gpu_polish is set and the device allows it.
+  static std::shared_ptr<GpuPolisher> Create(const vk::Context &ctx, const vk::Lane &lane, const DetectorConfig &config);
   ~GpuPolisher();
   GpuPolisher(const GpuPolisher &) = delete;
   GpuPolisher &operator=(const GpuPolisher &) = delete;
@@ -49,13 +50,14 @@ class GpuPolisher {
   static constexpr uint32_t kMaxPixels = 6u << 20;    // bytes of the tags' boxes
   static constexpr uint32_t kMaxPoints = 640u << 10;  // room for the pixels of all fits
   static constexpr uint32_t kMaxBatches = 4;
+  static constexpr uint32_t kMinBatchTags = 24;
 
   std::unique_ptr<vk::Lane> lane_;
   vk::Buffer tasks_, order_, pixels_, points_, rows_, results_;
   vk::ComputePipeline pipeline_;
   std::unique_ptr<vk::CompletionFlag> flags_[kMaxBatches];
   size_t min_tags_;
-  uint32_t batch_option_, quota_option_;  // 0: chosen per frame
+  uint32_t quota_option_;  // 0: chosen per frame
   size_t last_tags_ = 0;
 
   struct Slot {

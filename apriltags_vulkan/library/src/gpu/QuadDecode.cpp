@@ -273,10 +273,10 @@ bool FitJobSide(const DetectorConfig &config, std::span<const RawLineFitPoint> p
          quadf32::FitLine(side).mse <= config.max_line_fit_mse;
 }
 
-// Resolves quad_fit_method: APRILTAG_VK_QUADFIT (dp or peaks) overrides the configured value.
+// Resolves quad_fit_method: the quadfit setting (dp or peaks) overrides the configured value.
 DetectorConfig::QuadFitMethod ResolveQuadFitMethod(const Options &env,
                                                    DetectorConfig::QuadFitMethod configured) {
-  switch (env.Choice("APRILTAG_VK_QUADFIT", {"dp", "peaks"})) {
+  switch (env.Choice("quadfit", {"dp", "peaks"})) {
     case 0: return DetectorConfig::QuadFitMethod::kDp;
     case 1: return DetectorConfig::QuadFitMethod::kPeaks;
     default: return configured;
@@ -378,18 +378,14 @@ bool HasOutliers(std::span<const RawLineFitPoint> points, size_t begin, size_t e
 }  // namespace
 
 std::shared_ptr<WorkerPool> MakeWorkerPool(const DetectorConfig &config) {
-  return std::make_shared<WorkerPool>(ResolveThreadCount(config.cpu_threads), "cpu-worker",
-                                      ResolveWorkerPoolOptions(config.PoolOptions()));
+  return std::make_shared<WorkerPool>(config.cpu_threads, "cpu-worker", config.PoolOptions());
 }
 
 QuadDecode::QuadDecode(const DetectorConfig &config, std::shared_ptr<WorkerPool> pool)
     : config_(config),
       pool_(pool ? std::move(pool) : MakeWorkerPool(config)),
       scratch_(pool_->threads()) {
-  const Options env = Options::FromEnvironment();
-  config_.quad_fit_method = ResolveQuadFitMethod(env, config_.quad_fit_method);
-  config_.small_tag_rescue = ResolveSmallTagRescue(env, config_.small_tag_rescue);
-  config_.hull_quad = env.Bool("APRILTAG_VK_HULL_QUAD", config_.hull_quad);
+  config_.quad_fit_method = ResolveQuadFitMethod(Options::Current(), config_.quad_fit_method);
 }
 
 std::vector<DetectedQuad> QuadDecode::Decode(

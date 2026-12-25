@@ -68,122 +68,57 @@ variables with no configuration field are environment only. For the reasoning be
 `DECISIONS.md` for its name.
 
 <!-- options:begin -->
-### Features (change what is detected)
+### Environment variables
 
 | Variable | Type | Default | Configuration field | Precedence | Effect |
 | --- | --- | --- | --- | --- | --- |
-| `APRILTAG_VK_SMALL_RESCUE` | bool | off | `DetectorConfig::small_tag_rescue` | environment wins | Rescue small tags: label small blobs, fit boxes, refit from the full-resolution image. |
-| `APRILTAG_VK_HULL_QUAD` | bool | off | `DetectorConfig::hull_quad` | environment wins | Retry a failed quad fit on the convex hull of the blob (partly covered border). |
-| `APRILTAG_VK_QUADFIT` | enum | dp | `DetectorConfig::quad_fit_method` | environment wins | Corner seeding: dp or peaks (other values are ignored). |
-| `APRILTAG_VK_REFINE` | enum | profile | `TagDecoder refine_method` | environment wins | Edge refinement: exact or profile (other values are ignored); used when TagDecoderConfig::refine_edges is set. |
-| `APRILTAG_VK_POLISH` | bool | off | `TagDecoder::SetPolish` | environment wins | Whole-tag photometric polish of decoded tags. |
-| `APRILTAG_VK_GPU_REFINE` | bool | off |  | environment only | Refine part of the candidates of crowded frames on the GPU while the CPU decodes the rest (integrated GPUs, synchronous mode). |
-| `APRILTAG_VK_GPU_POLISH` | bool | off |  | environment only | Polish the tags of frames with many of them on the GPU (integrated GPUs, synchronous mode, with polish). |
-| `APRILTAG_VK_PROFILE_FEATURES` | bit mask | 63 |  | environment only | Bit mask of the profile fit's refinements: 1 outliers, 2 coarse to fine, 4 halfway crossing, 8 clip bias, 16 widen blur, 32 whole pixels. |
-| `APRILTAG_VK_REFINE_ABORT` | float | -1 |  | environment only | Profile refinement gives a quad up unrefined when a side's usable profile fraction in the first pass is below this; negative: off. |
-| `APRILTAG_VK_GREY_MARGIN` | bool | on |  | environment only | Retry an undecoded quad as its inner square (grey margin). |
-| `APRILTAG_VK_SIDE_ONE_OUT` | bool | on |  | environment only | Refit a side whose border cells read white, one cell further in. |
-| `APRILTAG_VK_THIRD_BIT` | bool | on |  | environment only | Accept a third corrected bit when the three wrong cells touch. |
-| `APRILTAG_VK_FAMILY_LIMITS` | bool | on |  | environment only | Reject detections that needed more corrected bits than their family can bear. |
-| `APRILTAG_VK_BORDER_PRECHECK` | bool | on |  | environment only | Reject a quad whose border cells are not mostly dark before refining. |
-| `APRILTAG_VK_DARK_REJECT` | bool | on |  | environment only | Reject a quad whose payload has fewer white cells than any code. |
-| `APRILTAG_VK_EARLY_REJECT` | bool | on |  | environment only | With grey margin on, the border and dark checks reject a quad only if its inner cells fail them too. |
-| `APRILTAG_VK_PROBE_MARGIN` | float | 0 | `DetectorOptions::probe_margin` | environment wins | Margin gate in grey levels before edge refinement; 0 is off. |
-| `APRILTAG_VK_MIN_DIFF` | int | 5 | `DetectorOptions::min_white_black_diff` | environment wins | Minimum white-black difference for a block to be labelled. |
-| `APRILTAG_VK_MIN_TAG_PX` | int | 0 | `DetectorOptions::min_tag_pixels` | environment wins | Smallest tag side in full-resolution pixels; raises the minimum cluster size. |
-| `APRILTAG_VK_BOX_DECIMATE` | bool | on | `DetectorConfig::box_decimate` | environment wins | Average each decimation block instead of copying its top-left pixel. |
-| `APRILTAG_VK_ADAPTIVE_FLOOR` | float | 2.0 | `DetectorConfig::adaptive_floor_scale` | environment wins | Contrast floor as a multiple of the frame's median block range; 0 keeps the fixed floor. |
-| `APRILTAG_VK_TRACKING` | bool | off | `TrackingConfig::enabled` | environment wins | Track tags between keyframes instead of running the full detector every frame. |
-| `APRILTAG_VK_TRACKING_KEYFRAME` | int | 8 | `TrackingConfig::keyframe_interval` | environment wins | At most this many consecutive frames skip the GPU (at least 1). |
-| `APRILTAG_VK_TRACKING_MIN_MARGIN` | float | 10 | `TrackingConfig::min_margin` | environment wins | Smallest decision margin for a tracked tag. |
-| `APRILTAG_VK_TRACKING_CONVERGE` | float | 0.05 | `TrackingConfig::converge_px` | environment wins | Corner movement in pixels below which a tracked tag has settled. |
-| `APRILTAG_VK_TRACKING_ITERATIONS` | int | 3 | `TrackingConfig::max_iterations` | environment wins | Most decodes per tracked tag (at least 1). |
-| `APRILTAG_VK_TRACKING_ASYNC` | bool | off | `TrackingConfig::async` | environment wins | Run the full detector on a background thread while tracked frames return at the tracked cost. |
-| `APRILTAG_VK_TRACKING_ASYNC_INTERVAL` | int | 1 | `TrackingConfig::async_interval` | environment wins | The background detector starts at most every this many frames (at least 1). |
-| `APRILTAG_VK_TRACKING_ASYNC_COPY` | bool | on | `TrackingConfig::async_copy` | environment wins | Copy each frame for the background detector. |
-| `APRILTAG_VK_TRACKING_ASYNC_DROP` | bool | on | `TrackingConfig::async_drop_lost` | environment wins | A lost track stays out of the output until a background result finds it again. |
-
-### Tuning (same detections, different cost)
-
-| Variable | Type | Default | Configuration field | Precedence | Effect |
-| --- | --- | --- | --- | --- | --- |
-| `APRILTAG_VK_GPU_POLISH_TAGS` | int | 16 |  | environment only | Tags the last frame must have had for the GPU to polish this one. |
-| `APRILTAG_VK_GPU_POLISH_BATCH` | int | 0 |  | environment only | Tags in a batch for the GPU polish; 0 makes two batches. |
-| `APRILTAG_VK_GPU_POLISH_QUOTA` | int | 0 |  | environment only | Tags the GPU polishes per frame; 0 balances them against the CPU. |
-| `APRILTAG_VK_WG` | int | device | `ContextOptions::workgroup_size_override` | environment wins | 1D workgroup size (power of two, clamped to limits); must be positive. |
-| `APRILTAG_VK_WG2D` | WxH | device | `ContextOptions::workgroup_size_2d_x/y` | environment wins | 2D workgroup size as <w>x<h>. |
-| `APRILTAG_VK_PIPELINE_CACHE` | bool | on | `ContextOptions::use_pipeline_cache` | environment can only disable | Any value other than a non-zero one disables the on-disk pipeline cache. |
-| `APRILTAG_VK_CACHE_DIR` | string | platform cache directory |  | environment only | Directory of the on-disk pipeline cache. |
-| `APRILTAG_VK_SPIN_WAIT` | bool | off |  | environment only | Poll a fence for up to 2 ms before sleeping in the driver (read once per process). |
-| `APRILTAG_CPU_THREADS` | int | 0 (hardware concurrency) | `DetectorConfig::cpu_threads` | configuration wins | Parallelism of the CPU tail, including the calling thread; used only when the configured value is 0. |
-| `APRILTAG_CPU_BIG_CORES` | bool | on | `DetectorConfig::cpu_big_cores` | environment wins | Pin workers to the big cores where core capacities differ. |
-| `APRILTAG_VK_MAX_POINTS` | int | 0 (dense worst case) | `DetectorConfig::max_boundary_points` | environment wins | Cap on boundary points per frame; must be positive. |
-| `APRILTAG_VK_UF_CHUNK` | int | 2 | `DetectorConfig::uf_iterations_per_chunk` | environment wins | Labelling iterations issued per convergence check; must be positive. |
-| `APRILTAG_VK_SORT_WG` | int | device maximum (256 integrated, 1024 other) |  | environment only | Workgroup size of the point sort. |
-| `APRILTAG_VK_SORT_SPLIT` | int | 1024 (bounded by shared memory) |  | environment only | Blobs above this many points are sorted in runs of this length (power of two). |
-| `APRILTAG_VK_SORT_COUNTING` | bool | on for integrated GPUs, off with APRILTAG_VK_SORT_SPLIT |  | environment only | Sort blobs of more than 256 points by counting points per angle bin, in place of runs and merges. |
-| `APRILTAG_VK_SORT_RANK_ALL` | int | 256 |  | environment only | Blobs of at most this many points are sorted by ranking every key; 0 disables. |
-| `APRILTAG_VK_FLAG_POLL` | bool | on with device-coherent host memory or an Arm GPU |  | environment only | Detect completion by polling a flag or an event instead of waiting on a fence. |
-| `APRILTAG_VK_KEEPALIVE_MS` | int | -1 (6 integrated, 0 other) | `DetectorConfig::keepalive_ms` | environment wins | Milliseconds between keep-alive dispatches; 0 disables. |
-| `APRILTAG_VK_PREWARM_LEAD_US` | int | -1 (3000) | `DetectorConfig::prewarm_lead_us` | environment wins | Microseconds before the next frame is due that a pre-warm burst starts; 0 disables. |
-| `APRILTAG_VK_PREWARM_BURST` | int | 2 | `DetectorConfig::prewarm_burst` | environment wins | Dispatches per pre-warm burst (at least 1). |
-| `APRILTAG_VK_PREWARM_GAP_US` | int | 1000 | `DetectorConfig::prewarm_gap_us` | environment wins | Microseconds between the dispatches of a burst. |
-| `APRILTAG_VK_PREWARM_GROUPS` | int | keep-alive default |  | environment only | Workgroups per pre-warm dispatch (at least 1). |
-| `APRILTAG_VK_FUSE_SUBMITS` | bool | on when the readbacks are direct |  | environment can only disable | Record the last three submissions of a frame as one; 0 keeps the unfused flow. |
-| `APRILTAG_VK_UF_VERIFY` | bool | off |  | environment only | Run a second merge that checks the labelling converged, with a retry path. |
-| `APRILTAG_VK_PRERECORD` | bool | on when fused without a transfer lane |  | environment can only disable | Replay pre-recorded command buffers; 0 records every frame. |
-| `APRILTAG_VK_CPU_DECIMATE` | bool | on where the decimated buffer is mapped |  | environment can only disable | Decimate on the CPU while uploading, instead of uploading the frame and decimating on the GPU; 0 keeps the GPU decimation. |
-| `APRILTAG_VK_CPU_THRESHOLD` | bool | off |  | environment only | Threshold on the CPU together with the decimation (needs bit runs and CPU decimation). |
-| `APRILTAG_VK_DOT` | bool | on where supported |  | environment can only disable | Integer dot product box decimation; 0 uses the plain shader. |
-| `APRILTAG_VK_FUSED_THRESHOLD` | bool | on with 8-bit storage |  | environment can only disable | Fused block min/max and threshold; 0 keeps the separate passes. |
-| `APRILTAG_VK_UF_INIT_SCAN` | bool | on where supported |  | environment can only disable | Initialise the labelling with a workgroup scan; 0 uses uf_init and a compression. |
-| `APRILTAG_VK_COUNT_RUNS` | bool | on for integrated GPUs |  | environment only | Count blob sizes per run piece (needs the init scan). |
-| `APRILTAG_VK_BIT_RUNS` | bool | on for integrated GPUs |  | environment only | Label run starts found on bit masks instead of pixels (needs sparse labelling and a width of at least 4). |
-| `APRILTAG_VK_SPARSE` | bool | on | `DetectorConfig::sparse_labelling` | environment wins | Dispatch the labelling over the cells that hold contrast only (needs fused threshold, init scan, count runs). |
-| `APRILTAG_VK_MERGE_X4` | bool | on for integrated GPUs |  | environment only | Merge four pixels per thread (needs 8-bit storage and a width divisible by 4). |
-| `APRILTAG_VK_MERGE_BAND` | int | 8 discrete, 0 integrated or sparse |  | environment only | Rows merged in bands of this many (power of two) before the band boundaries; 0 is one pass. |
-| `APRILTAG_VK_LEAN_TAIL` | bit mask | 3 integrated, 0 other |  | environment only | Leaner tail: bit 1 fixed-grid kernels, bit 2 offsets from select. |
-| `APRILTAG_VK_TRACKING_ASYNC_THREADS` | int | 1 | `TrackingConfig::async_threads` | environment wins | Threads of the background decoder; 0 is all cores. |
-| `APRILTAG_VK_POLISH_N` | int | 8000 |  | environment only | Most pixels the polish fit uses per tag (read once per process). |
-| `APRILTAG_VK_POLISH_BLUREXTRA` | float | 2.0 |  | environment only | Polish: extra blur width, in pixels, added to the window (read once per process). |
-| `APRILTAG_VK_POLISH_WINMULT` | float | 0.8 |  | environment only | Polish: window size as a multiple of the blur width. |
-| `APRILTAG_VK_POLISH_MINWIN` | float | 0.5 |  | environment only | Polish: smallest window, in pixels. |
-| `APRILTAG_VK_POLISH_SMAXM` | float | 1.3 |  | environment only | Polish: largest blur width as a multiple of the starting estimate. |
-| `APRILTAG_VK_POLISH_TOL` | float | 0.004 |  | environment only | Polish: convergence tolerance of the parameter step. |
-| `APRILTAG_VK_POLISH_ITERS` | float | 4 |  | environment only | Polish: most iterations. |
-| `APRILTAG_VK_POLISH_REACH` | float | 1.6 |  | environment only | Polish: how far from the edge, in blur widths, pixels still count. |
-
-### Device forcing
-
-| Variable | Type | Default | Configuration field | Precedence | Effect |
-| --- | --- | --- | --- | --- | --- |
-| `APRILTAG_VK_ALLOW_CPU` | bool | off | `ContextOptions::allow_cpu_device` | environment can only enable | Permit a software Vulkan device (benchmarking and CI only). |
-| `APRILTAG_VK_DEVICE` | int | -1 (best score) | `ContextOptions::device_index` | environment wins | Pick a physical device by index. |
-| `APRILTAG_VK_FORCE_NO_8BIT` | bool | off | `ContextOptions::force_no_8bit_storage` | environment can only enable | Use the 32-bit-per-pixel shader family even where 8-bit storage exists. |
-| `APRILTAG_VK_FORCE_NO_SUBGROUP` | bool | off | `ContextOptions::force_no_subgroup` | environment can only enable | Use the scalar shader variants even where subgroup operations exist. |
-| `APRILTAG_VK_FORCE_NO_INT64_ATOMIC` | bool | off | `ContextOptions::force_no_int64_atomics` | environment can only enable | Use the 32-bit atomic extents reduction. |
-| `APRILTAG_VK_FORCE_NO_CONDITIONAL_RENDERING` | bool | off | `ContextOptions::force_no_conditional_rendering` | environment can only enable | Skip converged compression passes with the in-shader guard. |
-| `APRILTAG_VK_MAX_INVOCATIONS` | int | device | `ContextOptions::max_invocations_override` | environment wins | Pretend the device caps workgroups at this many invocations; must be positive. |
-
-### Diagnostics
-
-| Variable | Type | Default | Configuration field | Precedence | Effect |
-| --- | --- | --- | --- | --- | --- |
-| `APRILTAG_VK_VALIDATION` | bool | off | `ContextOptions::enable_validation` | environment can only enable | Enable the Khronos validation layer if installed. |
-| `APRILTAG_VK_TIMESTAMPS` | int | off |  | environment only | Non-zero emits the per-dispatch GPU timestamp breakdown (tracing also enables it). |
-| `APRILTAG_VK_TRACE` | string | off |  | environment only | Write a Chrome-trace JSON of the CPU and GPU spans to this file. |
-| `APRILTAG_VK_DISPATCH_TIMES` | bool | off |  | environment only | When set to any value, print the median GPU time of every dispatch at exit (read once per process). |
-| `APRILTAG_VK_PROBE_STATS` | bool | off |  | environment only | Histogram each unrefined quad's Hamming distance by outcome. |
-| `APRILTAG_VK_PROBE_CSV` | string | off |  | environment only | Append one CSV row per quad to this file (also turns on the probe statistics). |
-| `APRILTAG_VK_POLISH_DEV` | bit mask | 0 |  | environment only | Development bit mask of the polish fit (read once per process). |
-
-### Platform variables read
-
-| Variable | Type | Default | Configuration field | Precedence | Effect |
-| --- | --- | --- | --- | --- | --- |
+| `APRILTAG_VK_ALLOW_CPU` | bool | off | `ContextOptions::allow_cpu_device` | can only enable | Permit a software Vulkan device (benchmarking and CI only). |
+| `APRILTAG_VK_DEVICE` | int | -1 (best score) | `ContextOptions::device_index` | overrides the field | Pick a physical device by index. |
+| `APRILTAG_VK_PIPELINE_CACHE` | bool | on | `ContextOptions::use_pipeline_cache` | can only disable | Any value other than a non-zero one disables the on-disk pipeline cache. |
+| `APRILTAG_VK_CACHE_DIR` | string | platform cache directory |  | no field | Directory of the on-disk pipeline cache. |
+| `APRILTAG_VK_VALIDATION` | bool | off | `ContextOptions::enable_validation` | can only enable | Enable the Khronos validation layer if installed. |
+| `APRILTAG_VK_TIMESTAMPS` | int | off |  | no field | Non-zero emits the per-dispatch GPU timestamp breakdown (tracing also enables it). |
+| `APRILTAG_VK_TRACE` | string | off |  | no field | Write a Chrome-trace JSON of the CPU and GPU spans to this file. |
 | `LOCALAPPDATA` | string | unset |  | fallback | Windows: the pipeline cache is kept under %LOCALAPPDATA%\vkapriltag. |
 | `XDG_CACHE_HOME` | string | unset |  | fallback | Elsewhere: the pipeline cache is kept under $XDG_CACHE_HOME/vkapriltag. |
 | `HOME` | string | unset |  | fallback | Elsewhere, without XDG_CACHE_HOME: the cache is kept under $HOME/.cache/vkapriltag. |
+
+### Internal settings (`vk_eval --set name=value`)
+
+| Setting | Type | Default | Configuration field | Precedence | Effect |
+| --- | --- | --- | --- | --- | --- |
+| `quadfit` | enum | dp | `DetectorConfig::quad_fit_method` | overrides the field | Corner seeding: dp or peaks (other values are ignored). |
+| `box_decimate` | bool | on | `DetectorConfig::box_decimate` | overrides the field | Average each decimation block instead of copying its top-left pixel. |
+| `adaptive_floor` | float | 2.0 | `DetectorConfig::adaptive_floor_scale` | overrides the field | Contrast floor as a multiple of the frame's median block range; 0 keeps the fixed floor. |
+| `max_points` | int | 0 (dense worst case) | `DetectorConfig::max_boundary_points` | overrides the field | Cap on boundary points per frame; must be positive. |
+| `sort_wg` | int | device maximum (256 integrated, 1024 other) |  | no field | Workgroup size of the point sort. |
+| `sort_split` | int | 1024 (bounded by shared memory) |  | no field | Blobs above this many points are sorted in runs of this length (power of two). |
+| `sort_counting` | bool | on for integrated GPUs, off with sort_split |  | no field | Sort blobs of more than 256 points by counting points per angle bin, in place of runs and merges. |
+| `sort_rank_all` | int | 256 |  | no field | Blobs of at most this many points are sorted by ranking every key; 0 disables. |
+| `keepalive_ms` | int | -1 (6 integrated, 0 other) | `DetectorConfig::keepalive_ms` | overrides the field | Milliseconds between keep-alive dispatches; 0 disables. |
+| `prewarm_lead_us` | int | -1 (3000) | `DetectorConfig::prewarm_lead_us` | overrides the field | Microseconds before the next frame is due that a pre-warm burst starts; 0 disables. |
+| `fuse_submits` | bool | on when the readbacks are direct |  | can only disable | Record the last three submissions of a frame as one; 0 keeps the unfused flow. |
+| `uf_verify` | bool | off |  | no field | Run a second merge that checks the labelling converged, with a retry path. |
+| `prerecord` | bool | on when fused without a transfer lane |  | can only disable | Replay pre-recorded command buffers; 0 records every frame. |
+| `cpu_decimate` | bool | on where the decimated buffer is mapped |  | can only disable | Decimate on the CPU while uploading, instead of uploading the frame and decimating on the GPU; 0 keeps the GPU decimation. |
+| `dot` | bool | on where supported |  | can only disable | Integer dot product box decimation; 0 uses the plain shader. |
+| `fused_threshold` | bool | on with 8-bit storage |  | can only disable | Fused block min/max and threshold; 0 keeps the separate passes. |
+| `uf_init_scan` | bool | on where supported |  | can only disable | Initialise the labelling with a workgroup scan; 0 uses uf_init and a compression. |
+| `count_runs` | bool | on for integrated GPUs |  | no field | Count blob sizes per run piece (needs the init scan). |
+| `bit_runs` | bool | on for integrated GPUs |  | no field | Label run starts found on bit masks instead of pixels (needs sparse labelling and a width of at least 4). |
+| `sparse` | bool | on | `DetectorConfig::sparse_labelling` | overrides the field | Dispatch the labelling over the cells that hold contrast only (needs fused threshold, init scan, count runs). |
+| `merge_x4` | bool | on for integrated GPUs |  | no field | Merge four pixels per thread (needs 8-bit storage and a width divisible by 4). |
+| `merge_band` | int | 8 discrete, 0 integrated or sparse |  | no field | Rows merged in bands of this many (power of two) before the band boundaries; 0 is one pass. |
+| `lean_tail` | bit mask | 3 integrated, 0 other |  | no field | Leaner tail: bit 1 fixed-grid kernels, bit 2 offsets from select. |
+| `wg` | int | device | `ContextOptions::workgroup_size_override` | overrides the field | 1D workgroup size (power of two, clamped to limits); must be positive. |
+| `wg2d` | WxH | device | `ContextOptions::workgroup_size_2d_x/y` | overrides the field | 2D workgroup size as <w>x<h>. |
+| `force_no_8bit` | bool | off | `ContextOptions::force_no_8bit_storage` | can only enable | Use the 32-bit-per-pixel shader family even where 8-bit storage exists. |
+| `force_no_subgroup` | bool | off | `ContextOptions::force_no_subgroup` | can only enable | Use the scalar shader variants even where subgroup operations exist. |
+| `force_no_int64_atomic` | bool | off | `ContextOptions::force_no_int64_atomics` | can only enable | Use the 32-bit atomic extents reduction. |
+| `force_no_conditional_rendering` | bool | off | `ContextOptions::force_no_conditional_rendering` | can only enable | Skip converged compression passes with the in-shader guard. |
+| `max_invocations` | int | device | `ContextOptions::max_invocations_override` | overrides the field | Pretend the device caps workgroups at this many invocations; must be positive. |
+| `gpu_polish_tags` | int | 16 |  | no field | Tags the last frame must have had for the GPU to polish this one. |
+| `gpu_polish_quota` | int | 0 |  | no field | Tags the GPU polishes per frame; 0 balances them against the CPU. |
 <!-- options:end -->
 
 ## 3. Measured performance

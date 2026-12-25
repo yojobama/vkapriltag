@@ -74,9 +74,6 @@ class Decoder {
   int Decode(const float p[4][2], bool reversed_border, const Image *im, Homography *h, RawSample *first,
              DecodedTag *out) const;
 
-  // The smallest Hamming distance from rcode to any code of the first family, over four rotations.
-  int MinHamming(uint64_t rcode) const;
-
   static Detection ToDetection(const DecodedTag &tag);
 
   // Builds a DecodedTag from a decode: homography turned by `rotation`, centre and corners.

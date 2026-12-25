@@ -14,20 +14,20 @@
 
 namespace apriltag_vulkan::vk {
 
-// Device selection tunables; each can also be set from the environment.
+// Device selection tunables; some are overridden by an environment variable or an Options setting.
 struct ContextOptions {
   // Permit a software rasterizer (any VK_PHYSICAL_DEVICE_TYPE_CPU device) to be selected.
   // Env override: APRILTAG_VK_ALLOW_CPU=1
   bool allow_cpu_device = false;
 
   // Force DeviceCaps::has_8bit_storage / has_int64_atomics / has_subgroup_* to false.
-  // Env override: APRILTAG_VK_FORCE_NO_8BIT=1
+  // Setting override: force_no_8bit=1
   bool force_no_8bit_storage = false;
-  // Env override: APRILTAG_VK_FORCE_NO_INT64_ATOMIC=1
+  // Setting override: force_no_int64_atomic=1
   bool force_no_int64_atomics = false;
-  // Env override: APRILTAG_VK_FORCE_NO_SUBGROUP=1
+  // Setting override: force_no_subgroup=1
   bool force_no_subgroup = false;
-  // Env override: APRILTAG_VK_FORCE_NO_CONDITIONAL_RENDERING=1
+  // Setting override: force_no_conditional_rendering=1
   bool force_no_conditional_rendering = false;
 
   // -1 selects by score (discrete > integrated > virtual > cpu); otherwise an index into
@@ -56,16 +56,16 @@ struct ContextOptions {
 
   // Override the 1D workgroup size (rounded down to a power of two, clamped to device limits);
   // 0 = automatic.
-  // Env override: APRILTAG_VK_WG=<n>
+  // Setting override: wg=<n>
   uint32_t workgroup_size_override = 0;
 
   // Override the 2D workgroup size; 0 = automatic (16x16 if 256 invocations are supported, else 8x8).
-  // Env override: APRILTAG_VK_WG2D=<w>x<h>
+  // Setting override: wg2d=<w>x<h>
   uint32_t workgroup_size_2d_x = 0;
   uint32_t workgroup_size_2d_y = 0;
 
   // Cap the reported invocations per workgroup; 0 = use the real limit.
-  // Env override: APRILTAG_VK_MAX_INVOCATIONS=<n>
+  // Setting override: max_invocations=<n>
   uint32_t max_invocations_override = 0;
 
   // Persist compiled pipelines to disk (see vk::PipelineCache).

@@ -5,7 +5,6 @@
 #include <string>
 #include <utility>
 
-#include "vkapriltag/common/Options.h"
 #include "vkapriltag/gpu/GpuDetector.h"
 #include "vkapriltag/vk/EmbeddedShaders.h"
 #include "vkapriltag/vk/Shader.h"
@@ -40,7 +39,7 @@ void ComputeBarrier(VkCommandBuffer cmd, VkPipelineStageFlags to, VkAccessFlags 
 }  // namespace
 
 std::shared_ptr<GpuRefiner> GpuRefiner::Create(const vk::Context &ctx, const vk::Lane &lane, const DetectorConfig &config) {
-  if (!Options::FromEnvironment().Bool("APRILTAG_VK_GPU_REFINE", false)) return nullptr;
+  if (!config.gpu_refine) return nullptr;
   VkFormatProperties format;
   vkGetPhysicalDeviceFormatProperties(ctx.physical_device(), VK_FORMAT_R8_UNORM, &format);
   const bool filterable = (format.linearTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;

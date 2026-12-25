@@ -52,7 +52,8 @@ int main(int argc, char **argv) {
   uint32_t decimation = 1, threads = 0;
   bool ref = false;
   bool facade = false;  // runs the public Detector instead of composing the stages
-  bool small_rescue_config = false;  // sets DetectorConfig::small_tag_rescue in code instead of the environment
+  bool small_rescue = false, hull_quad = false, polish = false;
+  bool gpu_refine = false, gpu_polish = false, cpu_threshold = false;
   std::string family = "tag36h11";
   std::string levels_arg;  // "4b:28:0,2b:14:40,1:8:20": decimation[b]:min tag px:max tag px per level
   for (int i = 1; i < argc; i++) {
@@ -69,7 +70,26 @@ int main(int argc, char **argv) {
     else if (a == "--threads") threads = uint32_t(std::max(0, std::stoi(next())));
     else if (a == "--ref") ref = true;
     else if (a == "--facade") facade = true;
-    else if (a == "--small-rescue") small_rescue_config = true;
+    else if (a == "--small-rescue") small_rescue = true;
+    else if (a == "--hull-quad") hull_quad = true;
+    else if (a == "--polish") polish = true;
+    else if (a == "--gpu-refine") gpu_refine = true;
+    else if (a == "--gpu-polish") gpu_polish = true;
+    else if (a == "--cpu-threshold") cpu_threshold = true;
+    else if (a == "--set") {
+      const std::string setting = next();
+      const size_t equals = setting.find('=');
+      if (equals == std::string::npos) {
+        std::cerr << "error: --set takes name=value\n";
+        return 2;
+      }
+      try {
+        apriltag_vulkan::Options::Override(setting.substr(0, equals).c_str(), setting.c_str() + equals + 1);
+      } catch (const std::logic_error &e) {
+        std::cerr << "error: " << e.what() << "\n";
+        return 2;
+      }
+    }
     else if (a == "--family") family = next();
     else if (a == "--levels") levels_arg = next();
     else if (a == "--list-options") {
@@ -80,7 +100,9 @@ int main(int argc, char **argv) {
       return 0;
     } else {
       std::cerr << "usage: vk_eval --list files.txt [--out dets.txt] [--iterations N] [--warmup N] "
-                   "[--decimation N] [--threads N] [--ref] [--facade] [--small-rescue] | --list-options | --list-option-names\n";
+                   "[--decimation N] [--threads N] [--family NAME] [--levels SPEC] [--ref] [--facade] [--small-rescue] "
+                   "[--hull-quad] [--polish] [--gpu-refine] [--gpu-polish] [--cpu-threshold] [--set name=value] "
+                   "| --list-options | --list-option-names\n";
       return 2;
     }
   }
@@ -107,7 +129,12 @@ int main(int argc, char **argv) {
       options.families = {family};
       options.decimation = decimation;
       options.cpu_threads = threads;
-      options.small_tag_rescue = small_rescue_config;
+      options.small_tag_rescue = small_rescue;
+      options.hull_quad = hull_quad;
+      options.polish = polish;
+      options.gpu_refine = gpu_refine;
+      options.gpu_polish = gpu_polish;
+      options.cpu_threshold = cpu_threshold;
       std::printf("vkapriltag facade, decimation %u, cpu threads %u (0 = all)\n", decimation, threads);
       for (size_t n = 0; n < paths.size(); n++) {
         eval::Image im = eval::LoadGrey(paths[n]);
@@ -176,7 +203,11 @@ int main(int argc, char **argv) {
           config.width = uint32_t(im.width);
           config.height = uint32_t(im.height);
           config.decimation = decimation;
-          config.small_tag_rescue = small_rescue_config;
+          config.small_tag_rescue = small_rescue;
+          config.hull_quad = hull_quad;
+          config.gpu_refine = gpu_refine;
+          config.gpu_polish = gpu_polish;
+          config.cpu_threshold = cpu_threshold;
           config.tag_width = uint32_t(tf->width_at_border);
           config.reversed_border = tf->reversed_border;
           config.normal_border = !tf->reversed_border;
@@ -190,13 +221,14 @@ int main(int argc, char **argv) {
             detector->SetDecimationPool(pool);
           }
           tag_decoder = std::make_unique<apriltag_vulkan::TagDecoder>(
-              decoder_config, decimation, threads, apriltag_vulkan::RefineEdgesMethod::kProfile, 0.0f,
-              apriltag_vulkan::WorkerPoolOptions(), false, config.small_tag_rescue, pool);
+              decoder_config, decimation, threads, 0.0f, apriltag_vulkan::WorkerPoolOptions(), false,
+              config.small_tag_rescue, pool);
+          tag_decoder->SetPolish(polish);
           if (detector) {
             auto refiner = apriltag_vulkan::GpuRefiner::Create(ctx, detector->lane(), config);
             detector->SetRefiner(refiner);
             tag_decoder->SetGpuRefiner(refiner);
-            if (tag_decoder->polish()) tag_decoder->SetGpuPolisher(apriltag_vulkan::GpuPolisher::Create(ctx, detector->lane()));
+            if (tag_decoder->polish()) tag_decoder->SetGpuPolisher(apriltag_vulkan::GpuPolisher::Create(ctx, detector->lane(), config));
           }
         }
         eval::Timings t;

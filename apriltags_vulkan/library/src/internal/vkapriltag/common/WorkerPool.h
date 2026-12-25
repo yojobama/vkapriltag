@@ -20,9 +20,6 @@ struct WorkerPoolOptions {
   bool big_cores = true;
 };
 
-// Returns `configured` with the APRILTAG_CPU_BIG_CORES environment variable applied.
-WorkerPoolOptions ResolveWorkerPoolOptions(const WorkerPoolOptions &configured);
-
 // Persistent worker pool for the CPU tail; work is handed out by an atomic index. The stages of one
 // pipeline may share a pool (std::shared_ptr) when they run one after another; stages that run
 // concurrently on different threads need pools of their own.
@@ -76,9 +73,5 @@ class WorkerPool {
   std::mutex error_mutex_;
   std::exception_ptr error_;  // the batch's first exception
 };
-
-// Thread count for the CPU tail: a non-zero configured value wins (the one setting where the
-// configuration beats the environment), else APRILTAG_CPU_THREADS, else 0 (WorkerPool default).
-unsigned ResolveThreadCount(uint32_t configured);
 
 }  // namespace apriltag_vulkan

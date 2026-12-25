@@ -15,13 +15,13 @@
 namespace apriltag_vulkan {
 
 struct TrackingConfig {
-  // Off: Detect() always runs the full GPU pipeline. Env override: APRILTAG_VK_TRACKING=0|1
+  // Off: Detect() always runs the full GPU pipeline.
   bool enabled = false;
   // At most this many consecutive frames skip the GPU; the next one runs the full detector, which is
-  // also the only place new tags are found. Env override: APRILTAG_VK_TRACKING_KEYFRAME=<n>
+  // also the only place new tags are found.
   uint32_t keyframe_interval = 8;
   // A tracked tag must decode to its own ID with at least this decision margin, and at least
-  // min_margin_ratio times its previous margin. Env override: APRILTAG_VK_TRACKING_MIN_MARGIN=<m>
+  // min_margin_ratio times its previous margin.
   float min_margin = 10.0f;
   float min_margin_ratio = 0.3f;
   // A tracked tag's centre may move this fraction of its side from the prediction, and its side may
@@ -30,7 +30,6 @@ struct TrackingConfig {
   float max_scale_change = 1.4f;
   // The refined corners are fed back through refine and decode until they move less than converge_px
   // (at most max_iterations decodes); a tag that has not settled counts as lost.
-  // Env overrides: APRILTAG_VK_TRACKING_CONVERGE=<px>, APRILTAG_VK_TRACKING_ITERATIONS=<n>
   // A first pass that moves a tag's corners more than max_first_shift_px gives up at once (the refine
   // is too slow to settle from there); the next 1, 2, 4... frames, up to keyframe_interval, then run full.
   float max_first_shift_px = 3.0f;
@@ -44,20 +43,17 @@ struct TrackingConfig {
   // while tracked frames return at the tracked cost; its tags join as tentative tracks that are
   // measured on the current frame before they are reported, and a lost track stays out of the output
   // until a background result finds it again. With no live track the frame runs the full detector
-  // synchronously. Env override: APRILTAG_VK_TRACKING_ASYNC=0|1
+  // synchronously.
   bool async = false;
   // The background detector starts at most every this many frames.
-  // Env override: APRILTAG_VK_TRACKING_ASYNC_INTERVAL=<n>
   uint32_t async_interval = 1;
-  // Threads of the background decoder (0 = all cores). Env override: APRILTAG_VK_TRACKING_ASYNC_THREADS=<n>
+  // Threads of the background decoder (0 = all cores).
   uint32_t async_threads = 1;
   // Copies a frame for the background detector. Off: the caller keeps each frame valid until the next
   // Detect(), which waits for the background pass if it still reads it.
-  // Env override: APRILTAG_VK_TRACKING_ASYNC_COPY=0|1
   bool async_copy = true;
   // A tracked tag that fails leaves the output until a background result finds it again; off: the
   // frame runs the full detector instead (only new tags then wait for the background).
-  // Env override: APRILTAG_VK_TRACKING_ASYNC_DROP=0|1
   bool async_drop_lost = true;
 };
 

@@ -1,12 +1,9 @@
 #include "vkapriltag/TagDecoder.h"
 
-#include "vkapriltag/common/Options.h"
-
 #include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
@@ -38,6 +35,9 @@ uint64_t Rotate90(uint64_t w, int nbits) {
   w = ((w >> l) << (p / 4 + l)) | (w >> (3 * p / 4 + l) << l) | (w & l);
   return w & ((uint64_t{1} << nbits) - 1);
 }
+
+// The sparsest code a family may have for a third corrected bit (minimum Hamming distance).
+constexpr uint32_t kMinThirdBitDistance = 9;
 
 // Whether the set bits of `diff` (bit k from the most significant end is the family's k-th cell)
 // form one 8-connected group of cells.
@@ -111,9 +111,11 @@ bool MatchThreeTouchingBits(const ThirdBitIndex &index, uint64_t rcode, int *id,
   return found == 1;
 }
 
-// Whether the first family's codes are far enough apart (minimum Hamming distance 9 or more) for a
-// third corrected bit to still leave a wide gap to every other code.
-bool AllowsThirdBit(const Family *first_family) { return first_family != nullptr && first_family->h >= 9; }
+// Whether the first family's codes are far enough apart for a third corrected bit to still leave a
+// wide gap to every other code.
+bool AllowsThirdBit(const Family *first_family) {
+  return first_family != nullptr && first_family->h >= kMinThirdBitDistance;
+}
 
 // The most wrong bits worth correcting in a family (at most 2, upstream's default): the largest d
 // for which a random bit pattern lands within d bits of one of the family's codes, in any of the four
@@ -171,7 +173,7 @@ namespace {
 
 // A decoder used from a background thread never pins threads.
 WorkerPoolOptions ResolvePoolOptions(const WorkerPoolOptions &configured, bool background_thread) {
-  WorkerPoolOptions o = ResolveWorkerPoolOptions(configured);
+  WorkerPoolOptions o = configured;
   if (background_thread) o.big_cores = false;
   return o;
 }
@@ -179,76 +181,21 @@ WorkerPoolOptions ResolvePoolOptions(const WorkerPoolOptions &configured, bool b
 }  // namespace
 
 TagDecoder::TagDecoder(const TagDecoderConfig &config, uint32_t decimation, uint32_t cpu_threads,
-                       RefineEdgesMethod refine_method, float probe_margin,
-                       const WorkerPoolOptions &pool_options, bool background_thread,
+                       float probe_margin, const WorkerPoolOptions &pool_options, bool background_thread,
                        bool small_tag_rescue, std::shared_ptr<WorkerPool> pool)
     : config_(config),
       pool_(pool ? std::move(pool)
-                 : std::make_shared<WorkerPool>(ResolveThreadCount(cpu_threads), "tag-worker",
+                 : std::make_shared<WorkerPool>(cpu_threads, "tag-worker",
                                                 ResolvePoolOptions(pool_options, background_thread))),
-      refine_method_(ResolveRefineEdgesMethod(refine_method)),
       decimation_(static_cast<int>(decimation)),
+      small_rescue_(small_tag_rescue),
       probe_margin_(probe_margin) {
   own_decoder_ = std::make_unique<own::Decoder>();
   probe_.resize(pool_->threads());
   slot_stats_.assign(pool_->threads(), SlotStats{});
-  const Options env = Options::FromEnvironment();
-  grey_margin_ = env.Bool("APRILTAG_VK_GREY_MARGIN", grey_margin_);
-  small_rescue_ = ResolveSmallTagRescue(env, small_tag_rescue);
-  polish_ = env.Bool("APRILTAG_VK_POLISH", polish_);
-  side_one_out_ = env.Bool("APRILTAG_VK_SIDE_ONE_OUT", side_one_out_);
-  third_bit_ = env.Bool("APRILTAG_VK_THIRD_BIT", third_bit_);
-  family_limits_ = env.Bool("APRILTAG_VK_FAMILY_LIMITS", family_limits_);
-  border_precheck_ = env.Bool("APRILTAG_VK_BORDER_PRECHECK", border_precheck_);
-  dark_reject_ = env.Bool("APRILTAG_VK_DARK_REJECT", dark_reject_);
-  early_reject_ = env.Bool("APRILTAG_VK_EARLY_REJECT", early_reject_);
-  collect_probe_ = env.Bool("APRILTAG_VK_PROBE_STATS", collect_probe_);
-  probe_margin_ = static_cast<float>(env.Float("APRILTAG_VK_PROBE_MARGIN", probe_margin_));
-  if (const auto csv = env.String("APRILTAG_VK_PROBE_CSV")) {
-    probe_csv_ = *csv;
-    collect_probe_ = true;
-  }
-  slot_rows_.assign(pool_->threads(), {});
-  slot_probe_.assign(pool_->threads(), ProbeHistogram{});
 }
 
-TagDecoder::~TagDecoder() {
-  if (!probe_csv_.empty()) {
-    if (FILE *f = std::fopen(probe_csv_.c_str(), "a")) {
-      for (const ProbeRow &r : rows_) {
-        std::fprintf(f, "%d,%.4f,%.2f,%d\n", r.distance, r.margin, r.perimeter, r.decoded ? 1 : 0);
-      }
-      std::fclose(f);
-    }
-  }
-  if (collect_probe_) {
-    uint64_t total = 0;
-    for (int b = 0; b < 17; ++b) total += probe_hist_.decoded[b] + probe_hist_.rejected[b];
-    if (total > 0) {
-      std::fprintf(stderr,
-                   "probe histogram (unrefined bits to nearest code; quads accepted / rejected by the "
-                   "full refine+decode)\n  distance:");
-      for (int b = 0; b < 17; ++b) {
-        if (b == 15) {
-          std::fprintf(stderr, " >=15");
-        } else if (b == 16) {
-          std::fprintf(stderr, " n/a");
-        } else {
-          std::fprintf(stderr, " %d", b);
-        }
-      }
-      std::fprintf(stderr, "\n  accepted:");
-      for (int b = 0; b < 17; ++b) {
-        std::fprintf(stderr, " %llu", static_cast<unsigned long long>(probe_hist_.decoded[b]));
-      }
-      std::fprintf(stderr, "\n  rejected:");
-      for (int b = 0; b < 17; ++b) {
-        std::fprintf(stderr, " %llu", static_cast<unsigned long long>(probe_hist_.rejected[b]));
-      }
-      std::fprintf(stderr, "\n");
-    }
-  }
-}
+TagDecoder::~TagDecoder() = default;
 
 // What every candidate of one Decode() call shares: the frame, the switches and the family, read once.
 struct DecodeEnv : DecodeSwitches {
@@ -256,7 +203,6 @@ struct DecodeEnv : DecodeSwitches {
   const Image *im = nullptr;
   bool reversed_border = false;
   bool timing = false;
-  RefineEdgesMethod refine_method = RefineEdgesMethod::kProfile;
   int min_white_cells = 0;
   const ThirdBitIndex *third_index = nullptr;
   const Family *family = nullptr;  // the first registered family, null if none
@@ -334,8 +280,6 @@ struct Candidate {
   DetectionList *probe;  // the thread's scratch for trial decodes
   std::optional<UnrefinedSample> unrefined;  // taken once, shared by the early checks
   own::RawSample raw;  // the final decode's raw sample, for the third bit
-  int probe_bin = -1;
-  float probe_margin = 0.0f;
   StepClock clock;
   double probe_ms = 0.0, refine_ms = 0.0, decode_ms = 0.0;
 };
@@ -363,20 +307,13 @@ const UnrefinedSample &SharedSample(const DecodeEnv &env, Candidate &c) {
   return *c.unrefined;
 }
 
-// The margin gate and the probe statistics: a candidate whose unrefined decision margin is below the
-// gate is rejected.
+// The margin gate: a candidate whose unrefined decision margin is below the gate is rejected.
 bool MarginGateRejects(const DecodeEnv &env, Candidate &c) {
   // The gate reads the first family only, so it needs exactly one registered.
-  const bool gate = env.probe_margin > 0.0f && env.family_count == 1;
-  if (!((env.collect_probe || gate) && env.refine_edges)) return false;
+  if (!(env.probe_margin > 0.0f && env.family_count == 1 && env.refine_edges)) return false;
   const UnrefinedSample &sample = SharedSample(env, c);
-  c.probe_margin = sample.margin;
-  // The nearest-code distance is only needed for the statistics.
-  c.probe_bin = sample.margin < 0.0f ? 16
-                : env.collect_probe ? std::min(15, env.own->MinHamming(sample.rcode))
-                                    : 0;
   c.clock.Lap(&c.probe_ms);
-  return gate && sample.margin < env.probe_margin;
+  return sample.margin < env.probe_margin;
 }
 
 // A border read below 22 of 28 dark cells, or fewer white payload cells than the sparsest code has
@@ -384,26 +321,26 @@ bool MarginGateRejects(const DecodeEnv &env, Candidate &c) {
 bool SampleCannotDecode(const DecodeEnv &env, const UnrefinedSample &sample) {
   const bool single_family = env.family_count == 1;
   bool bad = false;
-  if (env.border_precheck && single_family) {
+  if (single_family) {
     BorderLevels border;
     const bool read = sample.quad.has_h && ReadBorder(sample.quad.h.h, env.im, env.family->width_at_border, &border);
     bad = read && border.dark * 28 < 22 * border.cells;
   }
-  const bool check_dark = env.dark_reject && !env.reversed_border && single_family;
+  const bool check_dark = !env.reversed_border && single_family;
   if (check_dark && !bad) bad = std::popcount(sample.rcode) + 2 < env.min_white_cells;
   return bad;
 }
 
-// The border and dark checks on the unrefined quad. With grey margin on (see early_reject), a quad is
-// rejected only if its inner W cells also fail them, as that is what the grey margin retry decodes.
+// The border and dark checks on the unrefined quad. A quad is rejected only if its inner W cells also
+// fail them, as that is what the grey margin retry decodes.
 bool PreRefineRejects(const DecodeEnv &env, Candidate &c) {
   const bool single_family = env.family_count == 1;
-  const bool check_border = env.border_precheck && single_family;
-  const bool check_dark = env.dark_reject && !env.reversed_border && single_family;
+  const bool check_border = single_family;
+  const bool check_dark = !env.reversed_border && single_family;
   const Family *family = single_family ? env.family : nullptr;
-  // Under grey margin a coarse box or a quad under 1.5 pixels per cell is not rejected: its unrefined sample is too coarse.
+  // A coarse box or a quad under 1.5 pixels per cell is not rejected: its unrefined sample is too coarse.
   bool large_enough = true;
-  if (env.grey_margin && family) {
+  if (family) {
     const double min_side = geom::MinSide(c.quad.q.p);
     large_enough = !c.input.coarse && min_side >= 1.5 * family->width_at_border;
     // A quad the small rescue would refit when it fails to decode is kept.
@@ -412,10 +349,10 @@ bool PreRefineRejects(const DecodeEnv &env, Candidate &c) {
       if (box.xhi - box.xlo <= 40.0 && box.yhi - box.ylo <= 40.0) large_enough = false;
     }
   }
-  if (!((!env.grey_margin || (env.early_reject && large_enough)) && (check_border || check_dark))) return false;
+  if (!(large_enough && (check_border || check_dark))) return false;
   const UnrefinedSample &outer = SharedSample(env, c);
   bool reject = SampleCannotDecode(env, outer);
-  if (reject && env.grey_margin) {
+  if (reject) {
     reject = false;
     if (outer.quad.has_h) {
       Quad inner;
@@ -432,7 +369,7 @@ void RefineCandidate(const DecodeEnv &env, Candidate &c) {
   if (!env.refine_edges) return;
   VKA_PROF_SCOPE("tag.refine");
   if (env.refined != nullptr) env.refined->fetch_add(1, std::memory_order_relaxed);
-  RefineEdges(env.refine_method, env.decimation, env.width_at_border, env.im, &c.quad.q,
+  RefineEdges(env.decimation, env.width_at_border, env.im, &c.quad.q,
               env.refiner != nullptr && !c.input.coarse ? env.refiner->Result(c.index) : nullptr);
   c.clock.Lap(&c.refine_ms);
 }
@@ -446,21 +383,21 @@ void DecodeCandidate(const DecodeEnv &env, Candidate &c) {
 // A grey quiet zone on a bright wall makes the quiet zone's outline the dark blob, so the quad is
 // the (W + 2) cell square: if it did not decode, try its inner W cells, once that decodes unrefined.
 void TryInnerSquare(const DecodeEnv &env, Candidate &c) {
-  if (!(env.grey_margin && env.refine_edges && c.found->empty() && c.quad.has_h && env.family_count > 0)) {
+  if (!(env.refine_edges && c.found->empty() && c.quad.has_h && env.family_count > 0)) {
     return;
   }
   VKA_PROF_SCOPE("tag.inner");
   OwnedQuad inner;
   InnerQuad(c.quad.h.h, env.family->width_at_border, env.reversed_border, &inner.q);
   if (DecodeQuad(env, inner, nullptr) == 0) return;
-  RefineEdges(env.refine_method, env.decimation, env.width_at_border, env.im, &inner.q);
+  RefineEdges(env.decimation, env.width_at_border, env.im, &inner.q);
   DecodeQuad(env, inner, c.found);
 }
 
 // Moves a side whose border cells read white one cell in and refits; keeps the result if it decodes
 // the same tag with a darker border.
 void TrySideOneOut(const DecodeEnv &env, Candidate &c) {
-  if (!(env.side_one_out && c.quad.has_h && c.found->size() == 1 && env.family_count > 0)) return;
+  if (!(c.quad.has_h && c.found->size() == 1 && env.family_count > 0)) return;
   const int w = env.family->width_at_border;
   BorderLevels before;
   int bad = 0;
@@ -475,7 +412,7 @@ void TrySideOneOut(const DecodeEnv &env, Candidate &c) {
   const double us[4] = {u0, u1, u1, u0}, vs[4] = {v0, v0, v1, v1};
   OwnedQuad moved;
   QuadFromHomography(c.quad.h.h, us, vs, env.reversed_border, &moved.q);
-  RefineEdges(env.refine_method, env.decimation, env.width_at_border, env.im, &moved.q);
+  RefineEdges(env.decimation, env.width_at_border, env.im, &moved.q);
   c.probe->clear();
   DecodeQuad(env, moved, c.probe);
   if (c.probe->size() == 1 && moved.has_h) {
@@ -496,7 +433,7 @@ void TrySideOneOut(const DecodeEnv &env, Candidate &c) {
 // A third corrected bit, accepted only when the three wrong cells touch: damage such as a finger
 // or glare is coherent, a chance match is scattered.
 void TryThirdBit(const DecodeEnv &env, Candidate &c) {
-  if (!(env.third_bit && env.refine_edges && c.found->empty() && AllowsThirdBit(env.family))) return;
+  if (!(env.refine_edges && c.found->empty() && AllowsThirdBit(env.family))) return;
   VKA_PROF_SCOPE("tag.thirdbit");
   const float margin = c.raw.valid ? c.raw.margin : -1.0f;
   const uint64_t rcode = c.raw.rcode;
@@ -529,17 +466,16 @@ void TrySmallRescue(const DecodeEnv &env, Candidate &c) {
     refit.q.p[k][1] = static_cast<float>(fitted[k][1]);
   }
   refit.q.reversed_border = env.reversed_border;
-  RefineEdges(env.refine_method, env.decimation, env.width_at_border, env.im, &refit.q);
+  RefineEdges(env.decimation, env.width_at_border, env.im, &refit.q);
   DecodeQuad(env, refit, c.found);
 }
 
 // Drops corrections beyond what the family can bear before they count as detections.
 void ApplyFamilyLimits(const DecodeEnv &env, Candidate &c) {
-  if (!env.family_limits) return;
   for (int j = static_cast<int>(c.found->size()) - 1; j >= 0; --j) {
     const Detection &det = (*c.found)[j];
     // the third-bit match is the deliberate exception to the family limit
-    if (det.hamming > MaxCorrectedBits(det.family) && !(env.third_bit && det.hamming == 3)) {
+    if (det.hamming > MaxCorrectedBits(det.family) && det.hamming != 3) {
       c.found->erase(c.found->begin() + j);
     }
   }
@@ -555,7 +491,7 @@ void PolishFound(const DecodeEnv &env, Candidate &c) {
   c.clock.Lap(&c.refine_ms);
 }
 
-// How RunSteps ended; only kFinished candidates reach the probe statistics.
+// How RunSteps ended.
 enum class Outcome { kDropped, kMarginGate, kPreCheck, kFinished };
 
 Outcome RunSteps(const DecodeEnv &env, Candidate &c) {
@@ -587,21 +523,8 @@ void TagDecoder::ProcessCandidate(const DecodeEnv &env, const DetectedQuad &q, s
   prof::Scope quad_scope("tag.quad");
   Candidate c(env, q, &per_quad_[i], &probe_[slot]);
   c.index = i;
-  const Outcome outcome = RunSteps(env, c);
+  RunSteps(env, c);
   const bool decoded = !c.found->empty();
-  if (outcome == Outcome::kMarginGate && env.collect_probe) slot_probe_[slot].rejected[c.probe_bin]++;
-  if (outcome == Outcome::kFinished && env.collect_probe && c.probe_bin >= 0) {
-    (decoded ? slot_probe_[slot].decoded : slot_probe_[slot].rejected)[c.probe_bin]++;
-    if (!probe_csv_.empty()) {
-      float perimeter = 0.0f;
-      for (int k = 0; k < 4; ++k) {
-        const double dx = q.p[k][0] - q.p[(k + 1) % 4][0];
-        const double dy = q.p[k][1] - q.p[(k + 1) % 4][1];
-        perimeter += static_cast<float>(std::sqrt(dx * dx + dy * dy));
-      }
-      slot_rows_[slot].push_back({c.probe_bin, c.probe_margin, perimeter, decoded});
-    }
-  }
   quad_scope.set_arg(decoded ? 1 : 0);
   if (!env.timing) return;
   SlotStats &st = slot_stats_[slot];
@@ -616,8 +539,7 @@ void TagDecoder::ProcessCandidate(const DecodeEnv &env, const DetectedQuad &q, s
 namespace {
 
 DecodeEnv MakeDecodeEnv(const TagDecoderConfig &config, int decimation, const Image *im, bool reversed_border, bool timing,
-                        RefineEdgesMethod refine_method, const ThirdBitIndex *third_index,
-                        const DecodeSwitches &switches, const own::Decoder *own_decoder) {
+                        const ThirdBitIndex *third_index, const DecodeSwitches &switches, const own::Decoder *own_decoder) {
   DecodeEnv env;
   env.own = own_decoder;
   static_cast<DecodeSwitches &>(env) = switches;
@@ -626,12 +548,11 @@ DecodeEnv MakeDecodeEnv(const TagDecoderConfig &config, int decimation, const Im
   env.im = im;
   env.reversed_border = reversed_border;
   env.timing = timing;
-  env.refine_method = refine_method;
   env.third_index = third_index;
   env.family_count = static_cast<int>(config.families.size());
   if (env.family_count > 0) env.family = config.families[0];
   if (env.family) env.width_at_border = env.family->width_at_border;
-  if (switches.dark_reject && env.family_count == 1) {
+  if (env.family_count == 1) {
     env.min_white_cells = env.family->nbits;
     for (uint32_t k = 0; k < env.family->ncodes; ++k) {
       env.min_white_cells = std::min(env.min_white_cells, std::popcount(env.family->codes[k]));
@@ -643,40 +564,18 @@ DecodeEnv MakeDecodeEnv(const TagDecoderConfig &config, int decimation, const Im
 }  // namespace
 
 DecodeEnv TagDecoder::MakeEnv(const Image *im, bool reversed_border, bool timing) {
-  if (third_bit_ && !config_.families.empty()) {
+  if (!config_.families.empty()) {
     const Family *family = config_.families[0];
     if (third_index_.family != family) BuildThirdBitIndex(family, &third_index_);
   }
   DecodeSwitches switches;
-  switches.grey_margin = grey_margin_;
   switches.small_rescue = small_rescue_;
   switches.polish = polish_;
-  switches.side_one_out = side_one_out_;
-  switches.third_bit = third_bit_;
-  switches.family_limits = family_limits_;
-  switches.border_precheck = border_precheck_;
-  switches.dark_reject = dark_reject_;
-  switches.early_reject = early_reject_;
-  switches.collect_probe = collect_probe_;
   switches.probe_margin = probe_margin_;
   if (!own_decoder_->Refresh(config_.families, config_.decode_sharpening)) {
     throw std::invalid_argument("TagDecoder: unsupported tag family");
   }
-  return MakeDecodeEnv(config_, decimation_, im, reversed_border, timing, refine_method_, &third_index_, switches, own_decoder_.get());
-}
-
-void TagDecoder::MergeSlotRecords() {
-  for (ProbeHistogram &sp : slot_probe_) {
-    for (int b = 0; b < 17; ++b) {
-      probe_hist_.decoded[b] += sp.decoded[b];
-      probe_hist_.rejected[b] += sp.rejected[b];
-    }
-    sp = ProbeHistogram{};
-  }
-  for (std::vector<ProbeRow> &r : slot_rows_) {
-    rows_.insert(rows_.end(), r.begin(), r.end());
-    r.clear();
-  }
+  return MakeDecodeEnv(config_, decimation_, im, reversed_border, timing, &third_index_, switches, own_decoder_.get());
 }
 
 TagDecoder::Stats TagDecoder::SumSlotStats() const {
@@ -727,7 +626,7 @@ const DetectionList &TagDecoder::Decode(const std::vector<DetectedQuad> &quads, 
 
   DecodeEnv env = MakeEnv(&im, reversed_border, timing);
   // The GPU takes candidates from the end of the list while the CPU works from its start.
-  if (refiner_ != nullptr && env.refine_edges && env.refine_method == RefineEdgesMethod::kProfile && GpuRefinementMatches() &&
+  if (refiner_ != nullptr && env.refine_edges &&
       refiner_->Start(quads, im, env.decimation, env.width_at_border, reversed_border)) {
     env.refiner = refiner_.get();
   }
@@ -737,8 +636,6 @@ const DetectionList &TagDecoder::Decode(const std::vector<DetectedQuad> &quads, 
   pool_->ParallelFor(quads.size(), [&](size_t i, unsigned slot) { ProcessCandidate(env, quads[i], i, slot); });
   if (refiner_ != nullptr) refiner_->SetRefined(refined.load());
   if (env.polisher != nullptr) env.polisher->End(&im, pool_.get());
-
-  MergeSlotRecords();
 
   // Merge in quad order over [0, quads.size()), as in the reset loop above.
   for (size_t i = 0; i < quads.size(); ++i) {
@@ -780,8 +677,7 @@ struct TestRun {
       input.p[k][0] = corners[k][0];
       input.p[k][1] = corners[k][1];
     }
-    env = MakeDecodeEnv(config, decimation, im, reversed_border, false, RefineEdgesMethod::kProfile, &third_index, switches,
-                        &own_decoder);
+    env = MakeDecodeEnv(config, decimation, im, reversed_border, false, &third_index, switches, &own_decoder);
     candidate.emplace(env, input, &found, &probe);
   }
 

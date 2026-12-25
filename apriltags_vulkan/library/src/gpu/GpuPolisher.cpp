@@ -30,9 +30,8 @@ vk::WorkgroupSize PolishWorkgroup(const vk::DeviceCaps &caps) {
 
 }  // namespace
 
-std::shared_ptr<GpuPolisher> GpuPolisher::Create(const vk::Context &ctx, const vk::Lane &lane) {
-  const Options env = Options::FromEnvironment();
-  if (!env.Bool("APRILTAG_VK_GPU_POLISH", false)) return nullptr;
+std::shared_ptr<GpuPolisher> GpuPolisher::Create(const vk::Context &ctx, const vk::Lane &lane, const DetectorConfig &config) {
+  if (!config.gpu_polish) return nullptr;
   const vk::DeviceCaps &caps = ctx.caps();
   if (!caps.unified_memory || !caps.has_subgroup_arithmetic || !caps.has_subgroup_ballot || !caps.has_subgroup_shuffle || caps.subgroup_size < 16) return nullptr;
   std::shared_ptr<GpuPolisher> polisher(new GpuPolisher(ctx, lane));
@@ -53,10 +52,9 @@ GpuPolisher::GpuPolisher(const vk::Context &ctx, const vk::Lane &lane)
       pipeline_(ctx, PolishShader(), {tasks_.get(), order_.get(), pixels_.get(), points_.get(), rows_.get(), results_.get()},
                 sizeof(uint32_t), PolishWorkgroup(ctx.caps())),
       slots_(kMaxTags) {
-  const Options env = Options::FromEnvironment();
-  min_tags_ = static_cast<size_t>(std::max(0, env.Int("APRILTAG_VK_GPU_POLISH_TAGS", 16)));
-  batch_option_ = static_cast<uint32_t>(std::max(0, env.Int("APRILTAG_VK_GPU_POLISH_BATCH", 0)));
-  quota_option_ = static_cast<uint32_t>(std::max(0, env.Int("APRILTAG_VK_GPU_POLISH_QUOTA", 0)));
+  const Options env = Options::Current();
+  min_tags_ = static_cast<size_t>(std::max(0, env.Int("gpu_polish_tags", 16)));
+  quota_option_ = static_cast<uint32_t>(std::max(0, env.Int("gpu_polish_quota", 0)));
   for (auto &flag : flags_) flag = std::make_unique<vk::CompletionFlag>(ctx);
 }
 
@@ -72,7 +70,7 @@ bool GpuPolisher::Begin() {
   taken_ = 0;
   quota_ = quota_option_ != 0 ? quota_option_ : static_cast<uint32_t>(share_ * static_cast<float>(last_tags_) + 0.5f);
   // Two batches, so that the GPU starts early; every further one wakes the driver's threads.
-  batch_ = batch_option_ != 0 ? batch_option_ : std::max(24u, (quota_ + 1) / 2);
+  batch_ = std::max(kMinBatchTags, (quota_ + 1) / 2);
   return true;
 }
 

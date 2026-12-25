@@ -1,7 +1,5 @@
 #include "vkapriltag/TrackingDetector.h"
 
-#include "vkapriltag/common/Options.h"
-
 #include "Geometry.h"
 
 #include <algorithm>
@@ -14,28 +12,6 @@ namespace apriltag_vulkan {
 namespace {
 
 double Side(const double p[4][2]) { return geom::MeanSide(p); }
-
-void ApplyEnv(TrackingConfig *c) {
-  const Options env = Options::FromEnvironment();
-  c->enabled = env.Bool("APRILTAG_VK_TRACKING", c->enabled);
-  if (env.Has("APRILTAG_VK_TRACKING_KEYFRAME")) {
-    c->keyframe_interval = static_cast<uint32_t>(std::max(1, env.Int("APRILTAG_VK_TRACKING_KEYFRAME", 1)));
-  }
-  c->min_margin = static_cast<float>(env.Float("APRILTAG_VK_TRACKING_MIN_MARGIN", c->min_margin));
-  c->converge_px = static_cast<float>(env.Float("APRILTAG_VK_TRACKING_CONVERGE", c->converge_px));
-  if (env.Has("APRILTAG_VK_TRACKING_ITERATIONS")) {
-    c->max_iterations = static_cast<uint32_t>(std::max(1, env.Int("APRILTAG_VK_TRACKING_ITERATIONS", 1)));
-  }
-  c->async = env.Bool("APRILTAG_VK_TRACKING_ASYNC", c->async);
-  if (env.Has("APRILTAG_VK_TRACKING_ASYNC_INTERVAL")) {
-    c->async_interval = static_cast<uint32_t>(std::max(1, env.Int("APRILTAG_VK_TRACKING_ASYNC_INTERVAL", 1)));
-  }
-  if (env.Has("APRILTAG_VK_TRACKING_ASYNC_THREADS")) {
-    c->async_threads = static_cast<uint32_t>(std::max(0, env.Int("APRILTAG_VK_TRACKING_ASYNC_THREADS", 0)));
-  }
-  c->async_copy = env.Bool("APRILTAG_VK_TRACKING_ASYNC_COPY", c->async_copy);
-  c->async_drop_lost = env.Bool("APRILTAG_VK_TRACKING_ASYNC_DROP", c->async_drop_lost);
-}
 
 // Detection corners run opposite to quad corners (quad p[k] = detection p[3 - k]).
 void QuadFromDetection(const Detection &det, DetectedQuad *q) {
@@ -81,13 +57,12 @@ double TrackingDetector::Speed(const Track &t) {
 TrackingDetector::TrackingDetector(vk::Context &ctx, const TagDecoderConfig &decoder, const DetectorConfig &config,
                                    const TrackingConfig &tracking, vk::Lane *lane)
     : config_(config), tracking_(tracking), decoder_config_(decoder) {
-  ApplyEnv(&tracking_);
   gpu_ = std::make_unique<GpuDetector>(ctx, lane != nullptr ? *lane : ctx.default_lane(), config_);
   pool_ = MakeWorkerPool(config_);
   quad_decode_ = std::make_unique<QuadDecode>(config_, pool_);
   if (!tracking_.async) gpu_->SetDecimationPool(pool_);
-  full_decoder_ = std::make_unique<TagDecoder>(decoder_config_, config_.decimation, config_.cpu_threads, RefineEdgesMethod::kProfile,
-                                              config_.probe_margin, config_.PoolOptions(), false, config_.small_tag_rescue, pool_);
+  full_decoder_ = std::make_unique<TagDecoder>(decoder_config_, config_.decimation, config_.cpu_threads,
+                                               config_.probe_margin, config_.PoolOptions(), false, config_.small_tag_rescue, pool_);
 }
 
 TrackingDetector::~TrackingDetector() {
@@ -199,8 +174,8 @@ void TrackingDetector::EnsureBackground() {
   if (bg_thread_.joinable()) return;
   // The background thread runs quad_decode_ while the caller tracks with full_decoder_: separate pools.
   quad_decode_ = std::make_unique<QuadDecode>(config_);
-  bg_decoder_ = std::make_unique<TagDecoder>(decoder_config_, config_.decimation, tracking_.async_threads, RefineEdgesMethod::kProfile,
-                                          config_.probe_margin, config_.PoolOptions(), true, config_.small_tag_rescue);
+  bg_decoder_ = std::make_unique<TagDecoder>(decoder_config_, config_.decimation, tracking_.async_threads,
+                                             config_.probe_margin, config_.PoolOptions(), true, config_.small_tag_rescue);
   bg_stop_ = false;
   bg_thread_ = std::thread([this] { BackgroundMain(); });
 }
@@ -406,8 +381,8 @@ bool TrackingDetector::CoarseStart(const uint8_t *gray_frame, const Track &t, in
 
 void TrackingDetector::EnsureCoarse() {
   if (coarse_decoder_) return;
-  coarse_decoder_ = std::make_unique<TagDecoder>(decoder_config_, 2, 1, RefineEdgesMethod::kProfile, 0.0f,
-                                                 WorkerPoolOptions(), false, config_.small_tag_rescue);
+  coarse_decoder_ = std::make_unique<TagDecoder>(decoder_config_, 2, 1, 0.0f,
+                                                 config_.PoolOptions(), false, config_.small_tag_rescue);
 }
 
 // Decodes from cur[i] for i in `active`, feeding each tag's refined corners back until they stop moving.

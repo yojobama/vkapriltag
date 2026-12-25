@@ -13,6 +13,7 @@
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "eval_common.h"
+#include "vkapriltag/common/Options.h"
 #include "vkapriltag/gpu/GpuDetector.h"
 #include "vkapriltag/vk/ComputePipeline.h"
 #include "vkapriltag/vk/Context.h"
@@ -59,10 +60,16 @@ int Run(int argc, char **argv) {
     else if (a == "--profile") profile = next();
     else if (a == "--decimation") decimation = static_cast<unsigned>(std::stoi(next()));
     else if (a == "--update") update = true;
+    else if (a == "--set") {
+      const std::string setting = next();
+      const size_t equals = setting.find('=');
+      if (equals == std::string::npos) throw std::runtime_error("--set takes name=value");
+      apriltag_vulkan::Options::Override(setting.substr(0, equals).c_str(), setting.c_str() + equals + 1);
+    }
     else throw std::runtime_error("unknown argument " + a);
   }
   if (image.empty() || golden_root.empty()) {
-    std::cerr << "usage: gpu_trace_test --image PNG --golden-root DIR [--profile NAME] [--decimation N] [--update]\n";
+    std::cerr << "usage: gpu_trace_test --image PNG --golden-root DIR [--profile NAME] [--decimation N] [--set name=value]... [--update]\n";
     return 2;
   }
 

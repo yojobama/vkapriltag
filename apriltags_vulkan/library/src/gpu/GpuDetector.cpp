@@ -28,6 +28,12 @@ namespace {
 // Frames of at least this many bytes are decimated by several threads.
 constexpr uint64_t kParallelDecimationBytes = uint64_t{1} << 18;
 
+// Labelling iterations issued per convergence check (a merge pass plus one to observe no change).
+constexpr uint32_t kUfIterationsPerChunk = 2;
+// Dispatches per pre-warm burst and the pause between them in microseconds.
+constexpr uint32_t kPrewarmBurst = 2;
+constexpr uint32_t kPrewarmGapUs = 1000;
+
 using Clock = std::chrono::steady_clock;
 
 double MsSince(Clock::time_point a, Clock::time_point b) {
@@ -78,7 +84,6 @@ GpuDetector::GpuDetector(vk::Context &ctx, vk::Lane &lane, const DetectorConfig 
 
 GpuDetector::~GpuDetector() {
   keepalive_.reset();
-  vk::DispatchProbe::Report(ctx_.device(), this);
   // Detect() returns only after its submission completes, so nothing recorded is in flight.
   for (const RecordedFrame &r : recorded_frames_) lane_.FreePersistentCommands(r.cmd);
   if (upload_semaphore_ != VK_NULL_HANDLE) {
@@ -96,7 +101,7 @@ GpuDetector::~GpuDetector() {
 GpuDetector::GpuDetector(vk::Context &ctx, vk::Lane &lane, vk::Lane *transfer_lane,
                          const DetectorConfig &config)
     : ctx_(ctx), lane_(lane), transfer_lane_(transfer_lane), config_(config),
-      env_(Options::FromEnvironment()) {
+      env_(Options::Current()) {
   if (transfer_lane_ != nullptr) {
     VkSemaphoreCreateInfo sem_info{};
     sem_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
@@ -131,34 +136,19 @@ GpuDetector::GpuDetector(vk::Context &ctx, vk::Lane &lane, vk::Lane *transfer_la
         "max_raw_blobs must be <= 2^22 to fit RawLineFitPoint's packed blob_index");
   }
 
-  // --- Environment overrides. These must all be applied before any capacity
+  // --- Settings and derived limits. These must all be applied before any capacity
   // or launch geometry is derived from the config. ---
 
   // Caps the boundary-point count, and with it device memory.
-  if (env_.Has("APRILTAG_VK_MIN_DIFF")) {
-    config_.min_white_black_diff = static_cast<uint32_t>(std::max(0, env_.Int("APRILTAG_VK_MIN_DIFF", 0)));
-  }
-  if (const auto parsed = env_.Long("APRILTAG_VK_MAX_POINTS"); parsed && *parsed > 0) {
+  if (const auto parsed = env_.Long("max_points"); parsed && *parsed > 0) {
     config_.max_boundary_points = static_cast<uint32_t>(*parsed);
   }
-  // Labelling iterations per chunk.
-  if (const auto parsed = env_.Long("APRILTAG_VK_UF_CHUNK"); parsed && *parsed > 0) {
-    config_.uf_iterations_per_chunk = static_cast<uint32_t>(*parsed);
-  }
-  if (config_.uf_iterations_per_chunk == 0) config_.uf_iterations_per_chunk = 1;
-
-  // Derives a minimum cluster size from the smallest tag side (full-resolution pixels) and raises
-  // min_cluster_pixels to it if lower.
-  if (const auto parsed = env_.Long("APRILTAG_VK_MIN_TAG_PX"); parsed && *parsed > 0) {
-    config_.min_tag_pixels = static_cast<uint32_t>(*parsed);
-  }
-  config_.small_tag_rescue = ResolveSmallTagRescue(env_, config_.small_tag_rescue);
-  config_.hull_quad = env_.Bool("APRILTAG_VK_HULL_QUAD", config_.hull_quad);
   if (config_.small_tag_rescue && config_.decimation > 1) {
     config_.min_cluster_pixels = std::min<uint32_t>(config_.min_cluster_pixels, 8u);
     // Raises the contrast floor so noise specks of 8 to 24 pixels are not labelled.
     config_.min_white_black_diff = std::max<uint32_t>(config_.min_white_black_diff, 8u);
   }
+  // Raises min_cluster_pixels to what a tag of the smallest side (full-resolution pixels) has.
   if (config_.min_tag_pixels > 0) {
     // Perimeter, in decimated pixels, of a square tag whose side is min_tag_pixels.
     const uint32_t derived_min_cluster = 4u * (config_.min_tag_pixels / config_.decimation);
@@ -233,25 +223,21 @@ GpuDetector::GpuDetector(vk::Context &ctx, vk::Lane &lane, vk::Lane *transfer_la
   CreateBuffers();
   CreatePipelines();
 
-  // Completion by polling a flag: on by default with device-coherent host memory (a word) and on Arm
+  // Completion by polling a flag: automatic with device-coherent host memory (a word) and on Arm
   // GPUs (an event).
   constexpr uint32_t kVendorArm = 0x13B5;
-  const bool want_flag = env_.Bool("APRILTAG_VK_FLAG_POLL", ctx_.caps().has_device_coherent_memory ||
-                                                                ctx_.caps().vendor_id == kVendorArm);
+  const bool want_flag = config_.poll_for_completion.value_or(ctx_.caps().has_device_coherent_memory ||
+                                                             ctx_.caps().vendor_id == kVendorArm);
   if (want_flag && plan_.prerecord && plan_.fused_submits) {
     completion_flag_ = std::make_unique<vk::CompletionFlag>(ctx_);
   }
 
-  int keepalive_ms = env_.Int("APRILTAG_VK_KEEPALIVE_MS", config_.keepalive_ms);
+  int keepalive_ms = env_.Int("keepalive_ms", config_.keepalive_ms);
   if (keepalive_ms < 0) {
     keepalive_ms = ctx_.caps().type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 6 : 0;
   }
-  int prewarm_lead_us = env_.Int("APRILTAG_VK_PREWARM_LEAD_US", config_.prewarm_lead_us);
+  int prewarm_lead_us = env_.Int("prewarm_lead_us", config_.prewarm_lead_us);
   if (prewarm_lead_us < 0) prewarm_lead_us = 3000;
-  uint32_t prewarm_burst = config_.prewarm_burst;
-  if (env_.Has("APRILTAG_VK_PREWARM_BURST")) prewarm_burst = static_cast<uint32_t>(std::max(1, env_.Int("APRILTAG_VK_PREWARM_BURST", 1)));
-  uint32_t prewarm_gap_us = config_.prewarm_gap_us;
-  if (env_.Has("APRILTAG_VK_PREWARM_GAP_US")) prewarm_gap_us = static_cast<uint32_t>(std::max(0, env_.Int("APRILTAG_VK_PREWARM_GAP_US", 0)));
   if (keepalive_ms > 0 || prewarm_lead_us > 0) {
     if (std::unique_ptr<vk::Lane> keepalive_lane = ctx_.CreateSiblingLane(lane_)) {
       keepalive_buf_ = vk::Buffer(ctx_, 4, kSsboUsage, vk::MemoryKind::DeviceLocal);
@@ -260,9 +246,8 @@ GpuDetector::GpuDetector(vk::Context &ctx, vk::Lane &lane, vk::Lane *transfer_la
       KeepAlive::Options options;
       options.interval = std::chrono::milliseconds(std::max(keepalive_ms, 0));
       options.lead = std::chrono::microseconds(prewarm_lead_us);
-      options.burst = prewarm_burst;
-      if (env_.Has("APRILTAG_VK_PREWARM_GROUPS")) options.groups = static_cast<uint32_t>(std::max(1, env_.Int("APRILTAG_VK_PREWARM_GROUPS", 1)));
-      options.burst_gap = std::chrono::microseconds(prewarm_gap_us);
+      options.burst = kPrewarmBurst;
+      options.burst_gap = std::chrono::microseconds(kPrewarmGapUs);
       keepalive_ = std::make_unique<KeepAlive>(std::move(keepalive_lane), keepalive_pl_, options);
     }
   }
@@ -718,7 +703,6 @@ void GpuDetector::RecordFrameHead(VkCommandBuffer cmd, const ImportedFrame *impo
 
   // One reset covers every span's timestamp pair for the frame (see vk::QueryPool).
   timestamp_pool_.Reset(cmd);
-  if (ctx_.caps().timestamps_supported) vk::DispatchProbe::Begin(cmd, ctx_.device(), this);
   if (!plan_.gray_direct_write && !plan_.cpu_decimate && imported == nullptr && transfer_lane_ == nullptr) {
     gray_buf_.RecordCopyFrom(cmd, upload_staging_, gray_bytes);
   }
@@ -742,7 +726,6 @@ void GpuDetector::RecordFrameHead(VkCommandBuffer cmd, const ImportedFrame *impo
   large_sort_buf_.FillZeroRange(cmd, 0, 32);
   timestamp_pool_.WriteTimestamp(cmd, SpanEnd(kSpanClear));
   vk::ComputePipeline::Barrier(cmd, BarrierKind::ComputeAndTransfer);
-  vk::DispatchProbe::Mark(cmd, "<clears>");
 
   timestamp_pool_.WriteTimestamp(cmd, SpanStart(kSpanThreshold));
   RecordThreshold(cmd, imported);
@@ -1229,7 +1212,7 @@ void GpuDetector::DetectFrame(const uint8_t *gray_frame) {
   }
 
   // Seeds the first labelling chunk with last frame's converged iteration count.
-  uint32_t chunk = std::max(config_.uf_iterations_per_chunk, last_uf_iterations_);
+  uint32_t chunk = std::max(kUfIterationsPerChunk, last_uf_iterations_);
   chunk = std::min(chunk, config_.max_uf_iterations);
   DetectFused(frame, plan_.uf_verify ? chunk : 1u);
 }
@@ -1261,7 +1244,7 @@ void GpuDetector::DetectFused(const FrameStart &frame, uint32_t chunk) {
     // parent[], which uf_merge and uf_compress can continue from.
     while (!converged && uf_iterations < config_.max_uf_iterations) {
       const uint32_t next =
-          std::min(config_.uf_iterations_per_chunk, config_.max_uf_iterations - uf_iterations);
+          std::min(kUfIterationsPerChunk, config_.max_uf_iterations - uf_iterations);
       SubmitTimed(timed([&] { return Continuation(next); }));
       uf_iterations += next;
       converged = ReadCounterSlot(kSlotUfChanged) == 0;
@@ -1282,7 +1265,6 @@ void GpuDetector::DetectFused(const FrameStart &frame, uint32_t chunk) {
 
 // Reads the GPU timestamps of the frame into last_profile_ and the trace.
 void GpuDetector::CollectGpuTimings() {
-  vk::DispatchProbe::Collect(ctx_.device(), ctx_.caps().timestamp_period_ns, this);
   if (timestamps_enabled_) {
     const std::vector<vk::QueryPool::Result> results = timestamp_pool_.ReadResults();
     const double ns_per_tick = ctx_.caps().timestamp_period_ns;
@@ -1448,7 +1430,6 @@ void GpuDetector::DetectUnfused(const uint8_t *gray_frame) {
   VkCommandBuffer cmd = BeginTimedCommands();
   // One reset covers every span's timestamp pair for the frame (see vk::QueryPool).
   timestamp_pool_.Reset(cmd);
-  if (ctx_.caps().timestamps_supported) vk::DispatchProbe::Begin(cmd, ctx_.device(), this);
   if (!plan_.gray_direct_write && !plan_.cpu_decimate && imported == nullptr && transfer_lane_ == nullptr) {
     gray_buf_.RecordCopyFrom(cmd, upload_staging_, gray_bytes);
   }
@@ -1487,7 +1468,7 @@ void GpuDetector::DetectUnfused(const uint8_t *gray_frame) {
   if (!plan_.uf_init_scan) Pl(Stage::kUfCompress).Dispatch1D(cmd, pixels, &compress_init_pc);
 
   // Seeds the first chunk with last frame's converged iteration count.
-  uint32_t chunk = std::max(config_.uf_iterations_per_chunk, last_uf_iterations_);
+  uint32_t chunk = std::max(kUfIterationsPerChunk, last_uf_iterations_);
   chunk = std::min(chunk, config_.max_uf_iterations);
   if (plan_.uf_verify) {
     RecordUfChunk(cmd, chunk);
@@ -1520,7 +1501,7 @@ void GpuDetector::DetectUnfused(const uint8_t *gray_frame) {
   bool converged = !plan_.uf_verify || ReadCounterSlot(kSlotUfChanged) == 0;
   while (!converged && uf_iterations < config_.max_uf_iterations) {
     const uint32_t next =
-        std::min(config_.uf_iterations_per_chunk, config_.max_uf_iterations - uf_iterations);
+        std::min(kUfIterationsPerChunk, config_.max_uf_iterations - uf_iterations);
     cmd = BeginTimedCommands();
     RecordUfChunk(cmd, next);
     // The default compute barrier does not cover the transfer read of this copy.
