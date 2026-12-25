@@ -50,7 +50,7 @@ struct StepResult {
 // Config: families and decode settings.
 // Decimation: the detector's decimation.
 // pImage: the full-resolution frame.
-// Corners: the quad in pixels, top left first, clockwise on screen.
+// Corners: the quad in pixels, clockwise on screen.
 // ReversedBorder: the quad's border polarity.
 // Switches: which optional steps run.
 bool PreRefineRejects(const TagDecoderConfig &Config, int Decimation, const Image *pImage, const double Corners[4][2],
@@ -60,7 +60,7 @@ bool PreRefineRejects(const TagDecoderConfig &Config, int Decimation, const Imag
 // Config: families and decode settings.
 // Decimation: the detector's decimation.
 // pImage: the full-resolution frame.
-// Corners: the quad in pixels, top left first, clockwise on screen.
+// Corners: the quad in pixels, clockwise on screen.
 // ReversedBorder: the quad's border polarity.
 // Switches: which optional steps run.
 StepResult RunCandidateSteps(const TagDecoderConfig &Config, int Decimation, const Image *pImage,
@@ -73,7 +73,7 @@ StepResult RunCandidateSteps(const TagDecoderConfig &Config, int Decimation, con
 void RefineEdgesExact(int Decimation, const Image *pImage, Quad *pQuad);
 
 // Moves each corner to where its two adjacent lines meet; a corner of near-parallel lines is kept.
-// Lines: per side, a point (x, y) and the unit normal (x, y).
+// Lines: per side (side i from corner i to corner i + 1), a point (x, y) and the unit normal (x, y).
 // pQuad: the quad whose corners are moved.
 void IntersectLines(const double Lines[4][4], Quad *pQuad);
 

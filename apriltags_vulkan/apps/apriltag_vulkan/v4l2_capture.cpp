@@ -26,7 +26,7 @@ int XIoctl(int fd, unsigned long Request, void *pArg) {
   return r;
 }
 
-// The same, but throws std::runtime_error if the call fails.
+// Calls XIoctl() and throws std::runtime_error if the call fails.
 // fd: the open device.
 // Request: the ioctl request code.
 // pArg: the request's argument.

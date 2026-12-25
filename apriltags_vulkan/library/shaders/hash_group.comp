@@ -46,7 +46,8 @@ void InitExtents(uint bi) {
 }
 
 // Finds or claims the hash slot of one boundary point's key and records it in PointSlot[]; the claimant also
-// numbers the blob and initialises its extents. The point is dropped if the probes run out.
+// numbers the blob (SlotDense[] holds the number plus 1) and initialises its extents. Drops
+// the point if the probes run out.
 // i: the point's index.
 void HashPoint(uint i) {
   uvec2 k = Keys[i];

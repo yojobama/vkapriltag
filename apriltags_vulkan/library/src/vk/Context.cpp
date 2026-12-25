@@ -831,7 +831,6 @@ std::vector<DeviceCaps> Context::EnumerateDevices() {
     std::vector<VkPhysicalDevice> pDevices(Count);
     vkEnumeratePhysicalDevices(Instance, &Count, pDevices.data());
 
-    // Gather properties once, for both selection and the diagnostic message.
     std::vector<VkPhysicalDeviceProperties> Props(Count);
     for (uint32_t i = 0; i < Count; ++i) {
         vkGetPhysicalDeviceProperties(pDevices[i], &Props[i]);
@@ -864,14 +863,6 @@ std::vector<DeviceCaps> Context::EnumerateDevices() {
             Caps.MaxWorkgroupCount[i] = l.maxComputeWorkGroupCount[i];
         }
         Caps.MaxSharedMemoryBytes = l.maxComputeSharedMemorySize;
-
-        // Testing aid: simulate a more constrained device.
-        //if (options.MaxInvocationsOverride > 0) {
-        //    caps.MaxWorkgroupInvocations =
-        //        std::min(caps.MaxWorkgroupInvocations, options.MaxInvocationsOverride);
-        //    caps.MaxWorkgroupSize[0] =
-        //        std::min(caps.MaxWorkgroupSize[0], options.MaxInvocationsOverride);
-        //}
 
         Caps.HasShaderFloat64 = Features.shaderFloat64 == VK_TRUE;
         Caps.HasShaderInt64 = Features.shaderInt64 == VK_TRUE;
@@ -916,7 +907,6 @@ std::vector<DeviceCaps> Context::EnumerateDevices() {
         // 1D: 256 is a good default on desktop; Mali-class parts do better with
         // 128, and the hard ceiling is whatever the device reports.
         uint32_t Want1d = (Caps.Type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ? 128u : 256u;
-        //if (options.WorkgroupSizeOverride > 0) Want1d = options.WorkgroupSizeOverride;
         Want1d = std::min(Want1d, Caps.MaxWorkgroupInvocations);
         Want1d = std::min(Want1d, Caps.MaxWorkgroupSize[0]);
         // bitonic_local.comp stages three uint32 arrays of one element per

@@ -1,5 +1,5 @@
 // Shared body for uf_merge.comp / uf_merge_u8.comp; the wrapper declares Thresholded and THRESHOLDED_AT(i).
-// Run alternately with uf_compress.comp until ChangedFlag stays 0.
+// One pass joins every component. ChangedFlag is read only to verify that with further passes.
 layout(local_size_x_id = 0, local_size_x = 256) in;
 
 layout(std430, binding = 0) buffer ParentBlock { uint Parent[]; };
@@ -18,8 +18,8 @@ shared uint g_WgChanged;
 
 #include "union_find.glsl"
 
-// How the per-pixel Merged result reaches ChangedFlag (set from the caps' unified_memory): 0 one atomicOr per
-// workgroup, 1 read-guarded atomicOr per pixel without shared memory, 2 not written.
+// How the per-pixel Merged result reaches ChangedFlag (chosen in PipelinePlan.cpp): 0 one atomicOr per workgroup,
+// 1 read-guarded atomicOr per pixel without shared memory, 2 not written, for frames that never read it.
 layout(constant_id = 3) const uint kMergeFlagMode = 0u;
 // Non-zero: workgroups are dispatched over the listed cells, four (one per row) of 64 pixels each
 // (cell_list.glsl).
@@ -28,8 +28,8 @@ layout(constant_id = 4) const uint kSparse = 0u;
 #define CELL_LIST_BINDING 3
 #include "cell_list.glsl"
 
-// One hooking pass of union-find over 4-connected equal neighbours, down edges only, at the leftmost column of
-// each run overlap. Reads Thresholded, updates Parent[] and sets ChangedFlag if components were joined.
+// One hooking pass of union-find over 4-connected equal neighbours, down edges only (uf_init*.comp joined the rows),
+// at the leftmost column of each run overlap. Reads Thresholded, updates Parent[] and sets ChangedFlag on a join.
 void main() {
   uint x = gl_GlobalInvocationID.x;
   uint y = gl_GlobalInvocationID.y;

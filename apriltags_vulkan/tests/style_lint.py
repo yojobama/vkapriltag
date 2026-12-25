@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Checks that every C++ and shader function has a comment that names its parameters.
+"""Checks the C++ and shader sources: function comments that name every parameter, names, British spelling.
 
 usage: style_lint.py [FILE...]   (default: all of the project's sources)
 
 The comment stands above the declaration, or above the definition if there is no other declaration:
-what the function does, then one line `// Name: meaning.` per parameter.
+what the function does, then one line `// Name: meaning.` per parameter. Names are in Pascal case with the
+prefixes m_, g_, s_ and p; short names and the formula symbols in FORMULA are free.
 """
 import collections
 import pathlib
@@ -18,6 +19,18 @@ KEYWORDS = {"if", "for", "while", "switch", "return", "catch", "sizeof", "declty
             "defined", "static_assert", "alignof", "__attribute__", "__declspec", "void"}
 TYPE_WORDS = {"const", "unsigned", "int", "char", "float", "double", "bool", "void", "long", "short", "auto", "uint",
               "in", "out", "inout"}
+
+# Names from formulas, and those that other programs or libraries give.
+FORMULA = set("""
+a_idx apriltag_detector_destroy b_idx bit_x bit_y c1_idx c2_idx d_ref decision_margin decode_sharpening
+decode_vectors dt_abs dt_rel dx_old f_max f_min h_out inv_det inv_map inv_s inv_su inv_sv local_size_x local_size_y
+local_size_y_id local_size_z_id n_max p_der p_res quad_decimate r_out refine_edges reversed_border sum_b sum_ds
+sum_dt sum_du sum_dv td_ref total_width u_end w_sum width_at_border
+""".split())
+AMERICAN = re.compile(r"\b\w*(?:[Gg]ray(?!code)|[Cc]olor|[Cc]enter|[Nn]ormaliz|[Oo]ptimiz|[Ss]pecializ|[Ii]nitializ|[Rr]ecogniz|"
+                      r"[Mm]inimiz|[Mm]aximiz|[Ss]ynchroniz|[Ss]erializ|[Uu]tiliz|[Aa]nalyz|[Nn]eighbor|[Bb]ehavior|"
+                      r"[Ll]abeling|[Ll]abeled|\b[Hh]onor|[Aa]rtifact|[Rr]asteriz|[Qq]uantiz|[Vv]isualiz)\w*")
+OUTSIDE = re.compile(r"\b(?:VK_\w+|Vk\w+|p?SpecializationInfo|unnormalizedCoordinates|IMREAD_\w+|initializer_list|\w*COLOR\w*)\b")
 
 Function = collections.namedtuple("Function", "file line key params names commented")
 
@@ -211,11 +224,30 @@ def check(paths):
     return problems
 
 
+def check_words(paths):
+    """The American spellings and snake_case names of the files, as texts."""
+    problems = []
+    for path in paths:
+        name, text = path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        for number, line in enumerate(text.split("\n"), 1):
+            for word in AMERICAN.findall(OUTSIDE.sub("", line)):
+                problems.append(f"{name}:{number}: American spelling: {word}")
+        seen = set()
+        for number, line in enumerate(mask(text).split("\n"), 1):
+            for m in re.finditer(r"(?:[\w>\]*&] ?[*&]*|, ?)\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)_?\b(?= ?(?:=|;|,|\)|\[|\{))", line):
+                word = m.group(1)
+                long_parts = [p for p in word.split("_") if len(p) > 2]
+                if long_parts and word not in FORMULA and word not in seen and not word.endswith("_t"):
+                    seen.add(word)
+                    problems.append(f"{name}:{number}: snake_case name: {word}")
+    return problems
+
+
 def main():
     """Checks the files given on the command line, or all of them."""
     every = [p for d in ("library", "apps", "bindings", "tests", "tools") for p in sorted((ROOT / d).rglob("*"))
              if p.suffix in SUFFIXES and not any(s in p.as_posix() for s in SKIP)]
-    problems = check(every)
+    problems = check(every) + check_words(every)
     if len(sys.argv) > 1:
         chosen = {pathlib.Path(a).resolve().relative_to(ROOT).as_posix() for a in sys.argv[1:]}
         problems = [p for p in problems if p.split(":")[0] in chosen]

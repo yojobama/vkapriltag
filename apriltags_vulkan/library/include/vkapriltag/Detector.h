@@ -51,7 +51,7 @@ enum class Toggle { kAuto, kOff, kOn };
 struct Level {
   uint32_t Decimation = 1;
   bool Box = false;           // average each block instead of copying its top-left pixel
-  uint32_t MinTagPixels = 0;  // smallest tag side this level looks for (0: no limit)
+  uint32_t MinTagPixels = 0;  // smallest tag side this level looks for (0: DetectorOptions::MinTagPixels)
   uint32_t MaxTagPixels = 0;  // largest tag side this level looks for (0: no limit)
 };
 
@@ -91,7 +91,7 @@ class Device {
 
 // What a detector does.
 struct DetectorOptions {
-  uint32_t Width = 0;  // frame size in pixels; each must divide by `Decimation`
+  uint32_t Width = 0;  // frame size in pixels; each must divide by `Decimation` (with `Levels`, by each level's)
   uint32_t Height = 0;
   std::vector<std::string> Families = {"tag36h11"};  // tag36h11, tag25h9, tag16h5, tagCircle21h7, tagCircle49h12,
                                                       // tagStandard41h12, tagStandard52h13, tagCustom48h12
@@ -107,7 +107,7 @@ struct DetectorOptions {
   bool HullQuad = false;        // recover tags whose border is partly covered
   bool Polish = false;          // fit the whole tag's appearance for the most precise corners (slower)
 
-  // Candidate filters. Small-tag rescue adjusts the first two on top of these.
+  // Candidate filters. With `Decimation` above 1, small-tag rescue adjusts the first two on top of these.
   uint32_t MinWhiteBlackDiff = 5;  // smallest grey-level contrast of a block that is labelled, 0 to 255 (rescue: at least 8)
   uint32_t MinClusterPixels = 24;  // fewest boundary points of a blob in the decimated image (below 2: 2; rescue: at most 8)
   uint32_t MinTagPixels = 0;       // smallest tag side in full-resolution pixels; raises the cluster minimum (0: off)
@@ -128,7 +128,8 @@ struct DetectorOptions {
   bool PinToBigCores = true;  // pin CPU threads to the big cores where core capacities differ
 };
 
-// Per-frame times in milliseconds. The GPU figure is a wall-clock time from upload to readback.
+// Per-frame times in milliseconds and counts. The GPU figure is a wall-clock time from upload to readback. kTracking
+// fills only `PoseMs` and `TotalMs`; a multi-level detector does not count `Submits`.
 struct Timing {
   double GpuMs = 0.0;
   double QuadMs = 0.0;    // quad fit on the CPU (kSync and multi-level)
@@ -212,7 +213,7 @@ class Detector {
   // Returns the frame height, in pixels, this detector was made for.
   uint32_t GetHeight() const;
 
-  // Returns a description of the device and of the buffer sizes.
+  // Returns a description of the device and, in kSync without levels and in kPipelined, of the frame and buffer sizes.
   std::string Describe() const;
 
   struct Impl;

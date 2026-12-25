@@ -1,4 +1,4 @@
-// Rescales a source image into a spread of resolutions (downscale only) to sweep the geometric-prefilter thresholds.
+// Rescales a source image into a spread of resolutions to sweep the geometric-prefilter thresholds.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -31,7 +31,7 @@ int RoundToEven(double Value) {
 int Run(int Argc, char **pArgv) {
   std::string InputPath;
   std::string OutDir;
-  // Downscale only (<= 1.0).
+  // Factors of the input size; the defaults only shrink.
   std::vector<double> Scales = {0.25, 0.375, 0.5, 0.75, 1.0};
 
   for (int i = 1; i < Argc; ++i) {

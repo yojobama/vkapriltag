@@ -257,7 +257,7 @@ GpuDetector::GpuDetector(vk::Context &Ctx, vk::Lane &QueueLane, vk::Lane *pTrans
   // Persists newly compiled pipelines immediately rather than only at ~Context().
   m_Context.FlushPipelineCache();
 
-  // Opt-in per-shader GPU timing; tracing also enables it for the GPU track.
+  // Opt-in per-span GPU timing; tracing also enables it for the GPU track.
   bool WantTimestamps = prof::Enabled();
   if (const auto ts = m_Env.Long("APRILTAG_VK_TIMESTAMPS")) WantTimestamps = WantTimestamps || *ts != 0;
   if (WantTimestamps && Caps.TimestampsSupported) {
@@ -398,7 +398,7 @@ void GpuDetector::CreateBuffers() {
   m_SortScratchBuffer = Ssbo(VkDeviceSize(m_IpointCapacity) * 4);
   if (m_Plan.SortCounting) m_SortBinsBuffer = Ssbo(VkDeviceSize(m_IpointCapacity) * 4);
 
-  // VkDispatchIndirectCommands built on the device by Pl(Stage::kBuildBlobArgs).
+  // VkDispatchIndirectCommands built on the device by the build_indirect_args stages.
   {
     // Slot 1: the boundary points, one per thread; slot 2: 4 per thread.
     vk::Buffer b(m_Context, 3 * 12, kSsboUsage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
@@ -986,8 +986,6 @@ void GpuDetector::RecordUfContinuation(VkCommandBuffer Cmd, uint32_t Iterations)
 }
 
 void GpuDetector::RecordTailRerun(VkCommandBuffer Cmd) {
-  // Re-zeroes the buffers the discarded tail dirtied and reruns the tail; the head has no per-span
-  // timestamps on this frame.
   m_TimestampPool.Reset(Cmd);
   // Also needed when no continuation ran (MaxUfIterations reached by the first attempt).
   RecordFlatten(Cmd);

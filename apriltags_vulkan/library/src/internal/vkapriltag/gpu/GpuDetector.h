@@ -51,9 +51,10 @@ class GpuDetector {
   static constexpr size_t kNumGpuGaps = kNumGpuStages - 1;
 
   struct DetectProfile {
-    // Wall-clock, host side.
     // Which inter-span gaps crossed a queue submission this frame.
     std::array<bool, kNumGpuGaps> GapCrossesSubmit = kGpuGapCrossesSubmit;
+    // Wall-clock, host side. A frame recorded as one submission reports its recording as ThresholdLabelMs and its
+    // submission as LinefitMs, with BoundaryMs and SortGroupMs 0.
     double UploadMs = 0.0;
     double ThresholdLabelMs = 0.0;  // submits up to and including labelling
     double BoundaryMs = 0.0;        // blob_diff + compaction
@@ -105,7 +106,7 @@ class GpuDetector {
 
   // Names for DetectProfile::GpuStageMs, in index order (one timestamp pair per span).
   static constexpr std::array<const char *, kNumGpuStages> kGpuStageNames = {
-      "clear",          // per-frame buffer fills + grey upload copy
+      "clear",          // per-frame buffer fills
       "threshold",      // decimate + block_minmax + block_filter + threshold
       "labelling",      // uf_init + uf_compress + the uf_merge/uf_compress loop
       "uf_final",       // uf_final.comp - per-blob pixel-count histogram
@@ -120,7 +121,7 @@ class GpuDetector {
   };
 
   // Whether the gap after kGpuStageNames[g] crosses a queue submit in the four-submit layout.
-  // DetectProfile::GapCrossesSubmit holds the layout that actually ran.
+  // DetectProfile::GapCrossesSubmit has the boundary and scatter gaps cleared when the tail was one submission.
   static constexpr std::array<bool, kNumGpuGaps> kGpuGapCrossesSubmit = {
       false,  // clear -> threshold (submit 1)
       false,  // threshold -> labelling (submit 1)
@@ -199,7 +200,7 @@ class GpuDetector {
   // Registers a dma-buf as a frame buffer that Detect(pKey) reads in place.
   // pKey: any unique pointer the caller later passes to Detect().
   // DmabufFd: the dma-buf's descriptor, which is duplicated.
-  // Bytes: the buffer's size, at least width * height; the buffer must outlive the detector.
+  // Bytes: the buffer's size, at least width * height, or twice that with Yuyv; the buffer must outlive the detector.
   // Yuyv: the buffer is a packed YUYV frame (2 bytes per pixel, no row padding) and only its luma is read.
   void ImportDmaBufFrame(const uint8_t *pKey, int DmabufFd, size_t Bytes, bool Yuyv = false);
 
@@ -397,8 +398,8 @@ class GpuDetector {
   uint32_t m_LastUfIterations = 0;
 
   // --- GPU timestamp profiling (see kGpuStageNames) ---
-  // Constructed only when timestamps are supported and APRILTAG_VK_TIMESTAMPS=1; otherwise
-  // WriteTimestamp() is a no-op.
+  // Constructed only when timestamps are supported and either tracing is on or APRILTAG_VK_TIMESTAMPS is non-zero;
+  // otherwise WriteTimestamp() is a no-op.
   vk::QueryPool m_TimestampPool;
   bool m_TimestampsEnabled = false;
   // Tracing: the "GPU" track id, and the first submission time that anchors GPU timestamps.
@@ -428,7 +429,6 @@ class GpuDetector {
   uint32_t m_LeanSelectGroups = 0;
   // Set by the last command of a frame's tail; the host polls it instead of waiting on the fence.
   std::unique_ptr<vk::CompletionFlag> m_pCompletionFlag;
-  // Declared last of the members it uses, so it stops before they are destroyed.
   vk::Buffer m_KeepaliveBuffer;
   vk::ComputePipeline m_KeepalivePl;
   std::unique_ptr<KeepAlive> m_pKeepalive;

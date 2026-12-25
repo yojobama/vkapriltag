@@ -1,7 +1,7 @@
 #pragma once
 
 // Internal CPU geometry helpers shared by the refine, decode, polish and tracking code (not installed).
-// Every helper keeps the exact expression order of the copy it replaced, so results are bit-identical.
+// Reordering the helpers' expressions changes the last bits of the results.
 
 #include <algorithm>
 #include <cmath>
@@ -215,7 +215,7 @@ bool SolveGauss(int n, double a[][kStride], double b[], double x[]) {
   return true;
 }
 
-// Writes the convex hull, counter-clockwise, by Andrew's monotone chain and returns its size.
+// Writes the convex hull, turning the way CrossOf calls positive, by Andrew's monotone chain and returns its size.
 // p: the points, sorted by (x, y) and unique.
 // n: their number, at least 3.
 // h: receives the hull; room for 2 n points.

@@ -12,7 +12,7 @@ struct DetectorConfig {
   uint32_t Width = 0;
   uint32_t Height = 0;
 
-  // Integer downsampling factor (1 disables); samples one pixel per NxN block. width and height
+  // Integer downsampling factor (1 disables): one pixel per NxN block, see BoxDecimate. width and height
   // must be divisible by it and at least 3 times it.
   uint32_t Decimation = 2;
 
@@ -20,7 +20,7 @@ struct DetectorConfig {
 
   // Raises the block contrast floor above MinWhiteBlackDiff to this many times the frame's median
   // 4x4 block range (its sensor noise), so noise blocks are not labelled; 0 keeps the fixed floor.
-  // Needs 8-bit storage (the fused threshold). Blocks with a range under twice the noise are dropped,
+  // Needs 8-bit storage (the fused threshold). Blocks with a range under the raised floor are dropped,
   // so a tag whose edge contrast is that low is lost.
   // Setting override: adaptive_floor=<scale>
   float AdaptiveFloorScale = 2.0f;
@@ -40,7 +40,7 @@ struct DetectorConfig {
   // raised to the boundary-point count of a square tag of that size.
   uint32_t MinTagPixels = 0;
 
-  // Small-tag rescue (decimation above 1): labels blobs down to 8 boundary points, hands those that
+  // Small-tag rescue (decimation above 1): lowers MinClusterPixels to at most 8, hands the small blobs that
   // fit no quad to TagDecoder as boxes, and refits them from the full-resolution image.
   bool SmallTagRescue = false;
 
@@ -70,7 +70,7 @@ struct DetectorConfig {
   // Bounding-box aspect ratio cap (max(w,h)/min(w,h)) applied in select_blobs.comp; 0 disables.
   float AspectMax = 8.0f;
 
-  // Bounds on boundary-point count / bounding-box perimeter 2*(w+h); 0/0 disables.
+  // Bounds on boundary-point count / bounding-box perimeter 2*(w+h), w and h in half decimated pixels; 0/0 disables.
   float FillMin = 0.5f;
   float FillMax = 2.5f;
 

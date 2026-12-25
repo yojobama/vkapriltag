@@ -1,5 +1,5 @@
-// Shared definitions for the AprilTag Vulkan compute shaders. Core GLSL/SPIR-V
-// only: no vendor extensions, no shaderInt64 / shaderFloat64.
+// Shared definitions for the AprilTag Vulkan compute shaders. They need only core GLSL/SPIR-V: no vendor extensions,
+// no shaderInt64 / shaderFloat64.
 #ifndef APRILTAG_COMMON_GLSL
 #define APRILTAG_COMMON_GLSL
 
@@ -91,7 +91,8 @@ struct IPoint {
 };
 
 // Line-fit record in two words; the host rebuilds the moments from x2, y2, W (RawLineFitPoint in Types.h).
-// Bounds: x2, y2 <= 16383 (x2 = 2*ix + 1, decimated grid); W <= 361 (gradient length + 1); BlobIndex < 65536.
+// x2, y2 are the point's doubled decimated coordinates plus 1.
+// Bounds: x2, y2 <= 16383; W <= 361 (gradient length + 1); BlobIndex < 65536.
 struct RawLineFitPoint {
   uint xy2;     // x2 in bits [0:13], y2 in bits [14:27]
   uint WBlob;  // W in bits [0:9], BlobIndex in bits [10:31]

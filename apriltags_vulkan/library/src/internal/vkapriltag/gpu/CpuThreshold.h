@@ -59,8 +59,8 @@ class CpuThreshold {
   // pHistogram: 256 counts, overwritten.
   void CountRanges(uint32_t First, uint32_t Last, uint32_t *pHistogram) const;
 
-  // Returns the least range a block needs to be thresholded: MinWhiteBlackDiff, or with the adaptive floor the scaled
-  // median range if larger, at most 255.
+  // Returns the least range a block needs to be thresholded: MinWhiteBlackDiff, or with the adaptive floor the larger
+  // of it and the scaled median range, capped at 255.
   // Bands: the number of band histograms CountRanges() filled.
   uint32_t ContrastFloor(uint32_t Bands) const;
 

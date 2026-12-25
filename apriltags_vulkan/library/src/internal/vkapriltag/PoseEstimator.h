@@ -11,7 +11,7 @@
 
 namespace vkat {
 
-// Pinhole camera intrinsics in pixels; lens distortion is not modelled.
+// Estimates tag poses from detections with a pinhole camera (libapriltag's method); lens distortion is not modelled.
 class PoseEstimator {
  public:
   // Iteration cap (libapriltag uses 50).
@@ -25,7 +25,8 @@ class PoseEstimator {
   // Makes an estimator for one camera and tag size. Throws std::invalid_argument unless TagSize, fx and fy are finite
   // and positive and cx, cy finite.
   // Intrinsics: the camera, in pixels.
-  // TagSize: full width of the tag's black border, in the unit the poses are wanted in (libapriltag: metres).
+  // TagSize: width of the square whose corners are Detection::p (the black border), in the unit the poses are wanted in
+  // (libapriltag: metres).
   // CpuThreads: total parallelism of EstimateAll() (0 = hardware_concurrency).
   // ConvergenceTol: the early-exit threshold, see kDefaultConvergenceTol; 0 or less disables it.
   // pPool: used instead of a pool of its own (CpuThreads is then ignored); null makes one.
@@ -36,8 +37,8 @@ class PoseEstimator {
   PoseEstimator &operator=(const PoseEstimator &) = delete;
 
   // Returns the initial estimate from the homography (libapriltag's estimate_pose_for_tag_homography); not `Valid` if
-  // the homography is degenerate.
-  // H: the tag's homography, as Detection::H.
+  // the homography is degenerate. `Error` and `Iterations` are left 0.
+  // H: the tag's homography, row-major like Detection::H.
   TagPose EstimateSeed(const double H[3][3]) const;
 
   // Returns both candidate solutions, unranked (libapriltag's estimate_tag_pose_orthogonal_iteration).

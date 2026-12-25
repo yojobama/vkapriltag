@@ -427,7 +427,7 @@ void TestHull() {
   };
   std::vector<P> Hull(2 * Pts.size());
   Hull.resize(geo::MonotoneChain(Pts.data(), Pts.size(), Hull.data(), Cross));
-  const P Want[4] = {{0, 0}, {4, 0}, {4, 4}, {0, 4}};  // counter-clockwise from the lowest-x, lowest-y point
+  const P Want[4] = {{0, 0}, {4, 0}, {4, 4}, {0, 4}};  // counter-clockwise with y up, from the lowest-x, lowest-y point
   CHECK(Hull.size() == 4);
   for (size_t i = 0; i < Hull.size() && i < 4; ++i) CHECK(Hull[i] == Want[i]);
 
@@ -442,7 +442,7 @@ void TestHull() {
   std::vector<Pt> dh(2 * Sorted.size());
   dh.resize(geo::MonotoneChain(Sorted.data(), Sorted.size(), dh.data(), Dcross));
   CHECK(dh.size() == 4);
-  double Area2 = 0;  // twice the signed area: positive for counter-clockwise
+  double Area2 = 0;  // twice the signed area: positive for counter-clockwise with y up
   for (size_t i = 0; i < dh.size(); ++i) {
     const Pt &a = dh[i], &b = dh[(i + 1) % dh.size()];
     Area2 += a.x * b.y - a.y * b.x;
@@ -671,8 +671,7 @@ void TestHostileQuads() {
 
 // Checks the corner errors of both refinements on rendered edges.
 void TestEdges() {
-  // Bounds on the worst corner error (px) for each method, about 1.5x what the methods reach today;
-  // the starting quad is about 1 px off. The exact refinement drifts with blur, the profile one handles it by its level pass.
+  // Bounds on the worst corner error (px) for each method; the starting quad is about 1 px off.
   const struct {
     EdgeCase c;
     double ExactBound, ProfileBound;
@@ -884,7 +883,7 @@ void TestQuadFit() {
   for (auto Method : {av::DetectorConfig::QuadFitMethod::kDp, av::DetectorConfig::QuadFitMethod::kPeaks}) {
     const char *pMname = Method == av::DetectorConfig::QuadFitMethod::kDp ? "dp" : "peaks";
     av::QuadDecode Decode(FitConfig(Method));
-    // The error is the rasterisation of the ring (about 0.1 px at worst), so a few tenths bound it.
+    // The error is that of rasterising the ring, so bounds of a few tenths of a pixel are used.
     const struct {
       double Side, AngleDeg, Bound;
     } Cases[] = {{40, 0, 0.1}, {40, 17, 0.2}, {64, 33, 0.2}, {90, 37, 0.3}, {120, 8, 0.2}};
@@ -962,7 +961,8 @@ RefSet RefMoments(const std::vector<int32_t> &x, const std::vector<int32_t> &y, 
   return r;
 }
 
-// Returns the error of a reference set's line fit, as the integer code defines it: N * smaller eigenvalue / (8 W).
+// Returns the error of a reference set's line fit, as the integer code defines it: the point count times a quarter of
+// the smaller eigenvalue of the weighted covariance.
 // r: the moments of the set.
 double RefLineError(const RefSet &r) {
   const double a = r.Sxx / r.W, b = r.Sxy / r.W, c = r.Syy / r.W;
@@ -1173,8 +1173,8 @@ void TestHullF32() {
   if (Disagreements > 0) std::printf("  outlier test: %d of %d decisions differ\n", Disagreements, Decisions);
 }
 
-// Returns the distance of a point from a line, or from its first point when the two nearly coincide. A copy of the
-// earlier hull geometry, as a reference.
+// Returns the distance of a point from a line, or from the line's first point when its two points nearly coincide;
+// the reference.
 // ax, ay: one point of the line.
 // bx, by: another point of the line.
 // x, y: the point measured.
@@ -1319,7 +1319,7 @@ void TestHullGeomF32() {
       if (Ref != Cur) std::printf("  simplify differs: trial %d eps %g\n", Trial, Eps);
       if (Eps != 2.4) continue;
 
-      // The edge choice against the nested-loop form that evaluated every pair again.
+      // The edge choice against a plain nested loop over all sets of four edges.
       std::array<std::pair<double, double>, 16> v;
       size_t k = 0;
       for (size_t i = 0; i < m && k < 10; ++i) {

@@ -56,10 +56,10 @@ std::vector<DetectedQuad> MultiLevelDetector::Detect(const uint8_t *pGrey) {
   std::vector<DetectedQuad> Merged;
   std::vector<QuadShape> Shapes;
   m_LastGpuMs = 0.0;
-  for (Level &NewLevel : m_Levels) {
-    NewLevel.pDetector->Detect(pGrey);
-    m_LastGpuMs += NewLevel.pDetector->GetLastProfile().GpuMs;
-    for (const DetectedQuad &q : NewLevel.pQuadDecode->Decode(NewLevel.pDetector->LastLineFitPoints)) {
+  for (Level &OneLevel : m_Levels) {
+    OneLevel.pDetector->Detect(pGrey);
+    m_LastGpuMs += OneLevel.pDetector->GetLastProfile().GpuMs;
+    for (const DetectedQuad &q : OneLevel.pQuadDecode->Decode(OneLevel.pDetector->LastLineFitPoints)) {
       const QuadShape Shape = ShapeOf(q);
       const bool Seen = std::any_of(Shapes.begin(), Shapes.end(),
                                     [&](const QuadShape &s) { return SameTag(s, Shape); });

@@ -74,7 +74,7 @@ PipelinePlan ResolvePlan(const vk::DeviceCaps &Caps, const DetectorConfig &Confi
   // At decimation 1 with one byte per pixel the decimated image is the grey buffer itself.
   p.AliasDecimated = p.U8 && Config.Decimation == 1;
 
-  // Subgroup aggregation is used only for the extents reduction, and not on integrated GPUs.
+  // The subgroup variant of the extents reduction, not used on integrated GPUs.
   p.Subgroup = Caps.HasSubgroupBallot && Caps.HasSubgroupArithmetic && Caps.HasSubgroupShuffle && !Integrated;
 
   p.BoxDecimate = Env.Bool("box_decimate", Config.BoxDecimate) && Config.Decimation > 1;
@@ -152,7 +152,7 @@ void FinalisePlan(PipelinePlan &Plan, const vk::DeviceCaps &Caps, const Options 
   Plan.CpuDecimate = Plan.WantCpuDecimate && Outcome.DecimatedDirectWrite && !HasTransferLane;
   Plan.MinmaxDecimate = Plan.ThresholdBlock && !Plan.AliasDecimated && !Plan.BoxDecimate && !Plan.CpuDecimate;
 
-  // With both readbacks in place, the last three submissions record as one.
+  // With both readbacks in place, the whole frame records as one submission.
   Plan.FusedSubmits = Outcome.LinefitDirectRead && Outcome.ExtentsDirectRead;
   if (Env.Has("fuse_submits")) {
     Plan.FusedSubmits = Env.Bool("fuse_submits", true) && Plan.FusedSubmits;

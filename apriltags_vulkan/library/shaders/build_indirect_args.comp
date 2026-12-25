@@ -1,8 +1,9 @@
 #version 450
 layout(local_size_x_id = 0, local_size_x = 1) in;
 
-// Slot 0 of GpuDetector's blob_args_buf_ takes the raw blob count; slots 1 and 2 of indirect_args_buf_ take the
-// boundary point count. ClampTo bounds the count; scan_blob_counts.comp writes the sort's arguments.
+// Slot 0 of GpuDetector's m_BlobArgsBuffer takes the raw blob count (select_blobs.comp); of m_IndirectArgsBuffer,
+// slots 1 and 2 take the boundary point count (grouping, extents, scatter). ClampTo bounds the count. The last group
+// may run past it, so consumers check bounds. The sort's arguments are not written here.
 layout(std430, binding = 0) readonly buffer CountBlock { uint Count; };
 layout(std430, binding = 1) writeonly buffer IndirectArgsBlock { uint Args[]; };
 

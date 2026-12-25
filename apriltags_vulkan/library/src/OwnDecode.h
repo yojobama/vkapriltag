@@ -20,7 +20,8 @@ struct Homography {
 };
 
 // Computes the homography of a quad. Returns false, leaving pOut unchanged, if the quad is degenerate.
-// p: the corners in pixels, at tag coordinates (-1, -1), (1, -1), (1, 1) and (-1, 1) in turn.
+// p: the corners in pixels, at tag coordinates (-1, -1), (1, -1), (1, 1) and (-1, 1) in turn: clockwise on
+// screen for a tag that is not mirrored.
 // pOut: receives the homography.
 bool ComputeHomography(const float p[4][2], Homography *pOut);
 

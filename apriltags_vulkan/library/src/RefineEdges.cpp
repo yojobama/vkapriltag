@@ -262,8 +262,8 @@ void FitSide(double *pBxs, double *pBys, double *ws, int Used, double Range, dou
 
 // Takes profiles within Range either side of each side, refits the sides and intersects them into new corners. With
 // Cell > 0, an edge whose ramp is wider than 0.6 of a cell is placed where the image crosses halfway between the white
-// and black a half cell either side of it, which stays exact for any symmetric blur under about two cells (the
-// gradient's centre of mass does not). Returns false, leaving the quad as it was, if Range needs too many taps.
+// and black a half cell either side of it, which suits a wide symmetric blur.
+// Returns false, leaving the quad as it was, if Range needs too many taps.
 // Range: search radius in pixels.
 // Cell: cell size in pixels, 0 if unknown.
 // pImage: the image.

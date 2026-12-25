@@ -227,7 +227,8 @@ void TestTrackingPolish() {
 
 constexpr int kSkipped = 77;
 
-// Checks that an imported YUYV frame gives the tag of the grey frame. Returns 0, or kSkipped without a usable dma-heap.
+// Checks that an imported YUYV frame gives the tag of the grey frame. Returns 0, or kSkipped other than on Linux or
+// without a usable dma-heap.
 int TestYuyvImport() {
 #ifdef __linux__
   const auto InputFrames = Frames("one-tag");
@@ -601,7 +602,6 @@ void TestErrors() {
   CHECK(Throws(av::ErrorCode::kInvalidArgument, [&] { av::DetectorOptions o = Base; o.MinWhiteBlackDiff = 256; av::Detector d(o); }));
   // A cluster minimum below 2 is raised, not rejected.
   CHECK(!Throws(av::ErrorCode::kInvalidArgument, [&] { av::DetectorOptions o = Base; o.MinClusterPixels = 0; av::Detector d(o); }));
-  // The frame size must divide by the decimation.
   CHECK(Throws(av::ErrorCode::kInvalidArgument, [&] {
     av::Detector d(Base);
     d.Detect(InputFrames[0].Grey.data(), Base.Width - 1);
@@ -615,6 +615,7 @@ void TestErrors() {
     o.DeviceIndex = 1000;
     av::Device::Create(o);
   }));
+  // The frame size must divide by the decimation.
   CHECK(Throws(av::ErrorCode::kInvalidArgument, [&] { av::DetectorOptions o = Base; o.Width = 642; o.Decimation = 4; av::Detector d(o); }));
 }
 
@@ -742,10 +743,10 @@ void TestFilterLevels() {
 
 }  // namespace
 
-// Runs one test group or all of them. Returns 0 on success, 1 on a failure, 2 on bad arguments and kSkipped when the
-// yuyv group cannot run.
+// Runs one test group or all of them. Returns 0 on success, 1 on a failure, 2 without a corpus directory and kSkipped
+// when the yuyv group cannot run.
 // Argc: number of command-line arguments.
-// pArgv: the program name, the corpus directory, optionally a group and --gpu-options.
+// pArgv: the program name, the corpus directory, optionally a group and after it --gpu-options.
 int main(int Argc, char **pArgv) {
   if (Argc < 2) {
     std::printf("usage: facade_test CORPUS_DIR [group] [--gpu-options]\n");

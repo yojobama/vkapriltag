@@ -75,6 +75,11 @@ endforeach()
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/plan)
 add_test(NAME unit_plan COMMAND unit_tests plan ${CMAKE_CURRENT_SOURCE_DIR}/plan)
 
+# Function comments, names and spelling of the C++ and shader sources.
+if(Python3_FOUND)
+  add_test(NAME style_lint COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/style_lint.py)
+endif()
+
 if(TARGET vk_eval AND Python3_FOUND)
   add_test(NAME golden_detections
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/golden_test.py

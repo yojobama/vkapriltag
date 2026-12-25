@@ -66,7 +66,8 @@ Centred SegmentMomentsScalar(const Points &p, size_t a0, size_t a1, size_t b0, s
 // w: receives the weights.
 void Unpack(const RawLineFitPoint *pPts, size_t n, int32_t *x, int32_t *y, int32_t *w);
 
-// As SegmentMoments about a given origin, which need not be a point of the range; zero weights drop points.
+// As SegmentMoments about a given origin, which need not be a point of the range; points of zero weight add nothing
+// but still count in N.
 // p: the blob's points.
 // a0: start of the first range.
 // a1: end of the first range.
@@ -250,10 +251,10 @@ bool FitArcs(const Points &p, size_t n, const uint32_t Idx[4], float MaxMse, Sid
 // Config: MaxLineFitMse and CosCriticalRad.
 // p: the blob's points.
 // n: their number.
-// HullWork: buffers.
+// PeakWork: buffers.
 // Indices: receives the four corner indices.
 // pOut: receives the sides; their origin is set even on false.
-bool FitPeaks(const DetectorConfig &Config, const Points &p, size_t n, Scratch &HullWork, uint32_t Indices[4],
+bool FitPeaks(const DetectorConfig &Config, const Points &p, size_t n, Scratch &PeakWork, uint32_t Indices[4],
               Sides *pOut);
 
 }  // namespace vkat::quadf32

@@ -325,7 +325,7 @@ int RunCamera(const std::string &Dev, uint32_t WantW, uint32_t WantH, int Frames
       SyncDmaBuf(cb.Dmabuf, DMA_BUF_SYNC_END | DMA_BUF_SYNC_RW);
     }
 
-    auto t0 = Clock::now();  // current path: CPU luma extraction + copy upload
+    auto t0 = Clock::now();  // copy path: CPU luma extraction + copy upload
     for (size_t p = 0; p < Grey.size(); ++p) Grey[p] = cb.pStart[2 * p];
     Detector.Detect(Grey.data());
     const double c = MsSince(t0);

@@ -46,8 +46,8 @@ class FramePipeline {
 
   // Starts the GPU pass for a frame and meanwhile decodes the frame pushed GetDepth() calls earlier. Returns that
   // frame's detections (null until GetDepth() frames have been pushed), owned by the TagDecoder and valid until the
-  // next Push() or Flush(). Rethrows any exception from the GPU pass; throws std::invalid_argument if the size differs
-  // from the detector's.
+  // next Push() or Flush(). Rethrows an exception from the earlier frame's GPU pass, in which case this frame is not
+  // started; throws std::invalid_argument if the size differs from the detector's.
   // pGreyFrame: the greyscale frame; keep it valid until GetDepth() further Push() or Flush() calls have returned.
   // Width: in pixels.
   // Height: in pixels.
@@ -116,7 +116,7 @@ class FramePipeline {
   size_t m_Next = 0;
 
   bool m_HaveDone = false;
-  // The frame whose results are staged in m_DoneExtents/m_DonePoints.
+  // The CPU tail's image of the frame whose results are staged in m_DoneExtents/m_DonePoints.
   const uint8_t *m_pDoneFrame = nullptr;
   uint32_t m_DoneWidth = 0, m_DoneHeight = 0;
   bool m_DoneReversedBorder = false;

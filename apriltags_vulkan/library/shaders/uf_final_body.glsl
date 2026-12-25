@@ -12,8 +12,8 @@ layout(push_constant) uniform PushConstants {
   uint MinBlobPixels;
 } Pc;
 
-// Saturating pixel count per blob, after the union find: adds each unambiguous pixel to BlobSize[] of its root
-// until MinBlobPixels, so the count is only reliable as a test against that.
+// Saturating pixel count per blob, after the union find and with BlobSize[] zeroed: adds each unambiguous pixel
+// to BlobSize[] of its root until MinBlobPixels, so the count is only reliable as a test against that.
 void main() {
   uint i = gl_GlobalInvocationID.x;
   uint Total = Pc.Width * Pc.Height;

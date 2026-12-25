@@ -50,7 +50,7 @@ class TagDecoder {
   // Config: families and settings; it is copied.
   // Decimation: must match DetectorConfig::Decimation (it sets the edge refinement's search radius).
   // CpuThreads: total parallelism (0 = hardware_concurrency).
-  // ProbeMargin: the margin gate in grey levels (0 = off).
+  // ProbeMargin: the margin gate in grey levels (0 = off), see SetProbeMargin().
   // PoolOptions: options of the decoder's own worker pool.
   // BackgroundThread: the decoder is used from a background thread, so its pool does not pin threads.
   // SmallTagRescue: DetectorConfig::SmallTagRescue.
@@ -90,10 +90,11 @@ class TagDecoder {
     uint32_t Decoded = 0;  // candidates that produced a detection (before reconcile_detections)
     double WallMs = 0.0;   // Decode() start to return, including the merge and reconcile
     double ProbeMs = 0.0;  // unrefined sampling before refinement
-    // Refinement time, split by whether the quad went on to decode.
+    // Refinement time, split by whether the quad went on to decode. With polish on, it also holds the time of the
+    // decode steps and the polish.
     double RefineMsDecoded = 0.0;
     double RefineMsRejected = 0.0;
-    double DecodeMs = 0.0;    // final quad_decode_index
+    double DecodeMs = 0.0;    // decode and the recoveries after it
     double BusyMsMax = 0.0;   // busiest thread; with BusyMsMean, the load imbalance
     double BusyMsMean = 0.0;  // over the threads that did any work
 
@@ -122,8 +123,8 @@ class TagDecoder {
   // Returns whether decoded tags are polished.
   bool IsPolish() const { return m_Polish; }
 
-  // Sets the margin gate: quads whose unrefined decision margin is below it, or whose border polarity is wrong, skip
-  // refinement.
+  // Sets the margin gate: a quad whose unrefined decision margin is below it, or whose border polarity is wrong, is
+  // dropped before refinement. It applies only with one family and edge refinement on.
   // GreyLevels: the margin in grey levels; 0 turns the gate off.
   void SetProbeMargin(float GreyLevels) { m_ProbeMargin = GreyLevels; }
 

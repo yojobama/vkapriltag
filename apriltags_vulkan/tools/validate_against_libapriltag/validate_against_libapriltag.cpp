@@ -138,7 +138,7 @@ int main(int Argc, char **pArgv) {
     Metrics.Height = Height;
     Metrics.Iterations = Iterations;
 
-    // Warm-up plus timed repeats of the whole pipeline; every iteration processes the same pixels.
+    // Timed repeats of the whole pipeline; every iteration processes the same pixels.
     std::vector<double> GpuTotals, QuadDecodeTotals, TagDecodeTotals, PipelineTotals;
     GpuTotals.reserve(static_cast<size_t>(Iterations));
     QuadDecodeTotals.reserve(static_cast<size_t>(Iterations));

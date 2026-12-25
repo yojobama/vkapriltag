@@ -1,5 +1,5 @@
 // Runs a list of frames as a video sequence through TrackingDetector in several modes (full detector
-// on every frame, keyframe tracking, asynchronous tracking, each with or without the wide capture),
+// on every frame, keyframe tracking, asynchronous tracking with or without dropping lost tracks),
 // interleaved over rounds, and reports per-frame times, the path each frame took and the detections.
 #include <algorithm>
 #include <chrono>

@@ -81,7 +81,8 @@ uint64_t EventCount();
 // Returns the number of events discarded because a thread's buffer reached its cap (kMaxEventsPerThread).
 uint64_t DroppedEvents();
 
-// Returns a table with one row per span name, sorted by total time: count, total, mean, p50, p99 and max.
+// Returns a table with one row per span name (and per virtual track), sorted by total time: count, total, mean, p50,
+// p99 and max.
 std::string Summary();
 
 // Writes the events as Chrome Trace Event JSON ("traceEvents" with complete events). Returns false if the file cannot

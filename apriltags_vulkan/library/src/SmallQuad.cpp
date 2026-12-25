@@ -69,7 +69,8 @@ struct Roi {
   int x0, y0, w, h;
 };
 
-// kFit: a quad was written; kEdge: every dark component touched the region's edge; kNone: no tag-like blob.
+// kFit: a quad was written; kEdge: the region's edge is too dark, or every large enough dark component touches it;
+// kNone: no tag-like blob.
 enum class Fit { kFit, kEdge, kNone };
 
 // Fits a quad to the largest 8-connected dark component that stays clear of the region's edge. Out is written only when
@@ -86,7 +87,7 @@ Fit FitAtThreshold(const uint8_t *pGrey, int Stride, const Roi &Region, int Thr,
   // Dark pixels (<= Thr) in 8-connected components; keep the largest that stays clear of the edge.
   const int pw = rw + 2;
   static thread_local std::vector<uint8_t> g_Blocked;
-  static thread_local std::vector<int> g_Stack, s_Cur, s_BestPixels;
+  static thread_local std::vector<int> g_Stack, g_Cur, g_BestPixels;
   g_Blocked.assign(static_cast<size_t>(pw) * (rh + 2), 1);
   for (int y = 0; y < rh; ++y) {
     const uint8_t *pRow = pGrey + static_cast<size_t>(ry0 + y) * Stride + rx0;
@@ -101,13 +102,13 @@ Fit FitAtThreshold(const uint8_t *pGrey, int Stride, const Roi &Region, int Thr,
   }
   const int Step[8] = {-1, 1, -pw, pw, -pw - 1, -pw + 1, pw - 1, pw + 1};
   auto Flood = [&](int Start, bool Keep) {
-    s_Cur.clear();
+    g_Cur.clear();
     g_Stack.assign(1, Start);
     g_Blocked[Start] = 1;
     while (!g_Stack.empty()) {
       const int p = g_Stack.back();
       g_Stack.pop_back();
-      if (Keep) s_Cur.push_back(p);
+      if (Keep) g_Cur.push_back(p);
       for (int k = 0; k < 8; ++k) {
         const int q = p + Step[k];
         if (g_Blocked[q]) continue;
@@ -117,7 +118,7 @@ Fit FitAtThreshold(const uint8_t *pGrey, int Stride, const Roi &Region, int Thr,
     }
   };
   bool AnyTouch = false;
-  s_BestPixels.clear();
+  g_BestPixels.clear();
   auto EdgePixel = [&](int Idx) {
     if (g_Blocked[Idx]) return;
     AnyTouch = true;
@@ -136,14 +137,14 @@ Fit FitAtThreshold(const uint8_t *pGrey, int Stride, const Roi &Region, int Thr,
       const int Idx = y * pw + x;
       if (g_Blocked[Idx]) continue;
       Flood(Idx, true);
-      if (s_Cur.size() > s_BestPixels.size()) s_BestPixels.swap(s_Cur);
+      if (g_Cur.size() > g_BestPixels.size()) g_BestPixels.swap(g_Cur);
     }
   }
-  if (s_BestPixels.size() < 12) return AnyTouch ? Fit::kEdge : Fit::kNone;
+  if (g_BestPixels.size() < 12) return AnyTouch ? Fit::kEdge : Fit::kNone;
 
   std::vector<Pt> Pts;
-  Pts.reserve(s_BestPixels.size() * 4);
-  for (int p : s_BestPixels) {
+  Pts.reserve(g_BestPixels.size() * 4);
+  for (int p : g_BestPixels) {
     const double px = rx0 + p % pw - 1, py = ry0 + p / pw - 1;
     Pts.push_back({px - 0.5, py - 0.5});
     Pts.push_back({px + 0.5, py - 0.5});
@@ -182,7 +183,7 @@ Fit FitAtThreshold(const uint8_t *pGrey, int Stride, const Roi &Region, int Thr,
   if (BestArea > 1e29) return Fit::kNone;
   const double lo = std::min(BestW, BestH), hi = std::max(BestW, BestH);
   if (lo < 5.0 || hi > 1.4 * lo) return Fit::kNone;
-  const double Fill = static_cast<double>(s_BestPixels.size()) / BestArea;
+  const double Fill = static_cast<double>(g_BestPixels.size()) / BestArea;
   if (Fill < 0.4 || Fill > 0.92) return Fit::kNone;
   for (int k = 0; k < 4; ++k) {
     Out[k][0] = BestC[k][0];

@@ -95,7 +95,7 @@ bool GpuPolisher::Fill(const Image *pImage, Detection *pDetection, uint32_t *pSl
   PolishTask::Gpu &g = Task.GpuTask;
   g.Stride = static_cast<uint32_t>(g.Columns + 3) & ~3u;
   const uint32_t Bytes = g.Stride * static_cast<uint32_t>(g.Rows);
-  // Per kind of point; most tags use about a ninth of their box in all. Multiples of 16 keep a tag's rows together.
+  // Per kind of point. Multiples of 16 keep a tag's rows together.
   g.Capacity = static_cast<uint32_t>(g.Columns) * static_cast<uint32_t>(g.Rows) / static_cast<uint32_t>(g.Thin) / 10 / 16 * 16 + 128;
   *pSlot = m_NextSlot.fetch_add(1);
   if (*pSlot >= kMaxTags) return false;

@@ -30,7 +30,8 @@ layout(push_constant) uniform PushConstants {
 shared uint g_SubgroupLast[64];
 
 // Points each pixel at its run's start within the workgroup's row segment, by a max-scan, or at the pixel left of
-// it. With kPieceLengths, writes each piece's length to BlobSize[] at its first pixel, capped at MinBlobPixels.
+// it. With kPieceLengths, writes each piece's length (a run cut at segment ends) to BlobSize[] at its first pixel,
+// capped at MinBlobPixels.
 void main() {
   uint SegFirst = gl_WorkGroupID.x * gl_WorkGroupSize.x * 4u;
   uint y = gl_GlobalInvocationID.y;

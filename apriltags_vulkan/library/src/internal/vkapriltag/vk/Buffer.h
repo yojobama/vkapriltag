@@ -15,7 +15,7 @@ enum class MemoryKind {
   // Fastest for shader access. Not host visible on discrete GPUs.
   kDeviceLocal,
 
-  // Host staging for writes: HOST_VISIBLE | HOST_COHERENT, plus HOST_CACHED when available.
+  // Host staging for writes: HOST_VISIBLE | HOST_COHERENT.
   kHostVisible,
 
   // Host staging for reads: HOST_VISIBLE and preferably HOST_CACHED; not necessarily coherent
@@ -48,7 +48,7 @@ class Buffer {
          const std::vector<uint32_t> &ConcurrentFamilies = {});
 
   // Returns a buffer backed by caller memory (VK_EXT_external_memory_host). Throws UnsupportedError if the memory
-  // cannot be imported.
+  // cannot be imported, DeviceError if a Vulkan call fails.
   // Ctx: the context whose device owns the buffer.
   // pMemory: a multiple of GetCaps().MinHostPointerAlignment; must outlive the buffer.
   // Size: size in bytes, a multiple of the same alignment.
@@ -57,7 +57,7 @@ class Buffer {
                                   VkBufferUsageFlags Usage);
 
   // Returns a buffer backed by a dma-buf. Throws UnsupportedError on Windows or when the dma-buf cannot be imported,
-  // std::invalid_argument when the descriptor cannot be duplicated.
+  // std::invalid_argument when the descriptor cannot be duplicated, DeviceError if a Vulkan call fails.
   // Ctx: the context whose device owns the buffer.
   // fd: the dma-buf descriptor; it is duplicated, so the caller keeps its own.
   // Size: size in bytes.

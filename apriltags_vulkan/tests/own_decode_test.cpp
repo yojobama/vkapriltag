@@ -32,7 +32,7 @@ uint64_t Bits(double v) {
   return b;
 }
 
-// The same for a float.
+// Returns the bit pattern of a float.
 // v: the value.
 uint32_t Bits(float v) {
   uint32_t b;

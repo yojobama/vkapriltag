@@ -445,13 +445,13 @@ int Run(int Argc, char **pArgv) {
         std::cout << std::endl;
       }
       const double GpuSpanTotal = PrintGpuStageBreakdown(Profile);
-      // Host-side cost of driving the GPU (see DetectProfile's cpu_*_ms).
+      // Host-side cost of driving the GPU (see DetectProfile's Cpu*Ms).
       std::cout << "  Host-side submission cost (last iteration): begin="
           << Profile.CpuBeginMs << " ms, submit+wait=" << Profile.CpuSubmitWaitMs
           << " ms, counter_reads=" << Profile.CpuCounterReadMs << " ms, over "
           << Profile.Submits << " submit(s)" << std::endl;
       if (Profile.HasGpuStageBreakdown) {
-        // Not divided by the submit count: GPU-side time no span covers, dominated by inter-dispatch barriers.
+        // GPU-side time that no span covers.
         std::cout << "    unspanned GPU time (submit+wait minus spans) = "
             << (Profile.CpuSubmitWaitMs - GpuSpanTotal) << " ms" << std::endl;
       }

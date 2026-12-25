@@ -49,8 +49,7 @@ double Norm3(const double v[3]) {
   return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 }
 
-// Returns the angle in degrees between two rotations; stable near identity. Copied from validate_pose.cpp and
-// validate_pose_e2e.cpp.
+// Returns the angle in degrees between two rotations; stable near identity.
 // A: one rotation matrix.
 // B: the other rotation matrix.
 double RotationAngleDeg(const double A[3][3], const double B[3][3]) {
@@ -343,8 +342,7 @@ int Run(int Argc, char **pArgv) {
     }
   }
   if (!DumpDir.empty()) std::filesystem::create_directories(DumpDir);
-  // Per-case results: case,decimation,id,TargetPx,tilt,spin,offset,PxSize,lib_decoded,vk_decoded,
-  // lib_rot_err,vk_rot_err,MutualRot (errors in degrees, -1 when unavailable).
+  // Per-case results, one CSV row per case; rotation errors and the mutual delta in degrees, -1 when unavailable.
   std::FILE *pCsv = CsvPath.empty() ? nullptr : std::fopen(CsvPath.c_str(), "w");
   if (pCsv != nullptr) {
     std::fprintf(pCsv, "case,decimation,id,target_px,tilt_deg,spin_deg,off_frac,px_size,lib_decoded,vk_decoded,lib_rot_err,vk_rot_err,mutual_rot\n");
@@ -593,8 +591,7 @@ int Run(int Argc, char **pArgv) {
               TotalCases, TotalBothOk);
 
   // ---------------- VERDICT ----------------
-  // Named PASS/FAIL checks; non-zero exit on any failure. Thresholds gate on the mean, not the worst case,
-  // since the worst mutual delta is dominated by pose-ambiguity branch flips.
+  // Named PASS/FAIL checks on the case count and on means; non-zero exit on any failure.
   bool AllOk = true;
   if (AllLibRot.empty()) {
     std::printf("VERDICT: FAIL (no cases both sides decoded and produced a valid pose)\n");

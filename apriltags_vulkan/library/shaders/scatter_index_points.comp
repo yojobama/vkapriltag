@@ -46,7 +46,7 @@ void ScatterPoint(uint i) {
   float cy = (float(e.MinY) + float(e.MaxY)) * 0.5 + -0.028581;
 
   // Pseudo-angle in [0, 4) instead of atan2: monotonic in the true angle,
-  // counterclockwise from +x, with no transcendental.
+  // from +x towards +y (clockwise on screen), with no transcendental.
   float dx = float(p.x) - cx;
   float dy = float(p.y) - cy;
   float d = abs(dx) + abs(dy);

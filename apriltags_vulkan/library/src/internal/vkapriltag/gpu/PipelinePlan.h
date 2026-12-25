@@ -38,7 +38,7 @@ struct PipelinePlan {
   uint32_t FloorScaleTenths = 0;
 
   // Labelling.
-  bool UfVerify = false;  // a second uf_merge checks that the labelling converged; one merge pass joins every component
+  bool UfVerify = false;  // a further uf_merge checks convergence; else one merge pass is relied on
   // Each labelling chunk's last uf_compress is predicated on the convergence flag with VK_EXT_conditional_rendering;
   // otherwise the guard in uf_compress.comp applies.
   bool PredicatedCompress = false;
@@ -65,7 +65,7 @@ struct PipelinePlan {
   bool CpuThreshold = false;  // the host also thresholds, into the bit masks and the cell list
   bool LinefitDirectRead = false;  // the line-fit buffer is host-visible and cached, so it is read in place
   bool ExtentsDirectRead = false;
-  bool FusedSubmits = false;  // the last three submissions are recorded as one; needs both direct reads
+  bool FusedSubmits = false;  // the whole frame is recorded as one submission; needs both direct reads
   bool Prerecord = false;
   uint32_t LeanTail = 0;
 

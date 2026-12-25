@@ -7,7 +7,7 @@
 
 namespace vkat::vk {
 
-// Timestamp query pool for per-dispatch GPU profiling; a pool with count == 0 is inert. Reset()
+// Timestamp query pool for per-dispatch GPU profiling; a pool of 0 queries is inert. Reset()
 // once per frame, WriteTimestamp() at each point of interest, ReadResults() after the last
 // submission completes.
 class QueryPool {

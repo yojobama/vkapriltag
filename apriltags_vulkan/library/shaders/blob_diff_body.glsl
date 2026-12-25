@@ -1,5 +1,5 @@
 // Shared body for blob_diff.comp / blob_diff_u8.comp; the wrapper declares Thresholded and THRESHOLDED_AT(i).
-// QBPoint.x/.y hold the un-decimated coordinate (base*2 + offset), not the decimated pixel index.
+// QBPoint.x/.y hold doubled decimated coordinates (2 * pixel + offset), not the decimated pixel index.
 layout(local_size_x_id = 0, local_size_x = 16, local_size_y_id = 1, local_size_y = 16) in;
 // Non-zero when Parent[] points every pixel at a run start that points at its root
 // (uf_count_runs.comp) rather than at the root itself.
@@ -61,7 +61,8 @@ void Put(uint Pos, uint RepA, uint RepB, uint px, uint py, int gx, int gy) {
 }
 
 // Emits up to 4 boundary points (E, SE, S, SW) per interior pixel of opposite colour to its neighbour.
-// Reads Thresholded, Parent[] and BlobSize[]; appends to Compacted[] and Keys[] with one counter step per pixel.
+// Reads Thresholded, then Parent[] and BlobSize[] only next to the other colour; appends to Compacted[] and Keys[]
+// with one counter step per pixel.
 void main() {
   if (Pc.HonourChangedFlag != 0u && ChangedFlag != 0u) return;
   uint x = gl_GlobalInvocationID.x + 1u;

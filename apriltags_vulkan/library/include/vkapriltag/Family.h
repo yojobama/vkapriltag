@@ -16,7 +16,7 @@ struct Family {
   int TotalWidth;
   bool ReversedBorder;
   uint32_t NumBits;
-  const uint32_t *pBitX;  // NumBits entries: the cell of code bit k, from the corner of the border square
+  const uint32_t *pBitX;  // NumBits entries: cell of the k-th bit from the top of a code, from the border's top left
   const uint32_t *pBitY;
   uint32_t h;  // minimum Hamming distance between any two codes
   int MaxHamming = 2;  // wrong bits the decode corrects, 0 to 3

@@ -1,5 +1,8 @@
 // Shared body for uf_count_runs.comp / uf_count_runs_u8.comp; the wrapper declares Thresholded and
 // THRESHOLDED_AT(i), and THRESHOLDED_WORD(w) when the codes can be read 4 to a word.
+// Runs after uf_init_scan.comp and uf_merge.comp. A root's BlobSize[] already holds its own piece's share, so it
+// reaches MinBlobPixels exactly when the blob has that many pixels. Every pointer the merge can leave in Parent[]
+// leads to a piece's first or a segment's last pixel.
 layout(local_size_x_id = 0, local_size_x = 256) in;
 
 layout(std430, binding = 0) buffer ParentBlock { uint Parent[]; };

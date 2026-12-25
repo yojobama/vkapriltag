@@ -30,7 +30,8 @@ class CompletionFlag {
   // Cmd: command buffer being recorded.
   void RecordSet(VkCommandBuffer Cmd) const;
 
-  // Polls the flag without sleeping. Returns true when it was set, false once the limit has passed.
+  // Polls the flag without sleeping. Returns true when it was set, false once the limit has passed. Throws DeviceError
+  // if the event cannot be read.
   // Limit: how long to poll.
   bool Wait(std::chrono::microseconds Limit) const;
 

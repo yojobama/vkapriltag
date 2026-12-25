@@ -11,7 +11,8 @@ layout(push_constant) uniform PushConstants {
 } Pc;
 
 // Full path compression: points every pixel of Parent[] at its root, storing only where the chain is not flat.
-// With HonourChangedFlag set it returns if ChangedFlag is 0, that is when uf_merge.comp joined nothing.
+// With HonourChangedFlag set it returns if ChangedFlag is 0 (uf_merge.comp joined nothing); set it only if Parent[]
+// was flat before that merge, which it is not straight after uf_init.comp.
 void main() {
   if (Pc.HonourChangedFlag != 0u && ChangedFlag == 0u) return;
 

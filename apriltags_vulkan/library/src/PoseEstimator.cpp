@@ -93,7 +93,7 @@ void Mat3TransposedMulVec(const Mat3 a, const Vec3 x, Vec3 Out) {
 // a: the matrix.
 double Mat3Det(const Mat3 a) { return geom::Det3(&a[0][0]); }
 
-// Inverts a matrix by its adjugate. Returns false when it is singular to working precision.
+// Inverts a matrix by its adjugate. Returns false when the determinant is zero or a result is not finite.
 // a: the matrix.
 // Out: receives the inverse; unspecified on failure.
 bool Mat3Inverse(const Mat3 a, Mat3 Out) {

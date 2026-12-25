@@ -1,13 +1,13 @@
-// Shared body for sort_points_local.comp / sort_points_local_u8.comp; the wrapper declares Decimated[]
+// Shared body for sort_points_local*.comp and sort_points_large*.comp; the wrapper declares Decimated[]
 // and DECIMATED_AT(i).
 layout(local_size_x_id = 0, local_size_x = 256) in;
 // Shared-memory slots per workgroup (one word per point), independent of the workgroup size; see
-// local_sort_split_ in GpuDetector.cpp.
+// LocalSortSplit in PipelinePlan.cpp.
 layout(constant_id = 3) const uint kLocalCap = 1024;
 // A power of two: runs of kChunk points are ranked, then merged pairwise by binary search.
 layout(constant_id = 4) const uint kChunk = 16;
 layout(constant_id = 5) const uint kMode = 0;
-// Largest blob that is sorted; larger ones are written unsorted (kLargeSortCap, GpuDetector.cpp).
+// Largest blob that is sorted; larger ones are written unsorted (kLargeSortCap, StageTable.h).
 layout(constant_id = 6) const uint kLargeCap = 1024;
 // Blobs of at most this many points are sorted by ranking every key against all of them, read 4 at a
 // time; 0 disables.
@@ -219,8 +219,7 @@ void Sync() {
   barrier();
 }
 
-// The counting sort's sums per thread and per 16 threads, for at most 1024 threads. Faster than reusing
-// g_Packed and g_Merge.
+// The counting sort's sums per thread and per 16 threads, for at most 1024 threads.
 shared uint g_Sums[kCountMin != 0xFFFFFFFFu ? 1024u : 1u];
 shared uint g_Totals[kCountMin != 0xFFFFFFFFu ? 64u : 1u];
 // Sorts a whole blob by counting its points per bin of the angle, placing their keys bin by bin and ranking each

@@ -167,7 +167,7 @@ Stat3 Summarise(std::vector<double> v) {
 // Runs both pipelines on each image and compares the poses by tag id. Returns 0, or 1 on a usage or setup
 // error; may throw.
 // Argc: the number of command line arguments.
-// pArgv: the options given in the usage message.
+// pArgv: the options of the usage message and --verbose.
 int Run(int Argc, char **pArgv) {
   std::string LoadPath;
   std::string FamilyName = "tag36h11";

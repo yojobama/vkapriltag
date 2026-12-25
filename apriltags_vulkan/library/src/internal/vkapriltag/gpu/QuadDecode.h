@@ -31,7 +31,7 @@ std::shared_ptr<WorkerPool> MakeWorkerPool(const DetectorConfig &Config);
 
 // CPU tail of the detector pipeline: cumulative sums, peak finding and the
 // per-blob quad fit over the GPU's raw line-fit points. Blobs are fitted in
-// parallel on a worker pool; results are returned in blob order.
+// parallel on a worker pool; results are returned in blob order, any small-tag rescue boxes after them.
 class QuadDecode {
  public:
   // Builds the decoder; the quadfit setting overrides Config.FitMethod.
@@ -40,7 +40,8 @@ class QuadDecode {
   // its own.
   explicit QuadDecode(const DetectorConfig &Config, std::shared_ptr<WorkerPool> pPool = nullptr);
 
-  // Fits quads to the line-fit points and returns their corners in full-resolution pixel coordinates, in blob order.
+  // Fits quads to the line-fit points and returns their corners in full-resolution pixel coordinates, in blob order
+  // with any small-tag rescue boxes last.
   // LineFitPoints: the GPU's points, grouped by blob with ascending blob index.
   std::vector<DetectedQuad> Decode(std::span<const RawLineFitPoint> LineFitPoints) const;
 

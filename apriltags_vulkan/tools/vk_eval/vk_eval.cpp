@@ -258,7 +258,7 @@ int main(int Argc, char **pArgv) {
         }
         if (Iterations > 1) eval::PrintTimings(Paths[n], t, Candidates, pDetections->size());
         AllTotal.push_back(eval::Median(t.Total));
-        // Owned by the TagDecoder.
+        // The TagDecoder owns the detections.
         if (Out.is_open()) eval::WriteDets(Out, int(n), ToDets(*pDetections));
       }
       pTagDecoder.reset();

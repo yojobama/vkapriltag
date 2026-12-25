@@ -36,8 +36,8 @@ class GpuRefiner {
   // pGrey: the full-resolution frame, packed, one byte per pixel.
   void Upload(const uint8_t *pGrey);
 
-  // Submits candidates from the end of the list, in batches. Returns false if this frame is refined on the CPU alone:
-  // it has few candidates, is not the frame last uploaded, or does not suit the shaders.
+  // Submits the last three quarters of the candidates, in batches. Returns false if this frame is refined on the CPU
+  // alone: the last frame had few candidates, it is not the frame last uploaded, or it does not suit the shaders.
   // Quads: the frame's candidates.
   // FrameImage: the frame; its pixels must be the pointer given to Upload(), packed.
   // Decimation: the detector's downsampling factor, at most 3.

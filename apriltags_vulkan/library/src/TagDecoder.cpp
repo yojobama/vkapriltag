@@ -90,8 +90,8 @@ void BuildThirdBitIndex(const Family *f, ThirdBitIndex *pIndex) {
   }
 }
 
-// Finds the one code of the family that Rcode matches, over the four rotations, with exactly three wrong bits that
-// touch (a finger, a cable or glare, not chance). Returns false if there is none, two tie or a code is closer.
+// Finds the one code of the family that Rcode matches, over the four rotations, with exactly three wrong bits in
+// touching cells. Returns false if there is none, there are two or more, or a code is closer.
 // Index: the family's index.
 // Rcode: the code word read.
 // pId: receives the tag id.
@@ -285,7 +285,7 @@ int DecodeQuad(const DecodeEnv &Env, OwnedQuad &CandidateQuad, DetectionList *pF
 }
 
 // A quad sampled as the decoder would, before it is refined: the code word read, the decision margin
-// and the homography built for it (null if the quad is degenerate).
+// and the homography built for it (HasH is false if the quad is degenerate).
 struct UnrefinedSample {
   // Samples a quad as the decoder would.
   // Env: the frame's inputs and switches.
@@ -367,8 +367,9 @@ bool MarginGateRejects(const DecodeEnv &Env, Candidate &c) {
   return Sample.Margin < Env.ProbeMargin;
 }
 
-// Returns whether a sample cannot be a tag: fewer than 22 of 28 border cells dark, or fewer white payload cells than
-// the sparsest code has (less two cells of error correction). Unreadable quads are kept.
+// Returns whether a sample cannot be a tag, with one family only: fewer than 22 of 28 of the border cells dark, or (for
+// a normal border) more than two white payload cells fewer than the sparsest code has. A border that cannot be read
+// passes the first check.
 // Env: the frame's inputs and switches.
 // Sample: the quad's unrefined sample.
 bool SampleCannotDecode(const DecodeEnv &Env, const UnrefinedSample &Sample) {
@@ -384,8 +385,8 @@ bool SampleCannotDecode(const DecodeEnv &Env, const UnrefinedSample &Sample) {
   return Bad;
 }
 
-// Returns whether the border and dark checks reject the unrefined quad. It is rejected only if its inner W cells also
-// fail them, as that is what the grey margin retry decodes.
+// Returns whether the border and dark checks reject the unrefined quad. It is rejected only if its inner W cells, which
+// TryInnerSquare() decodes, also fail them.
 // Env: the frame's inputs and switches.
 // c: the candidate.
 bool PreRefineRejects(const DecodeEnv &Env, Candidate &c) {
@@ -439,8 +440,8 @@ void DecodeCandidate(const DecodeEnv &Env, Candidate &c) {
   DecodeQuad(Env, c.CandidateQuad, c.pFound, &c.Raw);
 }
 
-// Tries the inner W cells of a quad that did not decode, once they decode unrefined: a grey quiet zone on a bright wall
-// makes the quad the (W + 2) cell square.
+// Tries the inner W cells of a quad that did not decode: if they decode unrefined, refines and decodes them. This
+// covers a grey quiet zone on a bright wall, which makes the quad the (W + 2) cell square.
 // Env: the frame's inputs and switches.
 // c: the candidate.
 void TryInnerSquare(const DecodeEnv &Env, Candidate &c) {
@@ -455,8 +456,8 @@ void TryInnerSquare(const DecodeEnv &Env, Candidate &c) {
   DecodeQuad(Env, Inner, c.pFound);
 }
 
-// Moves a side whose border cells read white one cell in and refits; keeps the result if it decodes the same tag with a
-// darker border.
+// For a quad with one detection, moves the sides whose border cells read white (unless all four do) one cell in and
+// refits; keeps the result if it decodes the same tag with a darker border.
 // Env: the frame's inputs and switches.
 // c: the candidate.
 void TrySideOneOut(const DecodeEnv &Env, Candidate &c) {
@@ -493,8 +494,8 @@ void TrySideOneOut(const DecodeEnv &Env, Candidate &c) {
   c.pProbe->clear();
 }
 
-// Accepts a third corrected bit only when the three wrong cells touch: damage such as a finger or glare is coherent, a
-// chance match is scattered.
+// For a quad that did not decode, adds a detection with three corrected bits if the first family's codes are far enough
+// apart and the three wrong cells touch.
 // Env: the frame's inputs and switches.
 // c: the candidate.
 void TryThirdBit(const DecodeEnv &Env, Candidate &c) {
@@ -537,7 +538,7 @@ void TrySmallRescue(const DecodeEnv &Env, Candidate &c) {
   DecodeQuad(Env, Refit, c.pFound);
 }
 
-// Drops corrections beyond what the family can bear before they count as detections.
+// Drops detections with more corrected bits than MaxCorrectedBits() allows; those with exactly three are kept.
 // Env: the frame's inputs and switches.
 // c: the candidate.
 void ApplyFamilyLimits(const DecodeEnv &Env, Candidate &c) {

@@ -380,7 +380,6 @@ inline void VPackStore(float *to, V4 v, int Bits) {
 #endif
 }
 
-// Whether a mask is set in every lane.
 #if defined(__aarch64__) || defined(_M_ARM64)
 // Returns whether a mask is set in every lane.
 // Mask: all ones or zero per lane.
@@ -410,7 +409,6 @@ inline V4 VSum4(V4 a, V4 b, V4 c, V4 d) {
 // Mask: all ones or zero per lane.
 // a, b: the two choices.
 inline V4 VSelect(V4 Mask, V4 a, V4 b) { return VOr(VAnd(Mask, a), VAndNot(Mask, b)); }
-// The floor for values above -60, as a float; lower values give -60.
 #if defined(__aarch64__) || defined(_M_ARM64)
 // Returns the floor of values above -60, as floats; lower values give -60.
 // a: the values.
@@ -522,7 +520,7 @@ struct Fit {
   double cx = 0, cy = 0, Scale = 1;
   int n = 0;
   // The pixels in order of their groups, each up to its end: windows whose classes change along u only, along v only,
-  // at one boundary on both axes (all three: PlainModel), and the rest up to n (ModelPass).
+  // at one boundary on both axes (all three need no ModelPass), and the rest up to n (ModelPass).
   int GroupEnd[3] = {0, 0, 0};
   std::vector<float> x, y, Obs, u0, v0, gu, gv;
   std::vector<float> bu, bv;    // plain pixels: the boundary's position on each axis
@@ -602,10 +600,10 @@ void CellCorners(const Mapping &m, int Width, double xy[4][2]) {
 
 struct Params {
   Mapping Map;
-  bool Box = false;  // motion model: s[0] blur, (s[1], s[2]) blur segment in pixels
+  bool Box = false;  // whether the model is the motion blur one
   int Taps = 5;
   // Gaussian model: s[0], s[1] are the blur standard deviations along the cell axes. Box model:
-  // s[0] is the blur standard deviation and s[1], s[2] the motion blur extent along each axis.
+  // s[0] is the blur standard deviation and (s[1], s[2]) the motion blur segment in pixels.
   double s[3] = {1, 1, 0};
   double Lev[3] = {20, 235, 235};  // black, white, outside
   double lx = 0, ly = 0;           // relative illumination slope per normalised pixel
@@ -685,7 +683,7 @@ void BuildScan(Fit *pScan, const Fit &f, const Mapping &Map, double CellPx, cons
   pScan->Clear();
   // Where the samples lie, in cells.
   constexpr int kMost = 4 * (kMaxCells + 1) * kMaxCells + 4;
-  thread_local float g_CellU[kMost], CellV[kMost];
+  thread_local float g_CellU[kMost], g_CellV[kMost];
   const float InvCell = static_cast<float>(1.0 / CellPx);
   const float Offset[4] = {-4.2f * InvCell, 1.4f * InvCell, -1.4f * InvCell, 4.2f * InvCell};
   int Count = 0;
@@ -699,12 +697,12 @@ void BuildScan(Fit *pScan, const Fit &f, const Mapping &Map, double CellPx, cons
         for (int Along = 0; Along < 2; ++Along, ++Count) {
           const float a = static_cast<float>(Pos) + (Along == 0 ? 0.3f : 0.7f), d = static_cast<float>(Line) + Offset[Count & 3];
           g_CellU[Count] = AxisIndex == 0 ? d : a;
-          CellV[Count] = AxisIndex == 0 ? a : d;
+          g_CellV[Count] = AxisIndex == 0 ? a : d;
         }
       }
     }
   }
-  for (int k = Count; k < Count + 4; ++k) g_CellU[k] = CellV[k] = 0;
+  for (int k = Count; k < Count + 4; ++k) g_CellU[k] = g_CellV[k] = 0;
   const size_t Room = static_cast<size_t>(Count) + 8;  // read and written in fours
   for (auto *v : {&pScan->x, &pScan->y, &pScan->Obs, &pScan->u0, &pScan->v0, &pScan->gu, &pScan->gv, &pScan->bu, &pScan->bv}) v->resize(Room);
   pScan->Corner.resize(Room);
@@ -719,7 +717,7 @@ void BuildScan(Fit *pScan, const Fit &f, const Mapping &Map, double CellPx, cons
   const V4 Width = VSet(static_cast<float>(pImage->Width)), Height = VSet(static_cast<float>(pImage->Height)), UnderOne = VSet(0.999f);
   int n = 0;
   for (int First = 0; First < Count; First += 4) {
-    const V4 u = VLoad(g_CellU + First), v = VLoad(CellV + First);
+    const V4 u = VLoad(g_CellU + First), v = VLoad(g_CellV + First);
     const V4 iz = VDiv(One, VMulAdd(VMulAdd(ToPixel[8], ToPixel[6], u), ToPixel[7], v));
     const V4 X = VMulAdd(cx, VMul(VMulAdd(VMulAdd(ToPixel[2], ToPixel[0], u), ToPixel[1], v), iz), Scale);
     const V4 Y = VMulAdd(cy, VMul(VMulAdd(VMulAdd(ToPixel[5], ToPixel[3], u), ToPixel[4], v), iz), Scale);

@@ -478,7 +478,7 @@ namespace {
 constexpr size_t kMaxWindow = 48;
 
 // Exclusive prefix sums, within one chunk of the extended contour, of the per-point terms about the
-// chunk's first point; tot holds the sums over the whole chunk.
+// chunk's first point; Tot holds the sums over the whole chunk.
 struct Chunk {
   float P[6][kMaxWindow];
   float Tot[6];
@@ -589,14 +589,14 @@ bool FitArcs(const Points &p, size_t n, const uint32_t Idx[4], float MaxMse, Sid
   return true;
 }
 
-bool FitPeaks(const DetectorConfig &Config, const Points &p, size_t n, Scratch &HullWork, uint32_t Indices[4],
+bool FitPeaks(const DetectorConfig &Config, const Points &p, size_t n, Scratch &PeakWork, uint32_t Indices[4],
               Sides *pOut) {
   const int32_t x0 = p.x[0], y0 = p.y[0];
   pOut->x0 = x0;
   pOut->y0 = y0;
   const size_t k = std::min<size_t>(20, n / 12);
-  HullWork.Error.resize(n);
-  float *pError = HullWork.Error.data();
+  PeakWork.Error.resize(n);
+  float *pError = PeakWork.Error.data();
   if (k >= 1 && n > 2 * k + 1) {
     WindowErrors(p, n, k, pError);
   } else {
@@ -610,14 +610,14 @@ bool FitPeaks(const DetectorConfig &Config, const Points &p, size_t n, Scratch &
 
   // 7-tap filter over the errors padded with their wrap-around.
   constexpr size_t kHalf = kTaps.size() / 2;
-  std::vector<float> &Padded = HullWork.Padded;
+  std::vector<float> &Padded = PeakWork.Padded;
   Padded.resize(n + 2 * kHalf);
   for (size_t j = 0; j < kHalf; ++j) {
     Padded[j] = pError[(j + n - kHalf) % n];
     Padded[n + kHalf + j] = pError[j % n];
   }
   std::copy(pError, pError + n, Padded.begin() + kHalf);
-  std::vector<float> &Filtered = HullWork.Filtered;
+  std::vector<float> &Filtered = PeakWork.Filtered;
   Filtered.resize(n + 2);
   {
     const float *VKA_RESTRICT e = Padded.data();
@@ -631,16 +631,16 @@ bool FitPeaks(const DetectorConfig &Config, const Points &p, size_t n, Scratch &
   }
 
   // Peaks are strict local maxima, stored negated so an ascending sort puts the strongest first.
-  HullWork.Mask.resize(n);
+  PeakWork.Mask.resize(n);
   {
     const float *VKA_RESTRICT f = Filtered.data();
-    int32_t *VKA_RESTRICT m = HullWork.Mask.data();
+    int32_t *VKA_RESTRICT m = PeakWork.Mask.data();
     for (size_t i = 0; i < n; ++i) m[i] = static_cast<int32_t>(f[i + 1] > f[i]) & static_cast<int32_t>(f[i + 1] > f[i + 2]);
   }
-  auto &Peaks = HullWork.Peaks;
+  auto &Peaks = PeakWork.Peaks;
   Peaks.clear();
   for (size_t i = 0; i < n; ++i) {
-    if (HullWork.Mask[i]) Peaks.emplace_back(-Filtered[i + 1], static_cast<uint32_t>(i));
+    if (PeakWork.Mask[i]) Peaks.emplace_back(-Filtered[i + 1], static_cast<uint32_t>(i));
   }
   const size_t K = std::min<size_t>(Peaks.size(), kNMaxima);
   if (K < 4) return false;
@@ -650,8 +650,8 @@ bool FitPeaks(const DetectorConfig &Config, const Points &p, size_t n, Scratch &
   for (size_t j = 0; j < K; ++j) pk[j] = Peaks[j].second;
   std::sort(pk.begin(), pk.begin() + K);
 
-  // Arcs between consecutive peaks, then every segment by merging arcs: (a, b) with a < b above the
-  // diagonal of the K x K tables, the closing segment (b, a) below it.
+  // Arcs between consecutive peaks, then every segment by merging arcs: forward segments (a, b), a < b, in packed
+  // arrays, the closing segments (b, a) in K x K tables.
   Centred Arc[kNMaxima], pt[kNMaxima];
   for (size_t j = 0; j < K; ++j) {
     Arc[j] = j + 1 < K ? SegmentMoments(p, pk[j], pk[j + 1], 0, 0, x0, y0)
@@ -885,7 +885,7 @@ bool FitHullSide(const Points &p, size_t n, int32_t BlobX0, int32_t BlobY0, cons
     }
   };
   static const Turns s_Turns;
-  // Leaves the points per 2-unit bin of distance from the edge, turned by deg, in h0[0..Bins).
+  // Leaves the points per 2-unit bin of distance from the edge, turned by Deg, in h0[0..Bins).
   const auto Vote = [&](int Deg) {
     const double ca = s_Turns.Cosine[Deg + 10], sa = s_Turns.Sine[Deg + 10];
     const float Fnx = static_cast<float>((e.uy * ca + e.ux * sa) * 0.5), Fny = static_cast<float>(-(e.ux * ca - e.uy * sa) * 0.5);
@@ -939,7 +939,7 @@ bool FitHullSide(const Points &p, size_t n, int32_t BlobX0, int32_t BlobY0, cons
     }
   };
   // A turn by one degree moves a point by at most `Reach` bins, so two bins then hold no more than the points now in
-  // 2 + 2 * reach bins, or fewer with those that left the histogram.
+  // 2 + 2 * reach bins, plus those now outside the histogram.
   const size_t Reach = static_cast<size_t>(std::ceil((e.Len + Band + 0.2 * e.Window) * kDegree * 0.5)) + 1;
   const auto NeighbourLimit = [&] {
     const size_t Span = std::min(2 + 2 * Reach, Bins);

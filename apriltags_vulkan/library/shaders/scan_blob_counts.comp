@@ -17,7 +17,7 @@ layout(push_constant) uniform PushConstants {
 // Sized for the largest workgroup (1024 threads); only the first gl_WorkGroupSize.x are used.
 shared uint g_ChunkSums[1024];
 
-// Writes to Offsets[] the inclusive prefix sum of the selected blobs' point counts, zero past the selected count,
+// Writes to Offsets[] the inclusive prefix sum of the selected blobs' point counts (later entries repeat the total)
 // and the sort's indirect arguments, one workgroup per blob. Reads Selected[] and NumSelected.
 void main() {
   uint Tid = gl_LocalInvocationID.x;

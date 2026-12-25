@@ -18,10 +18,11 @@
 namespace vkat {
 namespace {
 
-// Largest bounding box, in full-resolution pixels, of a blob handed on for the small-tag rescue.
+// Largest bounding-box side, in full-resolution pixels, of a blob handed on for the small-tag rescue.
 constexpr double kMaxRescueBox = 40.0;
+// Rescue boxes at most this far apart, in full-resolution pixels, are merged.
 constexpr double kRescueMergeGap = 8.0;
-// Mean edge gradient a small blob needs to be refitted (noise blobs stay under 40, tag edges are above 70).
+// Mean edge gradient a small blob needs to be refitted.
 constexpr double kMinRescueGradient = 60.0;
 // With the rescue on, blobs of fewer points than this and a mean gradient below the second value are dropped.
 constexpr size_t kRescueFlatPoints = 64;
@@ -152,7 +153,7 @@ FitQuadResult FitQuadForBlob(const DetectorConfig &Config, std::span<const RawLi
                              size_t End, QuadFitScratch &FitScratch) {
   FitQuadResult Result;
   const size_t n = End - Begin;
-  // A point's W is at most 1023 and sums are 32-bit: far more points than any tag border.
+  // A point's W is at most 1023 and the sums are 32-bit, which limits the points; a tag border has far fewer.
   if (n < 4 || n > INT32_MAX / 1023) return Result;
   LoadBlob(BlobPoints, Begin, End, FitScratch);
   const quadf32::Points Pts{FitScratch.px.data(), FitScratch.py.data(), FitScratch.pw.data()};
@@ -172,7 +173,7 @@ FitQuadResult FitQuadForBlob(const DetectorConfig &Config, std::span<const RawLi
   return Result;
 }
 
-// Smallest bounding-box side, in half-pixel units, of a blob worth a hull fit.
+// Smallest long side of the bounding box, in half-pixel units, of a blob worth a hull fit.
 constexpr int32_t kMinHullExtent = 40;
 
 // Returns whether a blob has enough points and a large and square enough bounding box for a hull fit.

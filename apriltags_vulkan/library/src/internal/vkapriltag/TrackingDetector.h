@@ -17,8 +17,8 @@ namespace vkat {
 struct TrackingConfig {
   // Off: Detect() always runs the full GPU pipeline.
   bool Enabled = false;
-  // At most this many consecutive frames skip the GPU; the next one runs the full detector, which is
-  // also the only place new tags are found.
+  // Every this many frames one runs the full detector, which is also the only place new tags are found, so at most
+  // KeyframeInterval - 1 consecutive frames skip the GPU.
   uint32_t KeyframeInterval = 8;
   // A tracked tag must decode to its own ID with at least this decision margin, and at least
   // MinMarginRatio times its previous margin.
@@ -30,13 +30,13 @@ struct TrackingConfig {
   float MaxScaleChange = 1.4f;
   // The refined corners are fed back through refine and decode until they move less than ConvergePx
   // (at most MaxIterations decodes); a tag that has not settled counts as lost.
-  // A first pass that moves a tag's corners more than MaxFirstShiftPx gives up at once (the refine
-  // is too slow to settle from there); the next 1, 2, 4... frames, up to KeyframeInterval, then run full.
+  // A first pass that moves a tag's corners more than MaxFirstShiftPx gives up at once. After a failed tracked
+  // frame the next 1, 2, 4... frames, up to KeyframeInterval, run full.
   float MaxFirstShiftPx = 3.0f;
   float ConvergePx = 0.05f;
   uint32_t MaxIterations = 3;
   // A background track's decimated start: the crop's padding around the tag, as a fraction of the tag's side
-  // (at least 16 pixels), and the crop pixels its refine must settle within.
+  // (at least 16 pixels, plus 4 per decimation step), and the crop pixels its refine must settle within.
   float CoarsePadFrac = 0.6f;
   float CoarseConvergePx = 0.1f;
   // Asynchronous discovery (replaces the keyframes): the full detector runs on a background thread
@@ -159,7 +159,7 @@ class TrackingDetector {
   const DetectionList *DetectAsync(const uint8_t *pGreyFrame);
 
   // Tracks the entries of m_Tracks on the frame and updates the tracks. Returns the detections, or null, leaving the
-  // tracks as they were.
+  // tracks as they were. With Partial and without AsyncDropLost, a lost non-tentative track also gives null.
   // pGreyFrame: the greyscale frame, width * height bytes.
   // Partial: report the tracks that succeed (null if none); otherwise all must succeed.
   // pPath: set to kTracked on success.
@@ -204,7 +204,8 @@ class TrackingDetector {
   // Detections: the frame's tags.
   void UpdateTracks(const DetectionList &Detections);
 
-  // Starts the background thread and its decoder, if not running, and gives the background its own quad decoder.
+  // Starts the background thread and its decoder, if not running, and replaces the quad decoder with one that has a
+  // worker pool of its own.
   void EnsureBackground();
 
   // Stops and joins the background thread, if there is one.

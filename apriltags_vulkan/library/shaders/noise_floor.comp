@@ -13,7 +13,7 @@ layout(push_constant) uniform PushConstants {
 shared uint g_Histogram[256];
 
 // Sets ContrastFloor[] to the median 4x4 block range (the sensor noise, most blocks being flat) times
-// ScaleTenths / 10, at least MinWhiteBlackDiff. One workgroup samples about 2,048 blocks of MinMaxUnfiltered[].
+// ScaleTenths / 10, at least MinWhiteBlackDiff. One workgroup samples evenly spaced blocks, 2,048 or more if there are.
 void main() {
   for (uint b = gl_LocalInvocationID.x; b < 256u; b += gl_WorkGroupSize.x) g_Histogram[b] = 0u;
   memoryBarrierShared();

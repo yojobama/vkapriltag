@@ -123,7 +123,7 @@ Delta Compare(const TagPose &Ours, const matd_t *pRefR, const matd_t *pRefT, dou
 
 // Worst-case accumulator, so a single bad case cannot be averaged away.
 struct Worst {
-  // Creates an empty accumulator; explicit to avoid -Wmissing-field-initializers under GCC.
+  // Creates an empty accumulator.
   // n: the name printed with the results.
   explicit Worst(const char *n) : pName(n) {}
 
@@ -265,8 +265,8 @@ void Mul33(const double a[3][3], const double b[3][3], double Out[3][3]) {
   std::memcpy(Out, Tmp, sizeof(Tmp));
 }
 
-// Projects the four tag corners for a known pose and derives H via homography_compute, as the real pipeline does. ok
-// stays false if a corner is behind the camera or H cannot be computed.
+// Projects the four tag corners for a known pose and derives H from them with homography_compute. ok stays false if a
+// corner is behind the camera or H cannot be computed.
 // Intr: the camera intrinsics.
 // TagSize: the tag's size in metres.
 // Dist: the distance along the optical axis in metres.
@@ -448,7 +448,8 @@ double NowMs() {
 
 }  // namespace
 
-// Runs the synthetic, degenerate, real-data and timing checks. Returns 0 if they pass and 1 otherwise.
+// Runs the synthetic, degenerate, batch and early-exit checks, and with --data a comparison on real detections with
+// timings. Returns 0 if the checks pass and 1 otherwise; the real-data results do not affect it.
 // Argc: the number of command line arguments.
 // pArgv: --tagsize, --fx, --fy, --cx, --cy, --data, --decimation and --timing-iters, each with a value.
 int Run(int Argc, char **pArgv) {
@@ -481,7 +482,7 @@ int Run(int Argc, char **pArgv) {
     }
   }
 
-  // GetConvergenceTol = 0: full iteration count, as libapriltag runs; the early exit is measured separately below.
+  // ConvergenceTol = 0: full iteration count, as libapriltag runs; the early exit is measured separately below.
   const PoseEstimator Est(Intr, TagSize, 0, 0.0);
   std::printf("PoseEstimator vs libapriltag apriltag_pose.c\n");
   std::printf("  intrinsics fx=%.1f fy=%.1f cx=%.1f cy=%.1f, tagsize=%.4f m, threads=%u\n\n",
@@ -676,7 +677,7 @@ int Run(int Argc, char **pArgv) {
         EarlyBest = std::min(EarlyBest, dt);
         EarlyTotal += dt;
       }
-      // Consume `Sink` so the loop is not discarded, avoiding a zero-length printf (-Wformat-zero-length).
+      // Reads `Sink`, so that the timed calls are not discarded.
       if (!std::isfinite(Sink)) {
         std::fprintf(stderr, "non-finite pose accumulated over timing loop\n");
         return 1;
@@ -766,7 +767,7 @@ int Run(int Argc, char **pArgv) {
   }
   std::printf("\n");
 
-  // ---------------- early exit (Phase B) ----------------
+  // ---------------- early exit ----------------
   // The early exit is not part of the libapriltag port; it is checked against the fixed-iteration solver and synthetic ground truth.
   bool EarlyOk = true;
   {
@@ -919,21 +920,22 @@ int Run(int Argc, char **pArgv) {
   std::printf("\n");
 
   // ---------------- verdict ----------------
-  // L1 has a looser translation bound (single-precision sqrtf upstream, double here); the rotation bound is shared.
+  // L1 has a looser translation bound (upstream computes it with sqrtf, this code with sqrt); the rotation bound is
+  // shared.
   // Object-space error is compared in absolute terms; relative agreement only over cases clearing kErrFloor.
   auto LevelOk = [](const Worst &w, double MaxRotDeg, double MaxDtRel) {
     return w.ValidityMismatches == 0 && w.RotDeg < MaxRotDeg && w.dt_rel < MaxDtRel &&
            w.ErrAbs < 1e-12 && w.ErrRel < 1e-9;
   };
   constexpr double kMaxRotDeg = 1e-4;
-  constexpr double kMaxDtRelSeed = 1e-5;  // the deliberate sqrtf -> sqrt change
+  constexpr double kMaxDtRelSeed = 1e-5;  // sqrtf upstream, sqrt here
   constexpr double kMaxDtRelRefined = 1e-7;
 
   auto SetOk = [&](const LadderStats &st, const char *pWhat, bool RequireL3) {
     bool ok = LevelOk(st.l1, kMaxRotDeg, kMaxDtRelSeed) &&
               LevelOk(st.l2, kMaxRotDeg, kMaxDtRelRefined) &&
               LevelOk(st.l4, kMaxRotDeg, kMaxDtRelRefined);
-    // L3 exercises fix_pose_ambiguities; validity mismatches are reported but only gated where asked.
+    // L3 exercises fix_pose_ambiguities; its validity mismatches are reported but not gated.
     if (RequireL3) {
       ok = ok && st.l3.RotDeg < kMaxRotDeg && st.l3.dt_rel < kMaxDtRelRefined &&
            st.l3.ErrAbs < 1e-12 && st.l3.ErrRel < 1e-9;

@@ -59,7 +59,8 @@ struct ContextOptions {
   // Setting override: wg=<n>
   uint32_t WorkgroupSizeOverride = 0;
 
-  // Override the 2D workgroup size; 0 = automatic (16x16 if 256 invocations are supported, else 8x8).
+  // Override the 2D workgroup size; 0 = automatic (8x8 on integrated GPUs, else 16x16 if 256 invocations are
+  // supported, else 8x8).
   // Setting override: wg2d=<w>x<h>
   uint32_t WorkgroupSize2dX = 0;
   uint32_t WorkgroupSize2dY = 0;
@@ -121,7 +122,7 @@ struct DeviceCaps {
   uint32_t SubgroupSize = 0;
 
   // --- Memory topology ---
-  // True when device-local memory is also host-visible, so staging copies can be skipped.
+  // True for integrated and CPU devices, whose device-local memory the host shares, so staging copies can be skipped.
   bool UnifiedMemory = false;
   bool HasHostCached = false;
   // nonCoherentAtomSize: flush/invalidate ranges of non-coherent memory align to this.
@@ -131,8 +132,7 @@ struct DeviceCaps {
   bool TimestampsSupported = false;
   float TimestampPeriodNs = 0.0f;
 
-  // --- Derived, portable launch geometry ---
-  // Launch geometry derived from the device limits.
+  // --- Launch geometry derived from the device limits ---
   uint32_t Wg1d = 128;
   uint32_t Wg2dX = 8;
   uint32_t Wg2dY = 8;
@@ -150,7 +150,7 @@ class CompletionFlag;
 class Context {
 public:
   // Creates the instance, device and default lane on the best usable device. Throws DeviceError if there is none or
-  // Vulkan fails.
+  // Vulkan fails, std::invalid_argument for a device index out of range.
   // Options: the tunables; environment variables and overrides take precedence.
   explicit Context(const ContextOptions &Options = ContextOptions{});
 
@@ -407,8 +407,9 @@ class Lane {
   // Cmd: an ended persistent command buffer.
   // Wait: semaphore to wait on first; VK_NULL_HANDLE for none.
   // WaitStage: pipeline stages that wait for it.
-  // pFlag: if not null, a flag the submission's last command sets; the call returns as soon as the host sees it, and
-  // the fence is then waited on at the next submission, WaitIdle or destruction.
+  // pFlag: if not null, a flag the submission's last command sets; it is polled for 2 ms and the call returns as soon
+  // as the host sees it, the fence then being waited on at the next persistent submission, WaitIdle or destruction.
+  // After 2 ms the call waits on the fence.
   // pMeanwhile: if not null, called on this thread once the work is submitted.
   void SubmitPersistentAndWait(VkCommandBuffer Cmd, VkSemaphore Wait = VK_NULL_HANDLE,
                                VkPipelineStageFlags WaitStage = 0,

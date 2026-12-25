@@ -74,8 +74,8 @@ class PipelineCache {
   VkPipelineCache m_Cache = VK_NULL_HANDLE;
   std::string m_FilePath;
   bool m_Verbose = false;
-  // FNV-1a of the payload last loaded or saved, used to skip redundant writes.
   mutable std::mutex m_SaveMutex;  // Save() may run on several threads sharing one Context
+  // FNV-1a of the payload last loaded or saved, used to skip redundant writes.
   mutable uint64_t m_LastSyncedHash = 0;
   mutable bool m_HasSyncedHash = false;
 };

@@ -34,7 +34,7 @@ struct PolishTask {
 };
 static_assert(sizeof(PolishTask::Gpu) == 208);
 
-// What the shader returns: the parameters, the costs, the pixels used and 1 when the fit ran (2: too many pixels).
+// What the shader returns: the parameters, the costs, the pixels used and the status: 1, or 2 for too many pixels.
 struct PolishFit {
   float p[15];
   float Cost, StartCost;
